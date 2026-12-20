@@ -621,13 +621,13 @@ final class PlayerService: ObservableObject {
     ///   lists that place in the Dock menu's recently played section; callers
     ///   playing an ad-hoc selection (search results, a single track) omit it.
     func play(tracks: [Track], source: PlaySource, startAt track: Track? = nil,
-              context: PlayContext? = nil) {
+              context: PlayContext? = nil, isRecommendation: Bool? = nil) {
         guard !tracks.isEmpty else { return }
         RunLog.info(.playback, "播放列表 \(tracks.count) 首，从 \(PlaybackDiagnostics.name(track ?? tracks[0])) 开始")
         tracks.forEach { PlatformCatalogStore.shared.restore($0) }
         if let context { recordRecent(context) }
         isFMMode = false
-        isRecommendationPlayback = Self.inferRecommendationSource(source: source, context: context)
+        isRecommendationPlayback = isRecommendation ?? Self.inferRecommendationSource(source: source, context: context)
         queue = tracks
         self.source = source
         playNextList.removeAll()
@@ -690,6 +690,31 @@ final class PlayerService: ObservableObject {
             advanceToNext(userInitiated: true)
         } else {
             ToastCenter.shared.show(String(localized: "已添加到下一首播放"))
+        }
+    }
+
+    /// Non-disruptively updates the unplayed future tail of the queue for Aggregate Roaming 2.0
+    /// (live lane/weight changes, 「换一批」, and endless auto-extend) without interrupting the
+    /// currently playing song or touching manually queued `playNextList` tracks.
+    func applyAggregateRoamingTail(removingIDs: Set<Int>, appending fresh: [Track]) {
+        if !removingIDs.isEmpty {
+            let currentID = currentTrack?.id
+            queue.removeAll { removingIDs.contains($0.id) && $0.id != currentID }
+            if shuffleEnabled {
+                shuffledQueue.removeAll { removingIDs.contains($0.id) && $0.id != currentID }
+            }
+            if let currentID, let newIdx = activeQueue.firstIndex(where: { $0.id == currentID }) {
+                currentIndex = newIdx
+            }
+        }
+        guard !fresh.isEmpty else { return }
+        fresh.forEach { PlatformCatalogStore.shared.restore($0) }
+        let existing = Set(queue.map(\.id))
+        let unique = fresh.filter { !existing.contains($0.id) }
+        guard !unique.isEmpty else { return }
+        queue.append(contentsOf: unique)
+        if shuffleEnabled {
+            shuffledQueue.append(contentsOf: unique)
         }
     }
 
@@ -1522,6 +1547,8 @@ final class PlayerService: ObservableObject {
     // MARK: - Advancing
 
     private func advanceToNext(userInitiated: Bool) {
+        let outgoingTrack = currentTrack
+        let outgoingSeconds = engine.currentPlaybackTime ?? progress
         if pendingQishuiScene != nil { cancelQishuiFeedLoad() }
         let step = PlaybackAdvancePlan.next(
             queueCount: activeQueue.count, currentIndex: currentIndex,
@@ -1555,6 +1582,12 @@ final class PlayerService: ObservableObject {
         case .waitForQishui, .idle:
             break
         }
+        AggregateRoamingService.shared.recordTrackTransition(
+            finishedTrack: outgoingTrack,
+            listenedSeconds: outgoingSeconds,
+            userSkipped: userInitiated,
+            in: self
+        )
     }
 
     private func loadMoreQishui(_ state: QishuiFeedState, userInitiated: Bool) {

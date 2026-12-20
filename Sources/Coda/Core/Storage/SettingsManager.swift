@@ -272,6 +272,12 @@ final class SettingsManager: ObservableObject {
         static let chorusPreviewDurationSeconds = "settings.chorusPreviewDurationSeconds"
         static let chorusPreviewScope = "settings.chorusPreviewScope"
         static let chorusHighlightStyle = "settings.chorusHighlightStyle"
+        static let aggregateRoamingEnabled = "settings.aggregateRoamingEnabled"
+        static let aggregateRoamingProviders = "settings.aggregateRoamingProviders"
+        static let aggregateRoamingModes = "settings.aggregateRoamingModes"
+        static let aggregateRoamingSelections = "settings.aggregateRoamingSelections"
+        static let aggregateRoamingWeights = "settings.aggregateRoamingWeights"
+        static let aggregateRoamingTasteBoostEnabled = "settings.aggregateRoamingTasteBoostEnabled"
     }
 
     /// The tier the current network asks for. Set by the network's slider;
@@ -555,6 +561,56 @@ final class SettingsManager: ObservableObject {
         }
     }
 
+    // MARK: - 跨平台聚合漫游 2.0
+
+    /// Enables Cross-Platform Aggregate Roaming Radio ("聚合漫游").
+    @Published var aggregateRoamingEnabled: Bool {
+        didSet {
+            RunLog.setting("跨平台聚合漫游", oldValue, aggregateRoamingEnabled)
+            UserDefaults.standard.set(aggregateRoamingEnabled, forKey: Keys.aggregateRoamingEnabled)
+        }
+    }
+
+    /// Empty array = use all signed-in platforms; non-empty = explicit subset of `MusicProvider.rawValue`.
+    @Published var aggregateRoamingProviders: [String] {
+        didSet {
+            UserDefaults.standard.set(aggregateRoamingProviders, forKey: Keys.aggregateRoamingProviders)
+        }
+    }
+
+    /// Per-provider roaming mode raw identifier (legacy single-mode map kept for migration).
+    @Published var aggregateRoamingModes: [String: String] {
+        didSet {
+            UserDefaults.standard.set(aggregateRoamingModes, forKey: Keys.aggregateRoamingModes)
+        }
+    }
+
+    /// Multi-lane selection per platform (`provider.rawValue -> [modeID]`), ported from myMusic.
+    @Published var aggregateRoamingSelections: [String: [String]] {
+        didSet {
+            if let data = try? JSONEncoder().encode(aggregateRoamingSelections) {
+                UserDefaults.standard.set(data, forKey: Keys.aggregateRoamingSelections)
+            }
+        }
+    }
+
+    /// Per-lane recommendation frequency (`1 = 普通`, `2 = 较多`, `3 = 更多`), keyed by `AggregateRoamingLane.key`.
+    @Published var aggregateRoamingWeights: [String: Int] {
+        didSet {
+            if let data = try? JSONEncoder().encode(aggregateRoamingWeights) {
+                UserDefaults.standard.set(data, forKey: Keys.aggregateRoamingWeights)
+            }
+        }
+    }
+
+    /// Uses local cross-platform taste profile (liked songs + completion + skip feedback) to re-rank roaming feeds.
+    @Published var aggregateRoamingTasteBoostEnabled: Bool {
+        didSet {
+            RunLog.setting("聚合漫游口味画像精准加权", oldValue, aggregateRoamingTasteBoostEnabled)
+            UserDefaults.standard.set(aggregateRoamingTasteBoostEnabled, forKey: Keys.aggregateRoamingTasteBoostEnabled)
+        }
+    }
+
     /// Whether Mac and iPad wide windows present supported library/song pages in Cover Flow.
     /// Defaults to true and persists across launches; iPhone landscape always shows Cover Flow.
     @Published var wideCoverFlowEnabled: Bool {
@@ -635,6 +691,22 @@ final class SettingsManager: ObservableObject {
         chorusPreviewDurationSeconds = Self.normalizedChorusPreviewDurationSeconds(storedChorusDuration)
         chorusPreviewScopeRaw = defaults.string(forKey: Keys.chorusPreviewScope) ?? "all"
         chorusHighlightStyle = defaults.string(forKey: Keys.chorusHighlightStyle).flatMap(ChorusHighlightStyle.init) ?? .classicRed
+        aggregateRoamingEnabled = defaults.object(forKey: Keys.aggregateRoamingEnabled) as? Bool ?? true
+        aggregateRoamingProviders = defaults.stringArray(forKey: Keys.aggregateRoamingProviders) ?? []
+        aggregateRoamingModes = (defaults.dictionary(forKey: Keys.aggregateRoamingModes) as? [String: String]) ?? [:]
+        if let selData = defaults.data(forKey: Keys.aggregateRoamingSelections),
+           let decoded = try? JSONDecoder().decode([String: [String]].self, from: selData) {
+            aggregateRoamingSelections = decoded
+        } else {
+            aggregateRoamingSelections = [:]
+        }
+        if let wtData = defaults.data(forKey: Keys.aggregateRoamingWeights),
+           let decoded = try? JSONDecoder().decode([String: Int].self, from: wtData) {
+            aggregateRoamingWeights = decoded
+        } else {
+            aggregateRoamingWeights = [:]
+        }
+        aggregateRoamingTasteBoostEnabled = defaults.object(forKey: Keys.aggregateRoamingTasteBoostEnabled) as? Bool ?? true
         desktopLyricsCentered = defaults.object(forKey: Keys.desktopLyricsCentered) as? Bool ?? false
         wideCoverFlowEnabled = defaults.object(forKey: Keys.wideCoverFlowEnabled) as? Bool ?? true
         defaults.set(false, forKey: Keys.mainWindowAmbientBackground)

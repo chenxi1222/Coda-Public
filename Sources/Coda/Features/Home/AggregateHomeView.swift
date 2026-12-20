@@ -33,6 +33,10 @@ struct AggregateHomeView: View {
                             .equatable()
                             .pageSection(kind: "home-featured", estimatedHeight: 380)
                             .pageHeaderTopPadding(8)
+                        AggregateRoamingBannerCard()
+                            .padding(.horizontal, phoneLayout.contentInset)
+                            .pageSection(kind: "home-aggregate-roaming", estimatedHeight: 72)
+                            .aboveHorizontalScroller()
                         // One flat list, one view per section: platforms that expand into a
                         // changing number of rows make the lazy stack lose track of its rows.
                         ForEach(AggregateSection.all(in: model.homes, featured: featured)) { section in

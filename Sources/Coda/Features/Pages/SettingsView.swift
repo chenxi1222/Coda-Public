@@ -213,6 +213,7 @@ private struct GeneralSettingsPage: View {
                 Text("默认关闭；开启后每次点击红心会在后台自动尝试同步收藏到其他已登录的音乐平台（未登录平台静默跳过）")
             }
             ChorusSettingsSection()
+            AggregateRoamingSettingsSection()
         }
         .settingsPageTitle("外观")
         #else
@@ -228,6 +229,7 @@ private struct GeneralSettingsPage: View {
                 toggle("点喜欢同步收藏到所有已登录平台", detail: "默认关闭；开启后每次点击红心会在后台自动尝试同步收藏到其他已登录的音乐平台（未登录平台静默跳过）", isOn: $settings.syncLikeToAllSignedInPlatforms)
             }
             ChorusSettingsSection()
+            AggregateRoamingSettingsSection()
             if UIDevice.current.userInterfaceIdiom == .phone {
                 Section {
                     toggle("动态封面", detail: "用歌名、歌手与专辑名在 Apple Music 网页匹配动态封面，在播放页大封面中全屏显示", isOn: $settings.motionCoverEnabled)
@@ -369,6 +371,54 @@ private struct ChorusSettingsSection: View {
             Label("音乐高潮速听连播", systemImage: "flame.fill")
         } footer: {
             Text("\(scopeBinding.wrappedValue.subtitle)。速听中途如果听中某首歌，把进度条拖离高潮段或长按/右键 🔥 火苗点「本首听完整版」即可安心听完这首，切下一首自动恢复高潮速听。")
+        }
+    }
+}
+
+/// 跨平台聚合漫游 2.0 设置（移植自增强版，文案与默认值一致）。
+private struct AggregateRoamingSettingsSection: View {
+    @EnvironmentObject private var settings: SettingsManager
+    @EnvironmentObject private var player: PlayerService
+    @ObservedObject private var roaming = AggregateRoamingService.shared
+    @State private var showRoamingConfig = false
+
+    var body: some View {
+        Section {
+            Toggle(isOn: $settings.aggregateRoamingEnabled) {
+                VStack(alignment: .leading, spacing: 3) {
+                    Text("启用跨平台聚合漫游电台")
+                    Text("把已启用平台的私人 FM、日推与猜你喜欢自动去重混合，在首页一键开启跨平台无限随机漫游")
+                        .font(Theme.Typography.caption)
+                        .foregroundStyle(.secondary)
+                }
+            }
+            .tint(Theme.accent)
+
+            if settings.aggregateRoamingEnabled {
+                Button {
+                    showRoamingConfig = true
+                } label: {
+                    HStack {
+                        Label("配置漫游平台与模式", systemImage: "dot.radiowaves.left.and.right")
+                            .foregroundStyle(.primary)
+                        Spacer()
+                        Text(roaming.activeSourcesSummary)
+                            .font(Theme.Typography.caption)
+                            .foregroundStyle(.secondary)
+                            .lineLimit(1)
+                        Image(systemName: "chevron.right")
+                            .font(.caption.weight(.semibold))
+                            .foregroundStyle(.tertiary)
+                    }
+                    .contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
+            }
+        } header: {
+            Text("跨平台聚合漫游")
+        }
+        .sheet(isPresented: $showRoamingConfig) {
+            AggregateRoamingConfigSheet().environmentObject(player)
         }
     }
 }
