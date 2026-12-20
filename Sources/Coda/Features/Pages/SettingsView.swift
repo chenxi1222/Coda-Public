@@ -11,6 +11,10 @@ enum SettingsPage: Hashable {
     case audioStudio
     case playerActionBar
     case bluetoothDriving
+    #if os(iOS)
+    case lockScreenCoexistence
+    case bottomBarGestures
+    #endif
     #if os(macOS)
     case shortcuts
     #endif
@@ -92,6 +96,10 @@ struct SettingsPageView: View {
         case .audioStudio: AudioStudioSettingsPage()
         case .playerActionBar: PlayerActionBarSettingsPage()
         case .bluetoothDriving: BluetoothDrivingSettingsPage()
+        #if os(iOS)
+        case .lockScreenCoexistence: LockScreenCoexistenceSettingsPage()
+        case .bottomBarGestures: BottomBarGesturesSettingsPage()
+        #endif
         #if os(macOS)
         case .shortcuts: ShortcutSettingsView()
         #endif
@@ -283,9 +291,15 @@ private struct GeneralSettingsPage: View {
                 toggle("点喜欢同步收藏到所有已登录平台", detail: "默认关闭；开启后每次点击红心会在后台自动尝试同步收藏到其他已登录的音乐平台（未登录平台静默跳过）", isOn: $settings.syncLikeToAllSignedInPlatforms)
             }
             if settings.enhancedFeaturesEnabled {
-                lockScreenCoexistenceSection
-                if UIDevice.current.userInterfaceIdiom == .phone {
-                    bottomBarSection
+                Section {
+                    SettingsPageLink(page: .lockScreenCoexistence, title: "锁屏、灵动岛与共存", systemImage: "lock.fill") {
+                        Text(settings.lockScreenLyricsEnabled ? "歌词已开启" : "歌词已关闭")
+                    }
+                    if UIDevice.current.userInterfaceIdiom == .phone {
+                        SettingsPageLink(page: .bottomBarGestures, title: "底部栏与手势", systemImage: "inset.filled.bottomthird.square") {
+                            Text(bottomBarStyleShortTitle)
+                        }
+                    }
                 }
                 coverTransitionSection
                 enhancedFeatureLinks
@@ -351,39 +365,6 @@ private struct GeneralSettingsPage: View {
     }
 
     #if os(iOS)
-    /// iPhone portrait bottom navigation style picker (enhanced only).
-    private var bottomBarSection: some View {
-        Section {
-            Picker("底部导航栏样式", selection: $settings.iosBottomBarStyle) {
-                ForEach(IOSBottomBarStyle.allCases) { style in
-                    Text(style.title).tag(style)
-                }
-            }
-            Text(settings.iosBottomBarStyle.summary)
-                .font(Theme.Typography.caption)
-                .foregroundStyle(.secondary)
-            if settings.iosBottomBarStyle == .appleMusicCollapsible || settings.iosBottomBarStyle == .safariCompact {
-                toggle("底栏随页面滚动自动收缩",
-                       detail: settings.iosBottomBarStyle == .safariCompact
-                           ? "向下浏览页面时 Safari 极简胶囊平滑收窄贴底，向上轻滑或点按即展开恢复"
-                           : "向下浏览页面时底栏丝滑收缩为单行悬浮胶囊（iOS 26 采用系统原生液态玻璃动态收缩），向上轻滑或点按即展开恢复",
-                       isOn: $settings.safariBarScrollCollapseEnabled)
-                if settings.iosBottomBarStyle == .appleMusicCollapsible {
-                    if #unavailable(iOS 26.0) {
-                        toggle("底栏显示独立「搜索」标签",
-                               detail: "默认关闭仅显示「推荐 / 探索」避免重复；开启后底栏胶囊内恢复三标签",
-                               isOn: $settings.appleMusicBarShowSearchTab)
-                    }
-                }
-            }
-            toggle("底栏播控实时显示同步歌词",
-                   detail: "默认关闭；开启后在底栏迷你播放条中实时显示当前同步歌词",
-                   isOn: $settings.appleMusicBarLiveLyricsEnabled)
-        } header: {
-            Text("底部栏与手势")
-        }
-    }
-
     /// 切歌封面水波纹过渡（增强版 1:1）。No sheet is presented from this section.
     private var coverTransitionSection: some View {
         Section {
@@ -424,57 +405,13 @@ private struct GeneralSettingsPage: View {
         }
     }
 
-    /// Lock Screen / Dynamic Island lyrics, cover lyrics, and the
-    /// long-press HUD. No sheet is presented from this section.
-    private var lockScreenCoexistenceSection: some View {
-        Section {
-            toggle("锁屏与灵动岛文字歌词",
-                   detail: "仅在锁屏/灵动岛文字栏滚动显示当前歌词，不改动封面图标；关闭则只显示原歌名与静态高清封面",
-                   isOn: $settings.lockScreenLyricsEnabled)
-            if settings.lockScreenLyricsEnabled {
-                Picker("锁屏歌词位置", selection: $settings.lockScreenLyricsMode) {
-                    ForEach(CarBluetoothLyricsMode.allCases) { mode in
-                        Text(mode.displayName).tag(mode)
-                    }
-                }
-                Toggle("自动微调提前 (+0.18s)", isOn: Binding(
-                    get: { settings.lockScreenLyricOffset == nil },
-                    set: { settings.lockScreenLyricOffset = $0 ? nil : 0.18 }))
-                if let lockOffset = settings.lockScreenLyricOffset {
-                    VStack(alignment: .leading, spacing: 6) {
-                        Text(abs(lockOffset) < 0.05
-                             ? "锁屏歌词同步偏移  0.0 秒"
-                             : String(format: "锁屏歌词同步偏移  %+.1f 秒", lockOffset))
-                            .monospacedDigit()
-                        Slider(value: Binding(get: { settings.lockScreenLyricOffset ?? 0.18 },
-                                              set: { settings.lockScreenLyricOffset = $0 }),
-                               in: -2.0...3.0, step: 0.1)
-                        Text("若锁屏/灵动岛歌词与人声略有快慢，可在此 -2.0 ~ +3.0 秒微调（+ 为提前显示）。")
-                            .font(Theme.Typography.caption)
-                            .foregroundStyle(.secondary)
-                    }
-                }
-            }
-            toggle("锁屏全屏封面（Heartbeat 同款 · 3:4 人脸构图）",
-                   detail: "iOS 26+ 锁屏界面铺满全屏专辑封面；任何静态封面都会自动按 3:4 人脸/主体智能构图生成高清全屏锁屏封面并预热下一首",
-                   isOn: $settings.lockScreenFullScreenArtworkEnabled)
-            if settings.lockScreenFullScreenArtworkEnabled {
-                toggle("Vision 人脸/主体智能构图",
-                       detail: "自动识别专辑封面中的人物面部或视觉主体，避免锁屏竖版裁剪切到人脸",
-                       isOn: $settings.lockScreenFaceFramingEnabled)
-            }
-            toggle("锁屏封面三行歌词（独立可选）",
-                   detail: "默认关闭以保持灵动岛封面稳定不刷新且更省电；开启后会在锁屏封面底部实时绘制三行同步歌词",
-                   isOn: $settings.lockScreenCoverLyricsEnabled)
-            if UIDevice.current.userInterfaceIdiom == .phone {
-                toggle("灵动岛长按播控",
-                       detail: "长按灵动岛区域展开悬浮播控（封面、歌词、进度与切歌）；播放页打开时不触发",
-                       isOn: $settings.dynamicIslandPullDownEnabled)
-            }
-        } header: {
-            Text("锁屏、灵动岛与共存")
-        } footer: {
-            Text("智能切换播放默认开启且不与控制中心/灵动岛冲突：播放其他应用时自动让出，对方播完后自动恢复本应用的锁屏、控制中心与灵动岛显示。")
+    /// Short trailing status for the 底部栏与手势 entry row; the full
+    /// style titles are too long to sit beside the row label.
+    private var bottomBarStyleShortTitle: String {
+        switch settings.iosBottomBarStyle {
+        case .native: return "系统原生"
+        case .appleMusicCollapsible: return "Apple Music"
+        case .safariCompact: return "Safari 胶囊"
         }
     }
 
@@ -944,6 +881,144 @@ private struct BluetoothDrivingSettingsSection: View {
         }
     }
 }
+
+#if os(iOS)
+private struct LockScreenCoexistenceSettingsPage: View {
+    var body: some View {
+        SettingsPageForm { LockScreenCoexistenceSettingsSection() }
+            .settingsPageTitle("锁屏、灵动岛与共存")
+    }
+}
+
+/// Lock Screen / Dynamic Island lyrics, cover lyrics, and the
+/// long-press HUD. No sheet is presented from this section.
+private struct LockScreenCoexistenceSettingsSection: View {
+    @EnvironmentObject private var settings: SettingsManager
+
+    var body: some View {
+        Section {
+            DetailedToggleRow("锁屏与灵动岛文字歌词",
+                   detail: "仅在锁屏/灵动岛文字栏滚动显示当前歌词，不改动封面图标；关闭则只显示原歌名与静态高清封面",
+                   isOn: $settings.lockScreenLyricsEnabled)
+            if settings.lockScreenLyricsEnabled {
+                Picker("锁屏歌词位置", selection: $settings.lockScreenLyricsMode) {
+                    ForEach(CarBluetoothLyricsMode.allCases) { mode in
+                        Text(mode.displayName).tag(mode)
+                    }
+                }
+                Toggle("自动微调提前 (+0.18s)", isOn: Binding(
+                    get: { settings.lockScreenLyricOffset == nil },
+                    set: { settings.lockScreenLyricOffset = $0 ? nil : 0.18 }))
+                if let lockOffset = settings.lockScreenLyricOffset {
+                    VStack(alignment: .leading, spacing: 6) {
+                        Text(abs(lockOffset) < 0.05
+                             ? "锁屏歌词同步偏移  0.0 秒"
+                             : String(format: "锁屏歌词同步偏移  %+.1f 秒", lockOffset))
+                            .monospacedDigit()
+                        Slider(value: Binding(get: { settings.lockScreenLyricOffset ?? 0.18 },
+                                              set: { settings.lockScreenLyricOffset = $0 }),
+                               in: -2.0...3.0, step: 0.1)
+                        Text("若锁屏/灵动岛歌词与人声略有快慢，可在此 -2.0 ~ +3.0 秒微调（+ 为提前显示）。")
+                            .font(Theme.Typography.caption)
+                            .foregroundStyle(.secondary)
+                    }
+                }
+            }
+            DetailedToggleRow("锁屏全屏封面（Heartbeat 同款 · 3:4 人脸构图）",
+                   detail: "iOS 26+ 锁屏界面铺满全屏专辑封面；任何静态封面都会自动按 3:4 人脸/主体智能构图生成高清全屏锁屏封面并预热下一首",
+                   isOn: $settings.lockScreenFullScreenArtworkEnabled)
+            if settings.lockScreenFullScreenArtworkEnabled {
+                DetailedToggleRow("Vision 人脸/主体智能构图",
+                       detail: "自动识别专辑封面中的人物面部或视觉主体，避免锁屏竖版裁剪切到人脸",
+                       isOn: $settings.lockScreenFaceFramingEnabled)
+            }
+            DetailedToggleRow("锁屏封面三行歌词（独立可选）",
+                   detail: "默认关闭以保持灵动岛封面稳定不刷新且更省电；开启后会在锁屏封面底部实时绘制三行同步歌词",
+                   isOn: $settings.lockScreenCoverLyricsEnabled)
+            if UIDevice.current.userInterfaceIdiom == .phone {
+                DetailedToggleRow("灵动岛长按播控",
+                       detail: "长按灵动岛区域展开悬浮播控（封面、歌词、进度与切歌）；播放页打开时不触发",
+                       isOn: $settings.dynamicIslandPullDownEnabled)
+            }
+        } header: {
+            Text("锁屏、灵动岛与共存")
+        } footer: {
+            Text("智能切换播放默认开启且不与控制中心/灵动岛冲突：播放其他应用时自动让出，对方播完后自动恢复本应用的锁屏、控制中心与灵动岛显示。")
+        }
+    }
+}
+
+private struct BottomBarGesturesSettingsPage: View {
+    var body: some View {
+        SettingsPageForm { BottomBarGesturesSettingsSection() }
+            .settingsPageTitle("底部栏与手势")
+    }
+}
+
+/// iPhone portrait bottom navigation style picker (enhanced only).
+private struct BottomBarGesturesSettingsSection: View {
+    @EnvironmentObject private var settings: SettingsManager
+
+    var body: some View {
+        Section {
+            Picker("底部导航栏样式", selection: $settings.iosBottomBarStyle) {
+                ForEach(IOSBottomBarStyle.allCases) { style in
+                    Text(style.title).tag(style)
+                }
+            }
+            Text(settings.iosBottomBarStyle.summary)
+                .font(Theme.Typography.caption)
+                .foregroundStyle(.secondary)
+            if settings.iosBottomBarStyle == .appleMusicCollapsible || settings.iosBottomBarStyle == .safariCompact {
+                DetailedToggleRow("底栏随页面滚动自动收缩",
+                       detail: settings.iosBottomBarStyle == .safariCompact
+                           ? "向下浏览页面时 Safari 极简胶囊平滑收窄贴底，向上轻滑或点按即展开恢复"
+                           : "向下浏览页面时底栏丝滑收缩为单行悬浮胶囊（iOS 26 采用系统原生液态玻璃动态收缩），向上轻滑或点按即展开恢复",
+                       isOn: $settings.safariBarScrollCollapseEnabled)
+                if settings.iosBottomBarStyle == .appleMusicCollapsible {
+                    if #unavailable(iOS 26.0) {
+                        DetailedToggleRow("底栏显示独立「搜索」标签",
+                               detail: "默认关闭仅显示「推荐 / 探索」避免重复；开启后底栏胶囊内恢复三标签",
+                               isOn: $settings.appleMusicBarShowSearchTab)
+                    }
+                }
+            }
+            DetailedToggleRow("底栏播控实时显示同步歌词",
+                   detail: "默认关闭；开启后在底栏迷你播放条中实时显示当前同步歌词",
+                   isOn: $settings.appleMusicBarLiveLyricsEnabled)
+        } header: {
+            Text("底部栏与手势")
+        }
+    }
+}
+
+/// Toggle row with a secondary detail line, shared by the lock-screen and
+/// bottom-bar sub-pages (same layout as the general page's `toggle` helper).
+private struct DetailedToggleRow: View {
+    let title: LocalizedStringKey
+    let detail: LocalizedStringKey
+    @Binding var isOn: Bool
+
+    init(_ title: LocalizedStringKey, detail: LocalizedStringKey, isOn: Binding<Bool>) {
+        self.title = title
+        self.detail = detail
+        self._isOn = isOn
+    }
+
+    var body: some View {
+        Toggle(isOn: $isOn) {
+            VStack(alignment: .leading, spacing: Theme.Spacing.tight) {
+                Text(title)
+                Text(detail)
+                    .font(Theme.Typography.caption)
+                    .foregroundStyle(.secondary)
+            }
+        }
+        .accessibilityLabel(title)
+        .accessibilityHint(detail)
+    }
+}
+#endif
 
 private struct ChorusSettingsPage: View {
     var body: some View {
