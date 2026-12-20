@@ -278,6 +278,9 @@ final class SettingsManager: ObservableObject {
         static let aggregateRoamingSelections = "settings.aggregateRoamingSelections"
         static let aggregateRoamingWeights = "settings.aggregateRoamingWeights"
         static let aggregateRoamingTasteBoostEnabled = "settings.aggregateRoamingTasteBoostEnabled"
+        static let lowPowerMode = "settings.lowPowerMode"
+        static let enhancedFeaturesEnabled = "settings.enhancedFeaturesEnabled"
+        static let enhancedEasterEggUnlocked = "settings.enhancedEasterEggUnlocked"
     }
 
     /// The tier the current network asks for. Set by the network's slider;
@@ -475,7 +478,61 @@ final class SettingsManager: ObservableObject {
     /// AutoMix analyzes the upcoming track's audio, which costs CPU and,
     /// for streamed tracks, an extra download.
     @Published var automixEnabled: Bool {
-        didSet { RunLog.setting("AutoMix", oldValue, automixEnabled); UserDefaults.standard.set(automixEnabled, forKey: Keys.automix) }
+        didSet {
+            RunLog.setting("AutoMix", oldValue, automixEnabled)
+            UserDefaults.standard.set(automixEnabled, forKey: Keys.automix)
+            AudioStudioManager.shared.broadcast()
+        }
+    }
+
+    // MARK: - 音效 Studio 门控（第 6 批）
+
+    /// Master switch for Studio enhanced features (audio FX / pitch-speed tuning).
+    /// When `false`, `AudioStudioManager` returns a bypass render configuration
+    /// so playback stays stock dry. Defaults to `true` (as in the enhanced
+    /// build); the FX themselves still default to off / flat in
+    /// `AudioStudioManager`, so default playback is unchanged.
+    @Published var enhancedFeaturesEnabled: Bool {
+        didSet {
+            RunLog.setting("增强版功能模式", oldValue, enhancedFeaturesEnabled)
+            UserDefaults.standard.set(enhancedFeaturesEnabled, forKey: Keys.enhancedFeaturesEnabled)
+            AudioStudioManager.shared.broadcast()
+            NotificationCenter.default.post(name: .codaEnhancedFeaturesChanged, object: enhancedFeaturesEnabled)
+        }
+    }
+
+    /// Tracks whether the hidden enhanced toggle has been revealed via the
+    /// 3-tap version easter egg.
+    @Published var enhancedEasterEggUnlocked: Bool {
+        didSet {
+            UserDefaults.standard.set(enhancedEasterEggUnlocked, forKey: Keys.enhancedEasterEggUnlocked)
+        }
+    }
+
+    /// Convenience alias for gating enhanced UI surfaces.
+    var isEnhancedActive: Bool { enhancedFeaturesEnabled }
+
+    /// Switches into Pure Vanilla Mode, bypassing all Studio DSP.
+    func enterPureVanillaMode() {
+        enhancedEasterEggUnlocked = false
+        enhancedFeaturesEnabled = false
+    }
+
+    /// Restores Enhanced Mode after unlocking via the 3-tap version easter egg.
+    func enableEnhancedFeaturesFromEasterEgg() {
+        enhancedEasterEggUnlocked = true
+        enhancedFeaturesEnabled = true
+    }
+
+    /// Lightweight Eco / Power Saver Mode: suspends optional EQ/Reverb/Spatial
+    /// FX in `AudioStudioManager` (explicit pitch/speed tuning is still honored).
+    @Published var lowPowerMode: Bool {
+        didSet {
+            UserDefaults.standard.set(lowPowerMode, forKey: Keys.lowPowerMode)
+            AudioStudioManager.shared.broadcast()
+            NotificationCenter.default.post(name: .codaLowPowerModeChanged, object: lowPowerMode)
+            RunLog.info(.settings, lowPowerMode ? "已开启轻量省电模式（已关闭实时音效 DSP）" : "已关闭轻量省电模式（已恢复常规音效配置）")
+        }
     }
 
     #if os(iOS)
@@ -678,6 +735,10 @@ final class SettingsManager: ObservableObject {
         autoCheckUpdates = defaults.object(forKey: Keys.autoCheckUpdates) as? Bool ?? true
         showDesktopLyrics = defaults.object(forKey: Keys.desktopLyrics) as? Bool ?? false
         automixEnabled = defaults.object(forKey: Keys.automix) as? Bool ?? false
+        let storedEnhanced = defaults.object(forKey: Keys.enhancedFeaturesEnabled) as? Bool ?? true
+        enhancedFeaturesEnabled = storedEnhanced
+        enhancedEasterEggUnlocked = defaults.object(forKey: Keys.enhancedEasterEggUnlocked) as? Bool ?? storedEnhanced
+        lowPowerMode = defaults.object(forKey: Keys.lowPowerMode) as? Bool ?? false
         Keys.legacyAutoMixKeys.forEach(defaults.removeObject(forKey:))
         #if os(iOS)
         keepNowPlayingAwake = defaults.bool(forKey: Keys.keepNowPlayingAwake)
@@ -718,4 +779,9 @@ final class SettingsManager: ObservableObject {
             Self.mainWindowAmbientBackgroundIntensityRange.upperBound
         )
     }
+}
+
+extension Notification.Name {
+    static let codaLowPowerModeChanged = Notification.Name("coda.lowPowerModeChanged")
+    static let codaEnhancedFeaturesChanged = Notification.Name("coda.enhancedFeaturesChanged")
 }

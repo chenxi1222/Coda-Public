@@ -1721,6 +1721,8 @@ struct NowPlayingTrackMoreMenu: View {
     @ObservedObject private var mode = AggregateMode.shared
     @State private var showSimilarSongs = false
     @State private var showSongRecognition = false
+    @State private var showAudioStudio = false
+    @State private var showQuickHub = false
 
     #if os(macOS)
     @EnvironmentObject private var settings: SettingsManager
@@ -1735,6 +1737,14 @@ struct NowPlayingTrackMoreMenu: View {
             }
             .sheet(isPresented: $showSongRecognition) {
                 SongRecognitionSheet()
+                    .environmentObject(player)
+            }
+            .sheet(isPresented: $showAudioStudio) {
+                AudioStudioSheet(initialTab: .effects)
+                    .environmentObject(player)
+            }
+            .sheet(isPresented: $showQuickHub) {
+                StudioQuickHubSheet()
                     .environmentObject(player)
             }
     }
@@ -1841,6 +1851,22 @@ struct NowPlayingTrackMoreMenu: View {
         } label: {
             Label("听歌识曲", systemImage: "waveform.badge.magnifyingglass")
         }
+        Button {
+            #if os(macOS)
+            showsMorePopover = false
+            #endif
+            showAudioStudio = true
+        } label: {
+            Label("专业音效与均衡器", systemImage: "slider.vertical.3")
+        }
+        Button {
+            #if os(macOS)
+            showsMorePopover = false
+            #endif
+            showQuickHub = true
+        } label: {
+            Label("快捷插件面板", systemImage: "puzzlepiece.extension.fill")
+        }
         if track.album.id != 0 {
             let album = track.album
             Button { onOpenDestination?(.album(album.id)) } label: {
@@ -1902,6 +1928,22 @@ struct NowPlayingTrackMoreMenu: View {
             showSongRecognition = true
         } label: {
             Label("听歌识曲", systemImage: "waveform.badge.magnifyingglass")
+        }
+        Button {
+            #if os(macOS)
+            showsMorePopover = false
+            #endif
+            showAudioStudio = true
+        } label: {
+            Label("专业音效与均衡器", systemImage: "slider.vertical.3")
+        }
+        Button {
+            #if os(macOS)
+            showsMorePopover = false
+            #endif
+            showQuickHub = true
+        } label: {
+            Label("快捷插件面板", systemImage: "puzzlepiece.extension.fill")
         }
         TrackDownloadActions(track: track, showsIcons: true)
     }

@@ -415,6 +415,10 @@ final class PlayerService: ObservableObject {
         volume = UserDefaults.standard.object(forKey: "player.volume") as? Float ?? 0.8
         #endif
         engine.volume = volume
+        AudioStudioManager.shared.onRenderConfigurationChanged = { [weak self] config in
+            self?.engine.applyStudioConfiguration(config)
+        }
+        AudioStudioManager.shared.broadcast()
         repeatMode = UserDefaults.standard.string(forKey: "player.repeat")
             .flatMap(RepeatMode.init) ?? .off
 
@@ -1341,6 +1345,10 @@ final class PlayerService: ObservableObject {
         guard !isScrubbing, pendingSeek == nil,
               let seconds = engine.currentPlaybackTime, seconds.isFinite else { return }
         samplePlaybackReporting(position: seconds, advancing: isPlaying && engine.state == .playing && !isBuffering)
+        if isPlaying, let loopTarget = AudioStudioManager.shared.abLoopJumpTarget(for: seconds) {
+            seek(to: loopTarget)
+            return
+        }
         updateLyricsCursor(at: seconds)
         if let actualDuration = engine.playbackDuration(referenceDuration: currentTrack?.duration ?? duration), abs(actualDuration - duration) > 0.1 {
             duration = actualDuration
@@ -1697,6 +1705,7 @@ final class PlayerService: ObservableObject {
         }
 
         ChorusLocatorService.shared.onTrackWillStart(track: track)
+        AudioStudioManager.shared.handleTrackChanged(trackKey: "\(track.provider.rawValue):\(track.id)", localFileURL: localLease?.url)
         NowPlayingManager.shared.updateMetadata(for: track, duration: track.duration)
         persistState()
 

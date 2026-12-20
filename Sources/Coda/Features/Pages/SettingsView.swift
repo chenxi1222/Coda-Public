@@ -214,6 +214,7 @@ private struct GeneralSettingsPage: View {
             }
             ChorusSettingsSection()
             AggregateRoamingSettingsSection()
+            AudioStudioSettingsSection()
         }
         .settingsPageTitle("外观")
         #else
@@ -230,6 +231,7 @@ private struct GeneralSettingsPage: View {
             }
             ChorusSettingsSection()
             AggregateRoamingSettingsSection()
+            AudioStudioSettingsSection()
             if UIDevice.current.userInterfaceIdiom == .phone {
                 Section {
                     toggle("动态封面", detail: "用歌名、歌手与专辑名在 Apple Music 网页匹配动态封面，在播放页大封面中全屏显示", isOn: $settings.motionCoverEnabled)
@@ -419,6 +421,74 @@ private struct AggregateRoamingSettingsSection: View {
         }
         .sheet(isPresented: $showRoamingConfig) {
             AggregateRoamingConfigSheet().environmentObject(player)
+        }
+    }
+}
+
+/// 专业音效与升降调设置（移植自增强版，文案与摘要一致；AI 分轨 / K 歌属后续批次）。
+private struct AudioStudioSettingsSection: View {
+    @EnvironmentObject private var player: PlayerService
+    @ObservedObject private var studio = AudioStudioManager.shared
+    @State private var showAudioStudio = false
+    @State private var showQuickHub = false
+
+    var body: some View {
+        Section {
+            Toggle(isOn: $studio.fxEnabled) {
+                VStack(alignment: .leading, spacing: 3) {
+                    Text("专业音效引擎")
+                    Text(studio.fxEnabled ? "实时本地 DSP 处理中 · 零网络依赖" : "当前直通原声播放 · 零额外 CPU / 耗电")
+                        .font(Theme.Typography.caption)
+                        .foregroundStyle(.secondary)
+                }
+            }
+            .tint(Theme.accent)
+
+            Button {
+                showAudioStudio = true
+            } label: {
+                HStack {
+                    Label("音效均衡器与专业调节", systemImage: "slider.horizontal.3")
+                        .foregroundStyle(.primary)
+                    Spacer()
+                    Text(studio.fxEnabled ? "已开启" : "原声直通")
+                        .font(Theme.Typography.caption)
+                        .foregroundStyle(studio.fxEnabled ? Theme.accent : .secondary)
+                    Image(systemName: "chevron.right")
+                        .font(.caption.weight(.semibold))
+                        .foregroundStyle(.tertiary)
+                }
+                .contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
+
+            Button {
+                showQuickHub = true
+            } label: {
+                HStack {
+                    Label("快捷插件面板", systemImage: "puzzlepiece.extension.fill")
+                        .foregroundStyle(.primary)
+                    Spacer()
+                    Text(studio.tuning.pitchSummary)
+                        .font(Theme.Typography.caption)
+                        .foregroundStyle(.secondary)
+                    Image(systemName: "chevron.right")
+                        .font(.caption.weight(.semibold))
+                        .foregroundStyle(.tertiary)
+                }
+                .contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
+        } header: {
+            Label("专业音效与升降调", systemImage: "slider.vertical.3")
+        } footer: {
+            Text("38 套音效预设与 10 段均衡器、空间声场、环境混响、设备声学优化，以及升降调、变速与 A-B 段落循环，均在「音效均衡器与专业调节」中设置。")
+        }
+        .sheet(isPresented: $showAudioStudio) {
+            AudioStudioSheet().environmentObject(player)
+        }
+        .sheet(isPresented: $showQuickHub) {
+            StudioQuickHubSheet().environmentObject(player)
         }
     }
 }
