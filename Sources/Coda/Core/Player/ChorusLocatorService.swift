@@ -724,13 +724,17 @@ struct ChorusQuickMenuItems: View {
     let player: PlayerService
     var includeJumpToChorus: Bool = true
     var onAction: (() -> Void)? = nil
+    // State is passed in from the (observed) parent instead of only being read
+    // via @ObservedObject here: SwiftUI caches Menu/contextMenu content, so a
+    // menu first built while preview was off kept showing "开启" after it was
+    // enabled, leaving no visible way to turn it off from the player.
+    var previewOn: Bool = SettingsManager.shared.chorusPreviewModeEnabled
+    var previewActive: Bool = ChorusLocatorService.shared.isPreviewCountdownActive
 
     @ObservedObject private var chorusLocator = ChorusLocatorService.shared
     @ObservedObject private var settings = SettingsManager.shared
 
     var body: some View {
-        let previewOn = settings.chorusPreviewModeEnabled
-        let previewActive = chorusLocator.isPreviewCountdownActive
         let canJump = player.currentTrack != nil && player.duration > 10
 
         if includeJumpToChorus && canJump {

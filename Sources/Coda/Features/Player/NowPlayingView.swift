@@ -2349,7 +2349,7 @@ private struct ChorusJumpButton: View {
         return Group {
             #if os(iOS)
             Menu {
-                ChorusQuickMenuItems(player: player)
+                ChorusQuickMenuItems(player: player, previewOn: previewOn, previewActive: previewActive)
             } label: {
                 flameLabel
             } primaryAction: {
@@ -2364,10 +2364,11 @@ private struct ChorusJumpButton: View {
             }
             .buttonStyle(.pressable)
             .contextMenu {
-                ChorusQuickMenuItems(player: player)
+                ChorusQuickMenuItems(player: player, previewOn: previewOn, previewActive: previewActive)
             }
             #endif
         }
+        .id(previewOn)
         .disabled(!enabled)
         .help(
             previewActive
