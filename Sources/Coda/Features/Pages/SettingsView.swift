@@ -245,11 +245,15 @@ private struct GeneralSettingsPage: View {
                 }
             }
             Toggle(isOn: $settings.autoResumeOnHeadphonesReconnect) {
-                VStack(alignment: .leading, spacing: Theme.Spacing.tight) {
-                    Text("戴上耳机自动恢复播放")
-                    Text("摘下或断开耳机自动暂停，15 分钟内戴回自动续播")
-                        .font(Theme.Typography.caption)
-                        .foregroundStyle(.secondary)
+                Label {
+                    VStack(alignment: .leading, spacing: Theme.Spacing.tight) {
+                        Text("戴上耳机自动恢复播放")
+                        Text("摘下或断开耳机自动暂停，15 分钟内戴回自动续播")
+                            .font(Theme.Typography.caption)
+                            .foregroundStyle(.secondary)
+                    }
+                } icon: {
+                    Image(systemName: "headphones")
                 }
             }
         } header: {
