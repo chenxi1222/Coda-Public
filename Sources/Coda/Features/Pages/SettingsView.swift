@@ -123,13 +123,17 @@ struct SettingsPageView: View {
 struct SettingsPageLink<Status: View>: View {
     let page: SettingsPage
     let title: LocalizedStringKey
-    let systemImage: String
+    var systemImage: String? = nil
     @ViewBuilder var status: Status
 
     var body: some View {
         NavigationLink(value: Destination.settings(page)) {
             HStack {
-                Label(title, systemImage: systemImage)
+                if let systemImage {
+                    Label(title, systemImage: systemImage)
+                } else {
+                    Text(title)
+                }
                 Spacer()
                 status.foregroundStyle(.secondary)
             }
@@ -221,41 +225,33 @@ private struct GeneralSettingsPage: View {
     /// sub-page under 通用 instead of expanding inline.
     private var enhancedFeatureLinks: some View {
         Section {
-            SettingsPageLink(page: .chorus, title: "高潮速听连播", systemImage: "flame.fill") {
+            SettingsPageLink(page: .chorus, title: "高潮速听连播") {
                 Text(settings.chorusPreviewModeEnabled ? "已开启" : "已关闭")
             }
-            SettingsPageLink(page: .roaming, title: "跨平台聚合漫游", systemImage: "dot.radiowaves.left.and.right") {
+            SettingsPageLink(page: .roaming, title: "跨平台聚合漫游") {
                 Text(settings.aggregateRoamingEnabled ? "已开启" : "已关闭")
             }
             AudioStudioSettingsLink()
-            SettingsPageLink(page: .playerActionBar, title: "播放页功能栏自定义", systemImage: "square.grid.2x2") {
+            SettingsPageLink(page: .playerActionBar, title: "播放页功能栏自定义") {
                 Text("已选 \(settings.playerActionBarItems.count) 项")
             }
-            SettingsPageLink(page: .bluetoothDriving, title: "蓝牙分级、驾驶模式与 CarPlay", systemImage: "car.fill") {
+            SettingsPageLink(page: .bluetoothDriving, title: "蓝牙分级、驾驶模式与 CarPlay") {
                 Text(settings.bluetoothDrivingTriggerMode.shortTitle)
             }
             Toggle(isOn: $settings.localAudioLibraryEnabled) {
-                Label {
-                    VStack(alignment: .leading, spacing: Theme.Spacing.tight) {
-                        Text("显示本地音乐（扫描本机音频文件）")
-                        Text("开启后在曲库页扫描 MP3/FLAC/M4A/WAV 与 .lrc 歌词；默认关闭")
-                            .font(Theme.Typography.caption)
-                            .foregroundStyle(.secondary)
-                    }
-                } icon: {
-                    Image(systemName: "externaldrive.fill")
+                VStack(alignment: .leading, spacing: Theme.Spacing.tight) {
+                    Text("显示本地音乐（扫描本机音频文件）")
+                    Text("开启后在曲库页扫描 MP3/FLAC/M4A/WAV 与 .lrc 歌词；默认关闭")
+                        .font(Theme.Typography.caption)
+                        .foregroundStyle(.secondary)
                 }
             }
             Toggle(isOn: $settings.autoResumeOnHeadphonesReconnect) {
-                Label {
-                    VStack(alignment: .leading, spacing: Theme.Spacing.tight) {
-                        Text("戴上耳机自动恢复播放")
-                        Text("摘下或断开耳机自动暂停，15 分钟内戴回自动续播")
-                            .font(Theme.Typography.caption)
-                            .foregroundStyle(.secondary)
-                    }
-                } icon: {
-                    Image(systemName: "headphones")
+                VStack(alignment: .leading, spacing: Theme.Spacing.tight) {
+                    Text("戴上耳机自动恢复播放")
+                    Text("摘下或断开耳机自动暂停，15 分钟内戴回自动续播")
+                        .font(Theme.Typography.caption)
+                        .foregroundStyle(.secondary)
                 }
             }
         } header: {
@@ -302,11 +298,11 @@ private struct GeneralSettingsPage: View {
             }
             if settings.enhancedFeaturesEnabled {
                 Section {
-                    SettingsPageLink(page: .lockScreenCoexistence, title: "锁屏、灵动岛与共存", systemImage: "lock.fill") {
+                    SettingsPageLink(page: .lockScreenCoexistence, title: "锁屏、灵动岛与共存") {
                         Text(settings.lockScreenLyricsEnabled ? "歌词已开启" : "歌词已关闭")
                     }
                     if UIDevice.current.userInterfaceIdiom == .phone {
-                        SettingsPageLink(page: .bottomBarGestures, title: "底部栏与手势", systemImage: "inset.filled.bottomthird.square") {
+                        SettingsPageLink(page: .bottomBarGestures, title: "底部栏与手势") {
                             Text(bottomBarStyleShortTitle)
                         }
                     }
@@ -319,7 +315,7 @@ private struct GeneralSettingsPage: View {
             }
             if UIDevice.current.userInterfaceIdiom == .phone {
                 Section {
-                    SettingsPageLink(page: .experimentalFeatures, title: "实验性功能", systemImage: "sparkles") {
+                    SettingsPageLink(page: .experimentalFeatures, title: "实验性功能") {
                         Text(settings.motionCoverEnabled ? "已开启" : "已关闭")
                     }
                 }
@@ -667,7 +663,7 @@ private struct AudioStudioSettingsLink: View {
     @ObservedObject private var studio = AudioStudioManager.shared
 
     var body: some View {
-        SettingsPageLink(page: .audioStudio, title: "专业音效与升降调", systemImage: "slider.vertical.3") {
+        SettingsPageLink(page: .audioStudio, title: "专业音效与升降调") {
             Text(studio.fxEnabled ? "已开启" : "原声直通")
         }
     }
