@@ -205,6 +205,11 @@ final class NowPlayingManager {
             player.$lyrics,
             SettingsManager.shared.$showLockScreenLyrics.removeDuplicates()
         )
+        // @Published emits in willSet, so a synchronous sink would read the
+        // previous activeIndex/lyrics/setting back off the objects and the
+        // lock screen would lag exactly one lyric line behind. Deferring to
+        // the main queue (as the sinks below do) reads the stored values.
+        .receive(on: DispatchQueue.main)
         .sink { [weak self] _, _, _ in
             self?.refreshBluetoothLyricsState(immediate: true)
         }
