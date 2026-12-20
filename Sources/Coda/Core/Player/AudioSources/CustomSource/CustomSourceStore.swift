@@ -16,6 +16,8 @@ struct CustomSource: Codable, Identifiable, Hashable, Sendable {
     var importedAt: Date
     /// Platforms and tiers from the last successful load, shown before loading again.
     var capabilities: [String: [String]]?
+    /// Last successful end-to-end latency probe in milliseconds (persisted for speed-priority ranking).
+    var lastLatencyMs: Int? = nil
 
     var info: [String: String] {
         ["name": name, "description": summary, "version": version, "author": author,
@@ -125,7 +127,8 @@ final class CustomSourceStore: ObservableObject {
             sourceURL: sourceURL,
             isEnabled: existing.map { sources[$0].isEnabled } ?? true,
             importedAt: Date(),
-            capabilities: nil)
+            capabilities: nil,
+            lastLatencyMs: existing.flatMap { sources[$0].lastLatencyMs })
         if let existing {
             sources[existing] = source
         } else {
@@ -200,14 +203,143 @@ final class CustomSourceStore: ObservableObject {
         }
     }
 
-    // MARK: - Latency
+    // MARK: - Latency & Speed-Priority Sorting
 
     var isMeasuringLatency: Bool { latencies.values.contains(.measuring) }
+
+    /// Whether any enabled source has a live or persisted latency reading that can be sorted on.
+    var hasSortableLatencies: Bool {
+        enabledSources.contains { source in
+            if case .measured = latencies[source.id] { return true }
+            if case .failed = latencies[source.id] { return true }
+            return source.lastLatencyMs != nil
+        }
+    }
+
+    /// The ID of the fastest successfully measured enabled source (for UI badge highlighting).
+    var fastestEnabledSourceID: String? {
+        var best: (id: String, ms: Int)?
+        for source in enabledSources {
+            guard let ms = effectiveLatencyMs(for: source) else { continue }
+            if best == nil || ms < best!.ms {
+                best = (source.id, ms)
+            }
+        }
+        return best?.id
+    }
+
+    /// Returns the live measured latency, or persisted `lastLatencyMs` when not currently failed.
+    func effectiveLatencyMs(for source: CustomSource) -> Int? {
+        switch latencies[source.id] {
+        case .measured(let ms): return ms
+        case .failed: return nil
+        case .measuring, nil: return source.lastLatencyMs
+        }
+    }
+
+    /// Playback ranking bonus so lower-latency verified sources genuinely win priority.
+    func speedPriorityBonus(for id: String) -> Double {
+        if let live = latencies[id] {
+            switch live {
+            case .measured(let ms):
+                return Self.latencyScoreBonus(milliseconds: ms)
+            case .failed:
+                return -15
+            case .measuring:
+                break
+            }
+        }
+        if let persisted = sources.first(where: { $0.id == id })?.lastLatencyMs {
+            return Self.latencyScoreBonus(milliseconds: persisted)
+        }
+        return 0
+    }
+
+    nonisolated static func latencyScoreBonus(milliseconds: Int) -> Double {
+        switch milliseconds {
+        case ..<300: return 12
+        case ..<700: return 8
+        case ..<1500: return 4
+        default: return 0
+        }
+    }
+
+    /// Pure deterministic speed-priority sort:
+    /// Enabled sources first (fastest live/persisted latency ascending -> unmeasured -> failed),
+    /// followed by disabled sources in their original relative order.
+    nonisolated static func sortedByLatency(
+        _ sources: [CustomSource],
+        latencies: [String: Latency]
+    ) -> [CustomSource] {
+        let indexed = Array(sources.enumerated())
+        let enabled = indexed.filter { $0.element.isEnabled }
+        let disabled = indexed.filter { !$0.element.isEnabled }.map(\.element)
+
+        func rankKey(for item: (offset: Int, element: CustomSource)) -> (Int, Int, Int) {
+            let source = item.element
+            if let live = latencies[source.id] {
+                switch live {
+                case .measured(let ms):
+                    return (0, ms, item.offset)
+                case .failed:
+                    return (3, Int.max, item.offset)
+                case .measuring:
+                    if let saved = source.lastLatencyMs {
+                        return (1, saved, item.offset)
+                    }
+                    return (2, Int.max, item.offset)
+                }
+            }
+            if let saved = source.lastLatencyMs {
+                return (1, saved, item.offset)
+            }
+            return (2, Int.max, item.offset)
+        }
+
+        let orderedEnabled = enabled
+            .sorted { rankKey(for: $0) < rankKey(for: $1) }
+            .map(\.element)
+        return orderedEnabled + disabled
+    }
+
+    /// Reorders enabled sources fastest-first using current/persisted latencies and persists the new priority.
+    @discardableResult
+    func sortByLatency(notify: Bool = true) -> Int {
+        let reordered = Self.sortedByLatency(sources, latencies: latencies)
+        let measuredCount = enabledSources.filter { effectiveLatencyMs(for: $0) != nil }.count
+        if reordered.map(\.id) != sources.map(\.id) {
+            sources = reordered
+            save()
+        }
+        if notify {
+            if let fastest = enabledSources.first, let ms = effectiveLatencyMs(for: fastest) {
+                RunLog.info(.source, "已按延迟排序 \(measuredCount) 个音源，当前最快：\(fastest.name)（\(ms) ms）")
+                ToastCenter.shared.show("已按延迟排序 · 最快「\(fastest.name)」\(ms) ms")
+            } else {
+                ToastCenter.shared.show("未检测到可用音源，请检查网络或音源脚本")
+            }
+        }
+        return measuredCount
+    }
 
     /// Measures every enabled script. Only runs when the user asks: each check
     /// is a real request to the script's service.
     func measureLatencies() {
         for source in enabledSources { measureLatency(source.id) }
+    }
+
+    /// Concurrently probes all enabled sources and automatically sorts them fastest-first upon completion.
+    func measureLatenciesAndSort() {
+        let targets = enabledSources.map(\.id)
+        guard !targets.isEmpty else { return }
+        let tasks = targets.compactMap { measureLatency($0) }
+        Task { @MainActor [weak self] in
+            for task in tasks {
+                await task.value
+            }
+            guard let self else { return }
+            self.sortByLatency(notify: true)
+        }
     }
 
     @discardableResult
@@ -227,6 +359,20 @@ final class CustomSourceStore: ObservableObject {
             guard !Task.isCancelled else { return }
             measurements[id] = nil
             latencies[id] = result
+            if let idx = sources.firstIndex(where: { $0.id == id }) {
+                switch result {
+                case .measured(let ms):
+                    sources[idx].lastLatencyMs = ms
+                    save()
+                case .failed:
+                    if sources[idx].lastLatencyMs != nil {
+                        sources[idx].lastLatencyMs = nil
+                        save()
+                    }
+                case .measuring:
+                    break
+                }
+            }
         }
         measurements[id] = task
         return task

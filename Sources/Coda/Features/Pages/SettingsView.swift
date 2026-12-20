@@ -224,6 +224,14 @@ private struct GeneralSettingsPage: View {
             SettingsPageLink(page: .bluetoothDriving, title: "蓝牙分级、驾驶模式与 CarPlay", systemImage: "car.fill") {
                 Text(settings.bluetoothDrivingTriggerMode.shortTitle)
             }
+            Toggle(isOn: $settings.localAudioLibraryEnabled) {
+                VStack(alignment: .leading, spacing: Theme.Spacing.tight) {
+                    Text("显示本地音乐（扫描本机音频文件）")
+                    Text("开启后在曲库页扫描 MP3/FLAC/M4A/WAV 与 .lrc 歌词；默认关闭")
+                        .font(Theme.Typography.caption)
+                        .foregroundStyle(.secondary)
+                }
+            }
             Toggle(isOn: $settings.autoResumeOnHeadphonesReconnect) {
                 VStack(alignment: .leading, spacing: Theme.Spacing.tight) {
                     Text("戴上耳机自动恢复播放")
@@ -279,6 +287,7 @@ private struct GeneralSettingsPage: View {
                 if UIDevice.current.userInterfaceIdiom == .phone {
                     bottomBarSection
                 }
+                coverTransitionSection
                 enhancedFeatureLinks
             }
             pureVanillaSection
@@ -372,6 +381,46 @@ private struct GeneralSettingsPage: View {
                    isOn: $settings.appleMusicBarLiveLyricsEnabled)
         } header: {
             Text("底部栏与手势")
+        }
+    }
+
+    /// 切歌封面水波纹过渡（增强版 1:1）。No sheet is presented from this section.
+    private var coverTransitionSection: some View {
+        Section {
+            Picker("切歌封面过渡", selection: $settings.coverTransitionStyle) {
+                ForEach(CoverTransitionStyle.allCases) { style in
+                    Text(style.title).tag(style)
+                }
+            }
+            if settings.coverTransitionStyle == .ripple {
+                Text("切歌时采用 Heartbeat 同款 Metal 水波纹扩散圆环过渡，新封面随水波纹一圈圈涟漪切入（省电模式自动跳过）。")
+                    .font(Theme.Typography.caption)
+                    .foregroundStyle(.secondary)
+            } else if settings.coverTransitionStyle == .ripple2 {
+                VStack(alignment: .leading, spacing: 6) {
+                    Text("波纹强度：\(Int(settings.ripple2Strength))")
+                        .font(Theme.Typography.caption)
+                    Slider(value: $settings.ripple2Strength, in: 5...60, step: 1)
+                    Text("波纹密度：\(Int(settings.ripple2Density))")
+                        .font(Theme.Typography.caption)
+                    Slider(value: $settings.ripple2Density, in: 5...45, step: 1)
+                    Text("扩散时长：\(String(format: "%.1fs", settings.ripple2Duration))")
+                        .font(Theme.Typography.caption)
+                    Slider(value: $settings.ripple2Duration, in: 0.6...4.0, step: 0.1)
+                    Text("边缘柔化：\(Int(settings.ripple2Softness))")
+                        .font(Theme.Typography.caption)
+                    Slider(value: $settings.ripple2Softness, in: 20...240, step: 5)
+                    Button("恢复水波纹默认参数") {
+                        settings.ripple2Strength = 25
+                        settings.ripple2Density = 20
+                        settings.ripple2Duration = 2.0
+                        settings.ripple2Softness = 100
+                    }
+                    .font(Theme.Typography.caption)
+                }
+            }
+        } header: {
+            Text("播放页视觉与切歌过渡")
         }
     }
 

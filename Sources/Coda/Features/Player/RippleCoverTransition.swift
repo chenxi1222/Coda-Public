@@ -11,7 +11,8 @@ import os
 /// Parameters for one ripple transition. Defaults are verbatim from
 /// RippleDefaults.standard (duration 2.0, amplitude 25, frequency 20, decay 3.5, speed 1200)
 /// and TransitionRevealTuning.standard (duration 0.45, feather 100).
-/// Public has no cover-transition settings, so the fixed standard values are used.
+/// `.ripple` uses these fixed values; `.ripple2` overrides strength (amplitude),
+/// density (frequency), duration and softness (feather) from Settings sliders.
 struct RippleCoverTransitionTuning: Equatable, Sendable {
     var rippleDuration: TimeInterval = 2.0
     var rippleAmplitude: Double = 25
@@ -23,6 +24,16 @@ struct RippleCoverTransitionTuning: Equatable, Sendable {
 
     static let standard = RippleCoverTransitionTuning()
 
+    @MainActor
+    static func fromSettings(_ settings: SettingsManager) -> RippleCoverTransitionTuning {
+        guard settings.coverTransitionStyle == .ripple2 else { return .standard }
+        return RippleCoverTransitionTuning(
+            rippleDuration: min(max(settings.ripple2Duration, 0.6), 4.0),
+            rippleAmplitude: min(max(settings.ripple2Strength, 5), 60),
+            rippleFrequency: min(max(settings.ripple2Density, 5), 45),
+            revealFeather: CGFloat(min(max(settings.ripple2Softness, 20), 240))
+        )
+    }
 }
 
 /// One song-change cover transition: from the cover currently on screen to the new song's cover.

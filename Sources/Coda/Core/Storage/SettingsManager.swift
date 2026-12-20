@@ -221,6 +221,23 @@ enum ChorusHighlightStyle: String, CaseIterable, Identifiable, Sendable {
     }
 }
 
+/// Cover art transition style when switching tracks (1:1 Heartbeat Ripple & Ripple 2.0).
+enum CoverTransitionStyle: String, CaseIterable, Identifiable, Sendable {
+    case normal
+    case ripple
+    case ripple2
+
+    var id: String { rawValue }
+
+    var title: String {
+        switch self {
+        case .normal: return "默认"
+        case .ripple: return "水波纹"
+        case .ripple2: return "水波纹 2.0（自定义参数）"
+        }
+    }
+}
+
 /// Where live synced lyrics are injected into Now Playing metadata
 /// (Lock Screen / Dynamic Island title or artist field). Name kept from the
 /// enhanced build, where the same mode also drove car Bluetooth lyrics.
@@ -472,6 +489,13 @@ final class SettingsManager: ObservableObject {
         static let chorusPreviewDurationSeconds = "settings.chorusPreviewDurationSeconds"
         static let chorusPreviewScope = "settings.chorusPreviewScope"
         static let chorusHighlightStyle = "settings.chorusHighlightStyle"
+        static let coverTransitionStyle = "settings.coverTransitionStyle"
+        static let coverRippleTransitionEnabled = "settings.coverRippleTransitionEnabled"
+        static let localAudioLibraryEnabled = "settings.localAudioLibraryEnabled"
+        static let ripple2Strength = "settings.ripple2Strength"
+        static let ripple2Density = "settings.ripple2Density"
+        static let ripple2Duration = "settings.ripple2Duration"
+        static let ripple2Softness = "settings.ripple2Softness"
         static let aggregateRoamingEnabled = "settings.aggregateRoamingEnabled"
         static let aggregateRoamingProviders = "settings.aggregateRoamingProviders"
         static let aggregateRoamingModes = "settings.aggregateRoamingModes"
@@ -895,6 +919,14 @@ final class SettingsManager: ObservableObject {
 
     /// Lightweight Eco / Power Saver Mode: suspends optional EQ/Reverb/Spatial
     /// FX in `AudioStudioManager` (explicit pitch/speed tuning is still honored).
+    /// Shows the Local Audio File Scanner & Player (MP3/FLAC/M4A/WAV). Default OFF.
+    @Published var localAudioLibraryEnabled: Bool {
+        didSet {
+            RunLog.setting("显示本机本地音乐扫描", oldValue, localAudioLibraryEnabled)
+            UserDefaults.standard.set(localAudioLibraryEnabled, forKey: Keys.localAudioLibraryEnabled)
+        }
+    }
+
     @Published var lowPowerMode: Bool {
         didSet {
             UserDefaults.standard.set(lowPowerMode, forKey: Keys.lowPowerMode)
@@ -1037,6 +1069,31 @@ final class SettingsManager: ObservableObject {
         didSet {
             UserDefaults.standard.set(chorusHighlightStyle.rawValue, forKey: Keys.chorusHighlightStyle)
         }
+    }
+
+    /// Cover transition style on song change (Heartbeat 1:1: 默认 / 水波纹 / 水波纹 2.0).
+    @Published var coverTransitionStyle: CoverTransitionStyle {
+        didSet {
+            UserDefaults.standard.set(coverTransitionStyle.rawValue, forKey: Keys.coverTransitionStyle)
+            UserDefaults.standard.set(coverTransitionStyle != .normal, forKey: Keys.coverRippleTransitionEnabled)
+        }
+    }
+
+    /// Ripple 2.0 tuning parameters (Heartbeat 1:1 ranges & defaults).
+    @Published var ripple2Strength: Double {
+        didSet { UserDefaults.standard.set(ripple2Strength, forKey: Keys.ripple2Strength) }
+    }
+
+    @Published var ripple2Density: Double {
+        didSet { UserDefaults.standard.set(ripple2Density, forKey: Keys.ripple2Density) }
+    }
+
+    @Published var ripple2Duration: Double {
+        didSet { UserDefaults.standard.set(ripple2Duration, forKey: Keys.ripple2Duration) }
+    }
+
+    @Published var ripple2Softness: Double {
+        didSet { UserDefaults.standard.set(ripple2Softness, forKey: Keys.ripple2Softness) }
     }
 
     // MARK: - 跨平台聚合漫游 2.0
@@ -1309,6 +1366,7 @@ final class SettingsManager: ObservableObject {
         let storedEnhanced = defaults.object(forKey: Keys.enhancedFeaturesEnabled) as? Bool ?? true
         enhancedFeaturesEnabled = storedEnhanced
         enhancedEasterEggUnlocked = defaults.object(forKey: Keys.enhancedEasterEggUnlocked) as? Bool ?? storedEnhanced
+        localAudioLibraryEnabled = defaults.object(forKey: Keys.localAudioLibraryEnabled) as? Bool ?? false
         lowPowerMode = defaults.object(forKey: Keys.lowPowerMode) as? Bool ?? false
         let storedSafariBar = defaults.object(forKey: Keys.safariCompactBottomBar) as? Bool ?? false
         safariCompactBottomBar = storedSafariBar
@@ -1370,6 +1428,18 @@ final class SettingsManager: ObservableObject {
         chorusPreviewDurationSeconds = Self.normalizedChorusPreviewDurationSeconds(storedChorusDuration)
         chorusPreviewScopeRaw = defaults.string(forKey: Keys.chorusPreviewScope) ?? "all"
         chorusHighlightStyle = defaults.string(forKey: Keys.chorusHighlightStyle).flatMap(ChorusHighlightStyle.init) ?? .classicRed
+        if let rawTransition = defaults.string(forKey: Keys.coverTransitionStyle),
+           let parsedTransition = CoverTransitionStyle(rawValue: rawTransition) {
+            coverTransitionStyle = parsedTransition
+        } else if defaults.bool(forKey: Keys.coverRippleTransitionEnabled) {
+            coverTransitionStyle = .ripple
+        } else {
+            coverTransitionStyle = .ripple
+        }
+        ripple2Strength = min(max(defaults.object(forKey: Keys.ripple2Strength) as? Double ?? 25, 5), 60)
+        ripple2Density = min(max(defaults.object(forKey: Keys.ripple2Density) as? Double ?? 20, 5), 45)
+        ripple2Duration = min(max(defaults.object(forKey: Keys.ripple2Duration) as? Double ?? 2.0, 0.6), 4.0)
+        ripple2Softness = min(max(defaults.object(forKey: Keys.ripple2Softness) as? Double ?? 100, 20), 240)
         aggregateRoamingEnabled = defaults.object(forKey: Keys.aggregateRoamingEnabled) as? Bool ?? true
         aggregateRoamingProviders = defaults.stringArray(forKey: Keys.aggregateRoamingProviders) ?? []
         aggregateRoamingModes = (defaults.dictionary(forKey: Keys.aggregateRoamingModes) as? [String: String]) ?? [:]

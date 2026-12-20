@@ -202,9 +202,10 @@ struct NowPlayingView: View {
         .task(id: currentArtworkURL) {
             await loadArtwork()
         }
-        // Pre-warm the Metal ripple pipeline so the first song change is zero-hitch.
-        .task(id: reducePlayerMotion) {
-            guard !reducePlayerMotion else { return }
+        // Pre-warm the Metal ripple pipeline once when enabled so the first song change is zero-hitch.
+        .task(id: settings.coverTransitionStyle) {
+            guard settings.enhancedFeaturesEnabled, settings.coverTransitionStyle != .normal,
+                  !reducePlayerMotion else { return }
             _ = await RippleCoverTransitionRenderer.prepared()
         }
         // Ripple transition lifecycle: keep the OLD cover underneath while the
@@ -421,9 +422,10 @@ struct NowPlayingView: View {
     }
 
     private func adoptRippleArtwork(_ image: PlatformImage, sourceKey: String?, trackID: Int) async {
-        // No cover-transition setting in Public: ripple is the default, gated
-        // only by Reduce Motion and system Low Power Mode.
-        guard !reducePlayerMotion,
+        guard settings.enhancedFeaturesEnabled,
+              settings.coverTransitionStyle != .normal,
+              !settings.lowPowerMode,
+              !reducePlayerMotion,
               !ProcessInfo.processInfo.isLowPowerModeEnabled else {
             displayedArtworkImage = image
             displayedArtworkSourceKey = sourceKey
@@ -449,7 +451,8 @@ struct NowPlayingView: View {
             fromImage: current,
             toImage: image,
             sourceKey: sourceKey,
-            toTrackID: trackID
+            toTrackID: trackID,
+            tuning: RippleCoverTransitionTuning.fromSettings(settings)
         )
     }
     #endif
@@ -1093,117 +1096,93 @@ struct NowPlayingView: View {
     }
 
     #if os(iOS)
-    /// iPhone landscape: the left column only carries the artwork and song
-    /// actions; the right column mirrors portrait, with the playback controls
-    /// floating over the lyrics and fading out after 3s of inactivity.
+    /// iPhone landscape: dedicated two-column split layout.
+    /// Left column carries the compact artwork + song info header and all playback controls
+    /// (scrubber, transport, volume, custom utility bar) scaled cleanly to landscape height.
+    /// Right column gives the full vertical height exclusively to Lyrics / Queue / Comments
+    /// with zero playback-control overlap or cut-off lines.
     private func phoneRegularLayout(size: CGSize) -> some View {
-        // Same split rules as iPad and Mac: the halves meet at the centered
-        // handle, and the cover keeps equal margins on both sides.
-        let metadataSpacing: CGFloat = 14
-        func geometry(reserving reserved: CGFloat) -> NowPlayingSplitGeometry {
-            NowPlayingSplitGeometry(size: size, reservedLeftHeight: reserved,
-                                    handleWidth: NowPlayingPresentationMetrics.indicatorWidth,
-                                    handleToContentSpacing: 16,
-                                    preferredHorizontalInset: 20)
-        }
-        // Content height does not depend on the reserved height.
-        let contentHeight = geometry(reserving: 0).contentHeight
-        // Landscape height is scarce; size the controls by height so the
-        // lyrics keep a usable band while the controls are showing.
-        let metrics = ControlMetrics(scale: min(1, max(0.72, contentHeight * 0.62 / 280)))
-        // The song row shares its center line with the right column's bottom
-        // utility bar (device, comments, queue, lyrics), so the playlist and
-        // favorite buttons sit level with them. A taller row may reach into
-        // the bottom inset rather than shrink the cover.
-        let rowBottomInset = max(-geometry(reserving: 0).verticalInset,
-                                 (metrics.utilityHeight - iPadMetadataHeight) / 2)
-        let rowHeight = iPadMetadataHeight + metadataSpacing + rowBottomInset
-        let layout = geometry(reserving: rowHeight)
-        let leftWidth = layout.halfWidth
-        let rightWidth = layout.panelWidth
-        let coverSize = max(0, min(layout.playerWidth, contentHeight - rowHeight))
-        let content = HStack(spacing: 0) {
-            VStack(spacing: 0) {
-                artworkView(size: coverSize, swipesTracks: true)
-                    .accessibilityIdentifier("landscapePlayerArtwork")
-                Spacer(minLength: metadataSpacing)
-                NowPlayingTrackInfoRow(onOpenDestination: openTrackDestination,
-                                       largeMetadata: true, movesMoreToDeviceRow: true,
-                                       showsMoreBesideFavorite: true,
-                                       onAddToPlaylist: togglePlaylistPanel)
-                    .frame(width: coverSize, height: iPadMetadataHeight)
-                    .offset(y: -rowBottomInset)
-            }
-            .frame(width: leftWidth, height: contentHeight)
+        let layout = NowPlayingSplitGeometry(
+            size: size,
+            reservedLeftHeight: 0,
+            handleWidth: NowPlayingPresentationMetrics.indicatorWidth,
+            handleToContentSpacing: 16,
+            preferredHorizontalInset: 20
+        )
+        let contentHeight = max(240, layout.contentHeight)
+        let leftWidth = max(260, layout.halfWidth)
+        let rightWidth = max(220, layout.panelWidth)
+        let controlWidth = max(220, min(leftWidth - layout.horizontalInset - 12, 400))
+        let compactCoverSize = min(104, max(72, (contentHeight * 0.27).rounded()))
+        let tightHeight = contentHeight < 340
+        let scrubberHeight: CGFloat = tightHeight ? 36 : 42
+        let transportHeight: CGFloat = tightHeight ? 46 : 54
+        let volumeHeight: CGFloat = tightHeight ? 24 : 28
+        let utilityHeight: CGFloat = tightHeight ? 38 : 42
+        let sectionGap: CGFloat = tightHeight ? 6 : 10
+        let trackHeight: CGFloat = tightHeight ? 5.5 : 6.5
 
-            landscapeLyricsColumn(width: rightWidth, metrics: metrics)
-                .frame(width: rightWidth, height: contentHeight)
-                .padding(.trailing, layout.horizontalInset)
+        return HStack(spacing: 0) {
+            // Left column: compact cover + metadata on top, full controls below (always accessible)
+            VStack(spacing: 0) {
+                HStack(spacing: 12) {
+                    artworkView(size: compactCoverSize, cornerRadius: 12, swipesTracks: true)
+                        .accessibilityIdentifier("landscapePlayerArtwork")
+
+                    NowPlayingTrackInfoRow(
+                        onOpenDestination: openTrackDestination,
+                        largeMetadata: true,
+                        usesPortraitHeaderSizing: true,
+                        movesMoreToDeviceRow: true,
+                        showsMoreBesideFavorite: true,
+                        metadataWidth: max(0, controlWidth - compactCoverSize - 12 - portraitMetadataActionsWidth),
+                        onAddToPlaylist: togglePlaylistPanel
+                    )
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                }
+                .frame(width: controlWidth, height: compactCoverSize, alignment: .center)
+
+                Spacer(minLength: sectionGap)
+
+                VStack(spacing: 0) {
+                    NowPlayingScrubber(
+                        showsRemainingTime: true,
+                        rowHeight: scrubberHeight,
+                        trackHeight: trackHeight
+                    )
+                    Color.clear.frame(height: sectionGap)
+                    PlayerTransportControls(width: controlWidth, height: transportHeight)
+                    Color.clear.frame(height: sectionGap)
+                    volumeControl(rowHeight: volumeHeight, trackHeight: trackHeight)
+                    Color.clear.frame(height: max(4, sectionGap * 0.6))
+                    portraitUtilityBar(allowsArtwork: false)
+                        .frame(width: controlWidth, height: utilityHeight)
+                }
+                .frame(width: controlWidth)
+            }
+            .frame(width: leftWidth, height: contentHeight, alignment: .center)
+
+            // Right column: 100% full-height Lyrics / Queue / Comments / Playlist with zero control obstruction
+            ZStack(alignment: .bottomTrailing) {
+                playbackContentPanel
+                    .environment(\.nowPlayingLyricsPresented, true)
+                    .environment(\.nowPlayingLyricsInterface, nil)
+                    .environment(\.nowPlayingFlushPanelEdges, true)
+                    .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
+
+                if iPadPanel == .lyrics && playlistTrack == nil {
+                    splitLyricsAnnotationButtons
+                        .padding(.bottom, 2)
+                }
+            }
+            .frame(width: rightWidth, height: contentHeight, alignment: .top)
+            .padding(.trailing, layout.horizontalInset)
         }
         .frame(width: size.width, height: contentHeight, alignment: .top)
         .padding(.top, layout.top)
         .padding(.bottom, layout.verticalInset)
         .frame(width: size.width, height: size.height, alignment: .top)
-        .background {
-            // All blank page space, including the margins and safe-area
-            // edges, toggles the controls like blank lyric space. The
-            // artwork, buttons and lyric lines keep their own taps.
-            Color.clear
-                .contentShape(Rectangle())
-                .onTapGesture { togglePortraitControlsFromTap() }
-                .ignoresSafeArea()
-                .accessibilityHidden(true)
-        }
         .accessibilityIdentifier("landscapeNowPlaying")
-        return portraitControlsAutoHide(content, showsArtwork: false)
-    }
-
-    private func landscapeLyricsColumn(width: CGFloat, metrics: ControlMetrics) -> some View {
-        // portraitControlsWidth subtracts 16pt on iPhone; add it back so the
-        // controls span the whole column.
-        let controlsWidth = width + 16
-        let showsFullControls = iPadPanel == .lyrics && playlistTrack == nil
-        return ZStack(alignment: .bottom) {
-            playbackContentPanel
-                .environment(\.nowPlayingLyricsInterface, usesPortraitLyricsInterface ? NowPlayingLyricsInterface(
-                    isVisible: !portraitControlsCollapsed,
-                    bottomOverlayHeight: portraitControlsHeight,
-                    onVisibilityChange: { setPortraitControlsVisible($0) },
-                    onInteraction: togglePortraitControlsFromTap
-                ) : nil)
-                .padding(.bottom, usesPortraitLyricsInterface ? 0 : portraitControlsHeight)
-                .environment(\.nowPlayingFlushPanelEdges, true)
-                .overlay(alignment: .bottomTrailing) {
-                    if iPadPanel == .lyrics && playlistTrack == nil {
-                        iPadLyricsAnnotationButtons
-                            .offset(y: portraitControlsCollapsed ? 64 : -portraitControlsHeight)
-                            .scaleEffect(portraitControlsCollapsed ? 0.82 : 1)
-                            .opacity(portraitControlsCollapsed ? 0 : 1)
-                            .allowsHitTesting(!portraitControlsCollapsed)
-                            .accessibilityHidden(portraitControlsCollapsed)
-                            .animation(portraitInterfaceAnimation(duration: 0.24,
-                                delay: portraitControlsCollapsed ? 0.10 : 0), value: portraitControlsCollapsed)
-                    }
-                }
-
-            // Playlist, comments and queue panels keep only the bottom bar, as in portrait.
-            Group {
-                if showsFullControls {
-                    portraitPlaybackControls(width: controlsWidth, allowsArtwork: false, metrics: metrics)
-                } else {
-                    portraitUtilityBar(allowsArtwork: false)
-                        .frame(width: portraitControlsWidth(availableWidth: controlsWidth),
-                               height: metrics.utilityHeight)
-                }
-            }
-            .background {
-                GeometryReader { controls in
-                    Color.clear.preference(key: PortraitControlsHeightKey.self, value: controls.size.height)
-                }
-            }
-            .allowsHitTesting(!showsFullControls || !portraitControlsCollapsed)
-            .accessibilityHidden(showsFullControls && portraitControlsCollapsed)
-        }
     }
     #endif
 

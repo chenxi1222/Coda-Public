@@ -121,11 +121,25 @@ struct CustomSourcesSection: View {
             }
 
             if store.hasEnabledSources {
-                Button { store.measureLatencies() } label: {
-                    actionLabel(store.isMeasuringLatency ? "正在检测延迟…" : "检测延迟", systemImage: "speedometer")
+                Button { store.measureLatenciesAndSort() } label: {
+                    actionLabel(
+                        store.isMeasuringLatency ? "正在测速并按延迟排序…" : "检测延迟并按速度优先排序",
+                        systemImage: "speedometer"
+                    )
                 }
                 .modifier(AccountActionStyle())
                 .disabled(store.isMeasuringLatency)
+
+                if store.hasSortableLatencies && !store.isMeasuringLatency {
+                    Button {
+                        withAnimation(.easeInOut(duration: 0.22)) {
+                            _ = store.sortByLatency(notify: true)
+                        }
+                    } label: {
+                        actionLabel("按延迟重新排序（最快置顶）", systemImage: "arrow.up.arrow.down")
+                    }
+                    .modifier(AccountActionStyle())
+                }
             }
             Button {
                 fileImporter.present(CustomSourcesPresentation.scriptContentTypes, asCopy: true,
@@ -242,32 +256,60 @@ struct CustomSourcesSection: View {
     /// "320 ms" beside the name, colored by how long a song would take to start.
     @ViewBuilder
     private func latency(_ source: CustomSource) -> some View {
+        let isFastest = source.isEnabled && store.fastestEnabledSourceID == source.id
         switch store.latencies[source.id] {
         case .measuring:
             ProgressView()
                 .controlSize(.mini)
                 .accessibilityLabel("正在检测延迟…")
         case .measured(let milliseconds):
-            Text(verbatim: "\(milliseconds) ms")
-                .font(Theme.Typography.caption.monospacedDigit())
-                .foregroundStyle(Self.latencyColor(milliseconds))
-                .fixedSize()
-                .help("从请求播放地址到收到音频数据的时间")
-                .accessibilityLabel("延迟 \(milliseconds) 毫秒")
+            HStack(spacing: 4) {
+                Text(verbatim: "\(milliseconds) ms")
+                    .font(Theme.Typography.caption.monospacedDigit())
+                    .foregroundStyle(Self.latencyColor(milliseconds))
+                    .fixedSize()
+                if isFastest {
+                    Text("最快")
+                        .font(.system(size: 9, weight: .bold))
+                        .foregroundStyle(.green)
+                        .padding(.horizontal, 5)
+                        .padding(.vertical, 1.5)
+                        .background(Color.green.opacity(0.15), in: Capsule())
+                }
+            }
+            .help("从请求播放地址到收到音频数据的时间")
+            .accessibilityLabel("延迟 \(milliseconds) 毫秒")
         case .failed:
             Text("检测失败")
                 .font(Theme.Typography.caption)
                 .foregroundStyle(.red)
                 .fixedSize()
         case nil:
-            EmptyView()
+            if source.isEnabled, let savedMs = source.lastLatencyMs {
+                HStack(spacing: 4) {
+                    Text(verbatim: "\(savedMs) ms")
+                        .font(Theme.Typography.caption.monospacedDigit())
+                        .foregroundStyle(Self.latencyColor(savedMs).opacity(0.85))
+                        .fixedSize()
+                    if isFastest {
+                        Text("最快")
+                            .font(.system(size: 9, weight: .bold))
+                            .foregroundStyle(.green)
+                            .padding(.horizontal, 5)
+                            .padding(.vertical, 1.5)
+                            .background(Color.green.opacity(0.15), in: Capsule())
+                    }
+                }
+                .help("上次检测的延迟时间")
+                .accessibilityLabel("上次延迟 \(savedMs) 毫秒")
+            }
         }
     }
 
     static func latencyColor(_ milliseconds: Int) -> Color {
         switch milliseconds {
-        case ..<1000: return .green
-        case ..<3000: return .orange
+        case ..<500: return .green
+        case ..<1500: return .orange
         default: return .red
         }
     }

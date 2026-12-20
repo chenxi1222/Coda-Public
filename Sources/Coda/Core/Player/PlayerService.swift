@@ -1245,6 +1245,19 @@ final class PlayerService: ObservableObject {
         qishuiContinuation.reset()
     }
 
+    /// Starts `tracks` in shuffled order from a random first track
+    /// (used by the local audio library's shuffle button).
+    func playShuffled(tracks: [Track], source: PlaySource, context: PlayContext? = nil, isRecommendation: Bool? = nil) {
+        guard !tracks.isEmpty else { return }
+        if queueOrder != .shuffled {
+            // toggleShuffle() is a no-op in FM mode; play() clears FM anyway.
+            isFMMode = false
+            setQueueOrder(.shuffled)
+        }
+        let startTrack = tracks.randomElement() ?? tracks[0]
+        play(tracks: tracks, source: source, startAt: startTrack, context: context, isRecommendation: isRecommendation)
+    }
+
     func playQishuiScene(_ scene: QishuiListeningScene) {
         guard pendingQishuiScene != scene else { return }
         pause()
@@ -2390,6 +2403,12 @@ final class PlayerService: ObservableObject {
         // for the goal; one found after a source failed may not be.
         streamOrigin = AudioCacheOrigin(bestFor: attempts.excluded.isEmpty ? goal : nil)
 
+        // A device-local audio file (MP3/FLAC/M4A/WAV) plays immediately offline with zero network.
+        if let deviceFileURL = LocalAudioLibraryStore.shared.playableFileURL(for: track.id) {
+            await playDeviceLocalFile(deviceFileURL, for: track, generation: generation, resumeAt: resumeAt)
+            return
+        }
+
         // A downloaded copy beats the network, and is all there is without one.
         if !skipsLocalCopies, let lease = await acquireOfflineLease(for: track, generation: generation, reusing: localLease, goal: goal) {
             await playOfflineFile(lease, for: track, generation: generation, resumeAt: resumeAt)
@@ -2976,6 +2995,23 @@ final class PlayerService: ObservableObject {
 
     private func loadLyrics(for track: Track, generation: Int, userInitiated: Bool = false) async {
         guard generation == resolveGeneration, currentTrack?.id == track.id else { return }
+        if !userInitiated,
+           let localLRC = LocalAudioLibraryStore.shared.sidecarLyrics(for: track.id) {
+            let response = LyricResponse(
+                lrc: .init(lyric: localLRC),
+                tlyric: nil, romalrc: nil, yrc: nil, ytlrc: nil, yromalrc: nil,
+                lyricUser: nil, transUser: nil, nolyric: nil, uncollected: nil
+            )
+            let parsed = LyricsParser.parse(response, track: track)
+            if !parsed.isEmpty {
+                lyrics = parsed
+                let source = LyricsSource.saved(for: track.id)
+                lyricsSource = source
+                resolvedLyricsSource = source
+                updateLyricsCursor(at: livePlaybackTime)
+                return
+            }
+        }
         if let pending = lyricsLoad, pending.trackID == track.id, pending.generation == generation {
             await pending.task.value
             return
@@ -3488,6 +3524,14 @@ final class PlayerService: ObservableObject {
             return nil
         }
         return lease
+    }
+
+    private func playDeviceLocalFile(_ fileURL: URL, for track: Track, generation: Int,
+                                     resumeAt: TimeInterval = 0) async {
+        servedQishuiQualityOption = nil
+        servedQuality = AudioQualityCheck.localLevel(url: fileURL, reported: nil)
+        _ = await installResolvedAsset(AVURLAsset(url: fileURL), for: track, generation: generation,
+                                       durationMS: track.durationMS, resumeAt: resumeAt)
     }
 
     private func playOfflineFile(_ lease: OfflinePlaybackLease, for track: Track, generation: Int,
