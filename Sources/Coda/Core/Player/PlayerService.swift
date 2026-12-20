@@ -1383,7 +1383,7 @@ final class PlayerService: ObservableObject {
             startPlaying(track, resumeAt: progress)
             return
         } else {
-            # A manual resume supersedes any pending smart-coexistence
+            // A manual resume supersedes any pending smart-coexistence
             // recovery; activate our session before restarting the engine
             // in case another app took the route while we were paused.
             #if os(iOS)
