@@ -143,6 +143,8 @@ struct CollectionsView: View {
                     .font(Theme.Typography.secondary)
                     .foregroundStyle(.secondary)
                     .monospacedDigit()
+                    .lineLimit(1)
+                    .frame(alignment: .trailing)
             }
             if mode.providers.count > 1 { platformFilter }
         }
@@ -205,11 +207,16 @@ struct CollectionsView: View {
         }
     }
 
+    /// Phone: the same three-column grid as every full playlist list.
     private var albumColumns: [GridItem] {
         phoneLayout.isEnabled
-            ? [GridItem(.adaptive(minimum: 100), spacing: Theme.Spacing.control, alignment: .top)]
+            ? Array(repeating: GridItem(.flexible(), spacing: Theme.Spacing.control, alignment: .top), count: 3)
             : [GridItem(.adaptive(minimum: Theme.Layout.cardSize, maximum: Theme.Layout.cardSize),
                         spacing: Theme.Spacing.component, alignment: .top)]
+    }
+
+    static var phoneColumns: [GridItem] {
+        Array(repeating: GridItem(.flexible(), spacing: Theme.Spacing.control, alignment: .top), count: 3)
     }
 
     private var albumWall: some View {
@@ -235,7 +242,19 @@ struct CollectionsView: View {
     }
 
     private var artistWall: some View {
-        CardGrid(minWidth: 140, fixedColumnWidth: false) {
+        Group {
+            if phoneLayout.isEnabled {
+                LazyVGrid(columns: Self.phoneColumns, alignment: .leading, spacing: Theme.Spacing.component) {
+                    artistCards
+                }
+            } else {
+                CardGrid(minWidth: 140, fixedColumnWidth: false) { artistCards }
+            }
+        }
+        .padding(.horizontal, Theme.Layout.contentInset)
+    }
+
+    private var artistCards: some View {
             ForEach(artists) { artist in
                 let item = page.version(of: artist)
                 Button { openDestination(.artist(item.id)) } label: {
@@ -249,8 +268,6 @@ struct CollectionsView: View {
                 .contextMenu { versionMenu(artist) { openDestination(.artist($0.item.id)) } }
                 .accessibilityIdentifier("collectionArtist-\(item.id)")
             }
-        }
-        .padding(.horizontal, Theme.Layout.contentInset)
     }
 
     @ViewBuilder
@@ -315,6 +332,23 @@ struct LibrarySectionView: View {
     let section: LibrarySection
     @EnvironmentObject private var account: AccountStore
     @State private var isLoading = true
+    private var phoneLayout = PhonePageLayout()
+
+    private var itemCount: Int {
+        switch section {
+        case .createdPlaylists, .subscribedPlaylists: return playlists.count
+        case .albums: return account.likedAlbums.count
+        case .artists: return account.likedArtists.count
+        }
+    }
+
+    private var countText: String {
+        switch section {
+        case .createdPlaylists, .subscribedPlaylists: return "\(itemCount) 个歌单"
+        case .albums: return "\(itemCount) 张专辑"
+        case .artists: return "\(itemCount) 位歌手"
+        }
+    }
 
     private var playlists: [PlaylistSummary] {
         if section == .subscribedPlaylists { return account.subscribedPlaylists }
@@ -342,7 +376,41 @@ struct LibrarySectionView: View {
                     EmptyStateView(icon: "square.stack", title: "暂无内容")
                         .frame(maxWidth: .infinity, minHeight: 300)
                 } else {
-                    CardGrid {
+                    HStack {
+                        Spacer(minLength: 0)
+                        Text(countText)
+                            .font(Theme.Typography.secondary)
+                            .foregroundStyle(.secondary)
+                            .monospacedDigit()
+                            .lineLimit(1)
+                    }
+                    .padding(.horizontal, Theme.Layout.contentInset)
+                    Group {
+                        if phoneLayout.isEnabled {
+                            LazyVGrid(columns: CollectionsView.phoneColumns, alignment: .leading,
+                                      spacing: Theme.Spacing.component) { cards }
+                                .environment(\.flexibleCardWidth, true)
+                        } else {
+                            CardGrid { cards }
+                        }
+                    }
+                    .padding(.horizontal, Theme.Layout.contentInset)
+                }
+                PlayerClearanceSpacer()
+            }.padding(.top, Theme.Spacing.component)
+        }
+        .loadingCrossfade(isLoading && isEmpty)
+        .navigationTitle(section == .createdPlaylists ? account.provider.playlistSectionTitle : section.title)
+        #if os(iOS)
+        .navigationBarTitleDisplayMode(.inline)
+        #endif
+        .panelRefresh(key: "library-section:\(section):\(account.authenticatedAccountID.map(String.init) ?? "guest")") {
+            await refresh(force: $0)
+        }
+    }
+
+    @ViewBuilder
+    private var cards: some View {
                         switch section {
                         case .createdPlaylists, .subscribedPlaylists:
                             ForEach(playlists) { playlist in
@@ -365,20 +433,6 @@ struct LibrarySectionView: View {
                                 }.buttonStyle(.interactiveCard)
                             }
                         }
-                    }
-                    .padding(.horizontal, Theme.Layout.contentInset)
-                }
-                PlayerClearanceSpacer()
-            }.padding(.top, Theme.Spacing.component)
-        }
-        .loadingCrossfade(isLoading && isEmpty)
-        .navigationTitle(section == .createdPlaylists ? account.provider.playlistSectionTitle : section.title)
-        #if os(iOS)
-        .navigationBarTitleDisplayMode(.inline)
-        #endif
-        .panelRefresh(key: "library-section:\(section):\(account.authenticatedAccountID.map(String.init) ?? "guest")") {
-            await refresh(force: $0)
-        }
     }
 
     private func refresh(force: Bool) async {

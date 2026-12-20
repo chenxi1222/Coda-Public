@@ -125,6 +125,7 @@ struct AggregateLibrarySections: View {
     var insetsHeaders = true
     @AppStorage(LibraryPlaylistOrder.storageKey) private var storedOrder = ""
     @AppStorage(LibraryPlaylistLayout.storageKey) private var layout = LibraryPlaylistLayout.merged
+    @AppStorage("library.collapsedProviders") private var collapsedRaw = ""
     @State private var isReordering = false
     @State private var renaming: LibraryPlaylistEntry?
     @State private var renameText = ""
@@ -135,11 +136,74 @@ struct AggregateLibrarySections: View {
     private var inset: CGFloat { insetsHeaders ? Theme.Layout.contentInset : 0 }
 
     var body: some View {
+        continuePlayingSection
         playlistSection
         if layout == .merged && account.isLoggedIn(on: .netease) {
             NeteasePodcastLibraryShelf(inset: inset)
         }
         if !collections.albums.isEmpty { albumSection }
+    }
+
+    // MARK: - Continue playing
+
+    /// 「继续播放」: every platform's liked playlist in one shelf, leading the
+    /// library; the header opens the full continue-playing page.
+    @ViewBuilder
+    private var continuePlayingSection: some View {
+        let liked = defaultEntries.filter { isLiked($0) }
+        if !liked.isEmpty {
+            VStack(alignment: .leading, spacing: sectionSpacing) {
+                SectionHeader(title: "继续播放", subtitle: "\(liked.count)") {
+                    openDestination(.recents)
+                }
+                .padding(.horizontal, inset)
+                HomeCoverShelf(items: liked, cardWidth: Theme.Layout.cardSize, rows: 1) { entry in
+                    Button { openDestination(.playlist(entry.playlist.id)) } label: {
+                        PlaylistCoverCard(playlist: entry.playlist, badge: entry.provider,
+                                          badgeLabel: String(localized: "\(entry.playlist.trackCount) 首"))
+                    }
+                    .buttonStyle(.interactiveCard)
+                    .contextMenu { playlistMenu(entry) }
+                }
+            }
+            .accessibilityElement(children: .contain)
+        }
+    }
+
+    // MARK: - Collapsed platform shelves
+
+    private func isCollapsed(_ provider: MusicProvider) -> Bool {
+        collapsedRaw.split(separator: ",").contains(Substring(provider.rawValue))
+    }
+
+    private func toggleCollapsed(_ provider: MusicProvider) {
+        var ids = Set(collapsedRaw.split(separator: ",").map(String.init))
+        if ids.contains(provider.rawValue) { ids.remove(provider.rawValue) } else { ids.insert(provider.rawValue) }
+        withAnimation(.easeInOut(duration: 0.25)) { collapsedRaw = ids.sorted().joined(separator: ",") }
+    }
+
+    /// Collapsed: cover thumbnails stand in for the shelf; tapping expands it.
+    private func collapsedThumbnails(_ provider: MusicProvider, entries: [LibraryPlaylistEntry]) -> some View {
+        Button { toggleCollapsed(provider) } label: {
+            HStack(spacing: 6) {
+                ForEach(Array(entries.prefix(6).enumerated()), id: \.offset) { _, entry in
+                    CachedAsyncImage(url: entry.playlist.coverURL?.resizedImageURL(128))
+                        .frame(width: 40, height: 40)
+                        .clipShape(RoundedRectangle(cornerRadius: 8, style: .continuous))
+                }
+                if !entries.isEmpty {
+                    Text("共 \(entries.count) 个歌单")
+                        .font(Theme.Typography.secondary)
+                        .foregroundStyle(.secondary)
+                        .lineLimit(1)
+                }
+                Spacer(minLength: 0)
+            }
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .padding(.horizontal, inset)
+        .accessibilityLabel("展开\(provider.name)歌单")
     }
 
     // MARK: - Playlists
@@ -218,12 +282,17 @@ struct AggregateLibrarySections: View {
 
     private func platformShelf(_ provider: MusicProvider, entries: [LibraryPlaylistEntry]) -> some View {
         let error = mode.libraries[provider]?.error
+        let collapsed = isCollapsed(provider)
         return VStack(alignment: .leading, spacing: sectionSpacing) {
-            PlatformSectionHeader(provider: provider, count: entries.count) {
+            PlatformSectionHeader(provider: provider, count: entries.count,
+                                  isCollapsed: collapsed,
+                                  onToggleCollapse: { toggleCollapsed(provider) }) {
                 openDestination(.platformPlaylists(provider))
             }
             .padding(.horizontal, inset)
-            if entries.isEmpty {
+            if collapsed {
+                collapsedThumbnails(provider, entries: entries)
+            } else if entries.isEmpty {
                 Group {
                     if mode.loadingProviders.contains(provider) {
                         ProgressView()
@@ -257,7 +326,7 @@ struct AggregateLibrarySections: View {
                     .padding(.horizontal, inset)
                 }
             }
-            if provider == .netease && account.isLoggedIn(on: .netease) {
+            if !collapsed, provider == .netease && account.isLoggedIn(on: .netease) {
                 NeteasePodcastLibraryShelf(inset: inset)
                     .padding(.top, Theme.Spacing.small)
             }
@@ -539,6 +608,8 @@ struct AggregateLibrarySections: View {
 private struct PlatformSectionHeader: View {
     let provider: MusicProvider
     let count: Int
+    var isCollapsed: Bool?
+    var onToggleCollapse: (() -> Void)?
     let action: () -> Void
     @State private var isHovering = false
 
@@ -568,6 +639,23 @@ private struct PlatformSectionHeader: View {
                 .foregroundStyle(.secondary)
                 .accessibilityHidden(true)
             Spacer()
+            if let isCollapsed, let onToggleCollapse {
+                Button(action: onToggleCollapse) {
+                    HStack(spacing: 3) {
+                        Text(isCollapsed ? "展开" : "收起")
+                            .font(Theme.Typography.secondary.weight(.medium))
+                        Image(systemName: isCollapsed ? "chevron.down" : "chevron.up")
+                            .font(.system(size: 11, weight: .semibold))
+                    }
+                    .foregroundStyle(.secondary)
+                    .lineLimit(1)
+                    .padding(.horizontal, 10)
+                    .frame(height: 32)
+                    .contentShape(Capsule())
+                }
+                .buttonStyle(.pressable)
+                .accessibilityLabel(isCollapsed ? "展开\(provider.name)歌单" : "收起\(provider.name)歌单")
+            }
         }
         // iOS 16: the shelf below widens its hit area over this row.
         .aboveHorizontalScroller()

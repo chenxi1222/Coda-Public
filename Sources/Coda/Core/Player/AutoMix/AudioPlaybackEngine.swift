@@ -75,6 +75,10 @@ final class AudioPlaybackEngine {
         get { activeDeck.httpDataSink }
         set { activeDeck.httpDataSink = newValue }
     }
+    var cachedChunkReader: ((Int64, Int) -> CachedAudioSlice?)? {
+        get { activeDeck.cachedChunkReader }
+        set { activeDeck.cachedChunkReader = newValue }
+    }
     var sampleSink: ((AVAudioPCMBuffer) -> Void)? {
         get { activeDeck.sampleSink }
         set { activeDeck.sampleSink = newValue }
@@ -151,9 +155,11 @@ final class AudioPlaybackEngine {
 
     func prepareAutoMix(_ source: PlaybackSource, identifier: Int, plan: AutoMixTransitionPlan,
                         httpDataSink: ((HTTPAudioDataChunk) -> Void)?,
+                        cachedChunkReader: ((Int64, Int) -> CachedAudioSlice?)? = nil,
                         sampleSink: ((AVAudioPCMBuffer) -> Void)?) async {
         await controller.prepare(source, identifier: identifier, plan: plan,
-                                 httpDataSink: httpDataSink, sampleSink: sampleSink)
+                                 httpDataSink: httpDataSink, cachedChunkReader: cachedChunkReader,
+                                 sampleSink: sampleSink)
         controller.startIfNeeded(wantsPlayback: wantsPlayback)
         if controller.hasPreparedTransition { startClock() }
     }

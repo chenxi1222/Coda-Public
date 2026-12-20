@@ -148,6 +148,9 @@ struct LocalAudioLibraryManagerSheet: View {
     @State private var selectedFolderName: String? = nil
     @State private var showFileImporter = false
     @State private var showFolderImporter = false
+    @State private var renameItem: LocalAudioItem?
+    @State private var renameText = ""
+    @State private var removeFileItem: LocalAudioItem?
 
     private static let supportedAudioTypes: [UTType] = {
         var types: [UTType] = [.audio, .mp3, .mpeg4Audio, .wav, .aiff]
@@ -351,6 +354,7 @@ struct LocalAudioLibraryManagerSheet: View {
                                 .contentShape(Rectangle())
                             }
                             .buttonStyle(.plain)
+                            .padding(.trailing, 30)
                             .id(item.id)
                             .overlay { TrackLocateHighlightOverlay(trackID: item.id) }
                             .swipeActions(edge: .trailing) {
@@ -360,6 +364,15 @@ struct LocalAudioLibraryManagerSheet: View {
                                     Label(item.isManagedCopy ? "删除文件" : "移出列表", systemImage: "trash")
                                 }
                             }
+                            .contextMenu { itemMenu(item) }
+                            .overlay(alignment: .trailing) {
+                                Menu { itemMenu(item) } label: {
+                                    Image(systemName: "ellipsis")
+                                        .frame(width: 32, height: 32)
+                                        .contentShape(Rectangle())
+                                }
+                                .accessibilityLabel("更多操作")
+                            }
                         }
                     }
                 } header: {
@@ -367,6 +380,36 @@ struct LocalAudioLibraryManagerSheet: View {
                 }
             }
             .searchable(text: $searchText, prompt: "搜索本地歌名、歌手或文件名")
+            .alert("重命名", isPresented: Binding(
+                get: { renameItem != nil },
+                set: { if !$0 { renameItem = nil } }
+            )) {
+                TextField("文件名（不含扩展名）", text: $renameText)
+                Button("取消", role: .cancel) { renameItem = nil }
+                Button("确定") {
+                    if let item = renameItem {
+                        let name = renameText
+                        renameItem = nil
+                        Task { await store.renameItem(item, to: name) }
+                    }
+                }
+            } message: {
+                Text("重命名后会优先按新文件名重新匹配媒体信息。")
+            }
+            .confirmationDialog("移除文件？", isPresented: Binding(
+                get: { removeFileItem != nil },
+                set: { if !$0 { removeFileItem = nil } }
+            ), titleVisibility: .visible) {
+                Button("移除文件", role: .destructive) {
+                    if let item = removeFileItem {
+                        removeFileItem = nil
+                        store.removeFile(item)
+                    }
+                }
+                Button("取消", role: .cancel) { removeFileItem = nil }
+            } message: {
+                Text("将删除本地音频文件本身，此操作不可撤销。")
+            }
             .navigationTitle("本地音乐")
             #if os(iOS)
             .navigationBarTitleDisplayMode(.inline)
@@ -426,6 +469,33 @@ struct LocalAudioLibraryManagerSheet: View {
         #if os(macOS)
         .frame(minWidth: 540, idealWidth: 620, minHeight: 500, idealHeight: 620)
         #endif
+    }
+
+    @ViewBuilder
+    private func itemMenu(_ item: LocalAudioItem) -> some View {
+        Button {
+            Task { await store.matchMetadata(for: item, manual: true) }
+        } label: {
+            Label("匹配媒体信息", systemImage: "wand.and.stars")
+        }
+        if item.hasMatchedMetadata == true {
+            Button {
+                Task { await store.removeMatchedMetadata(item) }
+            } label: {
+                Label("移除媒体信息", systemImage: "text.badge.xmark")
+            }
+        }
+        Button {
+            renameText = (item.fileName as NSString).deletingPathExtension
+            renameItem = item
+        } label: {
+            Label("重命名", systemImage: "pencil")
+        }
+        Button(role: .destructive) {
+            removeFileItem = item
+        } label: {
+            Label("移除文件", systemImage: "trash")
+        }
     }
 
     private var localPlaceholderIcon: some View {

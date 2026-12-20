@@ -11,7 +11,7 @@ struct AutoMixSettingsSection: View {
         Section {
             Toggle(isOn: $settings.gaplessPlaybackEnabled) {
                 caption(
-                    String(localized: "无间隙播放（0ms 无缝衔接）"),
+                    String(localized: "无缝播放（Gapless · 0ms 无缝衔接）"),
                     detail: String(localized: "单引擎无缝拼接下一首歌曲（适合 Live 演唱会与概念专辑，零交叉淡化与变速，比 AutoMix 更省电；与 AutoMix 互斥）。")
                 )
             }
@@ -42,7 +42,7 @@ struct AutoMixSettingsSection: View {
                 Button("恢复默认设置") { preferences.reset() }
             }
         } header: {
-            SettingsPageHeader("AutoMix")
+            SettingsPageHeader("歌曲过渡")
         } footer: {
             if settings.automixEnabled {
                 Text(footer)

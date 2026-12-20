@@ -215,6 +215,7 @@ open class AudioPlayer {
 
     public init(configuration: AudioPlayerConfiguration = .default, outputFormat: AVAudioFormat? = nil,
                 httpDataSink: ((HTTPAudioDataChunk) -> Void)? = nil,
+                cachedChunkReader: ((Int64, Int) -> CachedAudioSlice?)? = nil,
                 initialNodes: [AVAudioNode] = []) {
         if let outputFormat { self.outputAudioFormat = outputFormat }
         self.configuration = configuration.normalizeValues()
@@ -228,7 +229,7 @@ open class AudioPlayer {
         sourceQueue = DispatchQueue(label: "source.queue", qos: .default)
 
         entryProvider = AudioEntryProvider(
-            networkingClient: NetworkingClient(httpDataSink: httpDataSink),
+            networkingClient: NetworkingClient(httpDataSink: httpDataSink, cachedChunkReader: cachedChunkReader),
             underlyingQueue: sourceQueue,
             outputAudioFormat: outputAudioFormat
         )

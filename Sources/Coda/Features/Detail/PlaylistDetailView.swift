@@ -279,6 +279,10 @@ struct PlaylistDetailView: View {
                 }
             }
         }
+        #if os(iOS)
+        .environment(\.hidesTopScrollEdgeGlass, usesPhoneHeader)
+        .ignoresSafeArea(edges: usesPhoneHeader ? .top : [])
+        #endif
         .id("playlistTop")
         .loadingCrossfade(model.isLoading)
         .modifier(DetailArtworkBackground(artworkURL: displayedDetail?.coverURL))
@@ -286,7 +290,40 @@ struct PlaylistDetailView: View {
         #if os(iOS)
         .navigationBarTitleDisplayMode(.inline)
         .scrollDismissesKeyboard(.interactively)
+        .modifier(DetailSearchOverlayModifier(enabled: usesPhoneHeader, isPresented: $showSearch, text: $model.filter, prompt: String(localized: "在歌单中搜索")))
+        .toolbar {
+            if usesPhoneHeader, let detail = displayedDetail {
+                ToolbarItem(placement: .topBarTrailing) {
+                    Menu {
+                        Button {
+                            withAnimation(.spring(response: 0.28, dampingFraction: 0.88)) {
+                                showSearch = true
+                            }
+                        } label: {
+                            Label("在歌单中搜索", systemImage: "magnifyingglass")
+                        }
+                        playlistMoreMenuItems(detail)
+                    } label: {
+                        Image(systemName: "ellipsis")
+                            .contentShape(Rectangle())
+                    }
+                    .tint(.primary)
+                    .accessibilityLabel("更多操作")
+                    .accessibilityIdentifier("playlistMoreActions")
+                }
+            }
+        }
         #endif
+        .sheet(isPresented: $showFullDescription) {
+            ScenePreservingScrollView {
+                Text(displayedDetail?.description ?? "")
+                    .padding(Theme.Spacing.page)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+            }
+            #if os(iOS)
+            .presentationDetents([.medium, .large])
+            #endif
+        }
     }
 
     @ViewBuilder
@@ -326,7 +363,9 @@ struct PlaylistDetailView: View {
             metadataText: detail.playCount > 0
                 ? String(localized: "\(detail.trackCount) 首歌曲 · \(Formatters.playCount(detail.playCount)) 次播放")
                 : String(localized: "\(detail.trackCount) 首歌曲"),
-            filter: $model.filter, searchFocused: $searchFocused
+            filter: $model.filter, searchFocused: $searchFocused,
+            fullBleedArtwork: usesPhoneHeader,
+            showsInlineSearch: !usesPhoneHeader
         ) {
             detailActions(detail)
         }
@@ -350,6 +389,28 @@ struct PlaylistDetailView: View {
     }
     private func playlistMoreMenu(_ detail: PlaylistDetail) -> some View {
         Menu {
+            #if os(iOS)
+            if usesPhoneHeader {
+                Button {
+                    withAnimation(.spring(response: 0.28, dampingFraction: 0.88)) {
+                        showSearch = true
+                    }
+                } label: {
+                    Label("在歌单中搜索", systemImage: "magnifyingglass")
+                }
+            }
+            #endif
+            playlistMoreMenuItems(detail)
+        } label: {
+            PlaylistMoreLabel()
+        }
+        .tint(.primary)
+        .accessibilityLabel("更多操作")
+        .accessibilityIdentifier("playlistMoreActions")
+    }
+
+    @ViewBuilder
+    private func playlistMoreMenuItems(_ detail: PlaylistDetail) -> some View {
                 if let description = detail.description, !description.isEmpty {
                     Button { showFullDescription = true } label: {
                         Label("歌单简介", systemImage: "text.alignleft")
@@ -381,21 +442,6 @@ struct PlaylistDetailView: View {
             } label: { Label("排序方式", systemImage: "arrow.up.arrow.down") }
             DownloadCollectionButton(tracks: model.tracks, owner: "playlist:\(playlistID)", name: detail.name,
                                      enabled: model.canDownloadAll, menuPresentation: true)
-        } label: {
-            PlaylistMoreLabel()
-        }
-        .sheet(isPresented: $showFullDescription) {
-            ScenePreservingScrollView {
-                Text(detail.description ?? "")
-                    .padding(Theme.Spacing.page)
-                    .frame(maxWidth: .infinity, alignment: .leading)
-            }
-            #if os(iOS)
-            .presentationDetents([.medium, .large])
-            #endif
-        }
-        .accessibilityLabel("更多操作")
-        .accessibilityIdentifier("playlistMoreActions")
     }
 
     /// Gray tracks resolve from other sources, so every track is playable.

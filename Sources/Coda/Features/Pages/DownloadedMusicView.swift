@@ -6,11 +6,14 @@ struct DownloadedMusicView: View {
     @State private var refreshGate = PanelRefreshGate()
     var collectionID: String?
     @ObservedObject private var downloads = DownloadManager.shared
+    @ObservedObject private var localStore = LocalAudioLibraryStore.shared
+    @State private var showLocalManager = false
     private let player = PlayerService.shared
     @Environment(\.openDestination) private var openDestination
     private var trackLayout = MusicLibraryTrackLayout()
     private var phoneLayout = PhonePageLayout()
     @State private var filter = ""
+    @State private var showSearch = false
     @State private var sort: MusicLibrarySort = .original
     @State private var isSelecting = false
     @State private var selectedIDs: Set<Int> = []
@@ -35,14 +38,14 @@ struct DownloadedMusicView: View {
             } else if isSelecting && phoneLayout.isEnabled {
                 selectionHeader(tracks: displayed)
             } else {
-                MusicLibraryHeader(title: collection?.name ?? String(localized: "已下载"),
+                MusicLibraryHeader(title: collection?.name ?? String(localized: "已下载 · 本地"),
                                    icon: "arrow.down.circle.fill", tracks: tracks,
                                    filter: $filter, sort: $sort, selectDownloads: {
                                        selectedIDs = []
                                        isSelecting = true
                                    }, downloadTaskCount: pendingCount, openDownloadTasks: {
                                        openDestination(.downloadTasks)
-                                   }) {
+                                   }, showSearch: $showSearch) {
                     player.play(tracks: displayed, source: .none)
                 }
             }
@@ -72,16 +75,22 @@ struct DownloadedMusicView: View {
                 .disabled(isRemoving)
             }
         }
+        #if os(iOS)
+        .environment(\.hidesTopScrollEdgeGlass, trackLayout.phoneLayout.isEnabled && !isSelecting)
+        .ignoresSafeArea(edges: trackLayout.phoneLayout.isEnabled && !isSelecting ? .top : [])
+        #endif
         .loadingCrossfade(!downloads.isReady && downloads.errorMessage == nil)
-        .phoneCoverFlow(title: collection?.name ?? String(localized: "已下载"), tracks: displayed, isLoading: !downloads.isReady && downloads.errorMessage == nil,
+        .phoneCoverFlow(title: collection?.name ?? String(localized: "已下载 · 本地"), tracks: displayed, isLoading: !downloads.isReady && downloads.errorMessage == nil,
                         cover: nil, source: .none, context: nil)
         // NavigationStack keeps its previous page behind this destination.
         // Give the music page a surface so transparent scroll content cannot
         // show the previous list through a saved-collection page.
         .musicLibraryArtworkBackground(tracks.first?.album.picUrl)
-        .musicLibraryNavigationTitle(collection?.name ?? String(localized: "已下载"), enabled: trackLayout.usesPanel)
+        .musicLibraryNavigationTitle(collection?.name ?? String(localized: "已下载 · 本地"), enabled: trackLayout.usesPanel)
         #if os(iOS)
         .navigationBarTitleDisplayMode(trackLayout.usesPanel || collectionID != nil ? .inline : .large)
+        .scrollDismissesKeyboard(.interactively)
+        .modifier(DetailSearchOverlayModifier(enabled: trackLayout.phoneLayout.isEnabled && !isSelecting, isPresented: $showSearch, text: $filter, prompt: String(localized: "搜索歌曲")))
         #endif
         .panelRefresh(key: "downloads") { force in
             await downloads.start()
@@ -89,7 +98,39 @@ struct DownloadedMusicView: View {
             await downloads.refreshLibrary()
             refreshGate.finish(ticket, success: true)
         }
+        .sheet(isPresented: $showLocalManager) {
+            LocalAudioLibraryManagerSheet()
+                .environmentObject(player)
+        }
         .toolbar {
+            if collectionID == nil {
+                ToolbarItem(placement: .primaryAction) {
+                    Menu {
+                        Button {
+                            // Background scan of 文件 → 我的 iPhone → Coda;
+                            // missing metadata auto-matches afterwards.
+                            SettingsManager.shared.localAudioLibraryEnabled = true
+                            localStore.bootstrapIfNeeded()
+                            Task {
+                                await localStore.rescan()
+                                ToastCenter.shared.show("本地扫描完成，共 \(localStore.items.count) 首")
+                            }
+                        } label: {
+                            Label(localStore.isScanning ? "正在扫描本地…" : "扫描本地",
+                                  systemImage: "arrow.clockwise")
+                        }
+                        .disabled(localStore.isScanning)
+                        Button {
+                            showLocalManager = true
+                        } label: {
+                            Label("本地音乐（\(localStore.items.count) 首）", systemImage: "music.note.house")
+                        }
+                    } label: {
+                        Image(systemName: "ellipsis.circle")
+                    }
+                    .accessibilityLabel("更多操作")
+                }
+            }
             if !trackLayout.usesPanel || isSelecting {
                 ToolbarItem(placement: .primaryAction) {
                     Button(isSelecting ? String(localized: "完成") : String(localized: "选择")) {
@@ -223,6 +264,8 @@ struct DownloadedMusicView: View {
 /// Secondary download controls follow the music pages' spacing and row styling.
 struct DownloadTasksView: View {
     @ObservedObject private var downloads = DownloadManager.shared
+    @ObservedObject private var localStore = LocalAudioLibraryStore.shared
+    @State private var showLocalManager = false
     @State private var confirmCancelAll = false
 
     private func displayedJobs(from pending: [DownloadJob]) -> [DownloadJob] {
@@ -394,6 +437,8 @@ struct TrackDownloadActions: View {
     let track: Track
     var showsIcons = false
     @ObservedObject private var downloads = DownloadManager.shared
+    @ObservedObject private var localStore = LocalAudioLibraryStore.shared
+    @State private var showLocalManager = false
 
     private var job: DownloadJob? { downloads.jobsByTrackID[track.id] }
 
@@ -443,6 +488,8 @@ struct DownloadCollectionButton: View {
     var compact = false
     var menuPresentation = false
     @ObservedObject private var downloads = DownloadManager.shared
+    @ObservedObject private var localStore = LocalAudioLibraryStore.shared
+    @State private var showLocalManager = false
     @ObservedObject private var progress = DownloadManager.shared.progress
     @EnvironmentObject private var settings: SettingsManager
     @State private var isSubmitting = false
@@ -458,10 +505,18 @@ struct DownloadCollectionButton: View {
         !tracks.isEmpty && Set(tracks.map(\.id)).count == downloadedIDs.count
     }
     private var removalTitle: String {
-        owner.hasPrefix("album:") ? String(localized: "要移除此专辑的所有下载吗？") : String(localized: "要移除此歌单的所有下载吗？")
+        if owner.hasPrefix("album:") { return String(localized: "要移除此专辑的所有下载吗？") }
+        if owner.hasPrefix("recents:") || owner.hasPrefix("liked:") {
+            return String(localized: "要移除此列表的所有下载吗？")
+        }
+        return String(localized: "要移除此歌单的所有下载吗？")
     }
     private var removalAction: String {
-        owner.hasPrefix("album:") ? String(localized: "移除专辑下载") : String(localized: "移除歌单下载")
+        if owner.hasPrefix("album:") { return String(localized: "移除专辑下载") }
+        if owner.hasPrefix("recents:") || owner.hasPrefix("liked:") {
+            return String(localized: "移除列表下载")
+        }
+        return String(localized: "移除歌单下载")
     }
     private var isActive: Bool { collectionJobs.contains { $0.status.isInProgress } }
     private var canResume: Bool { collectionJobs.contains { $0.status.canResume && $0.status != .waitingNetwork } }

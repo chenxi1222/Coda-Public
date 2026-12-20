@@ -860,9 +860,15 @@ struct NowPlayingView: View {
 
     @ViewBuilder
     private func portraitArtworkLink(size: CGFloat, expanded: Bool) -> some View {
-        if let album = player.currentTrack?.album, album.id != 0 {
+        // Anti-mistap: tapping the large cover collapses the player instead of
+        // jumping to the album page; the small header cover keeps the album link.
+        if expanded || (player.currentTrack?.album.id ?? 0) != 0 {
             Button {
-                openTrackDestination(.album(album.id))
+                if expanded {
+                    close()
+                } else if let album = player.currentTrack?.album, album.id != 0 {
+                    openTrackDestination(.album(album.id))
+                }
             } label: {
                 Color.clear
                     .frame(width: size, height: size)
@@ -870,7 +876,7 @@ struct NowPlayingView: View {
             }
             .buttonStyle(.plain)
             .noFocusRing()
-            .accessibilityLabel("打开专辑：\(album.name)")
+            .accessibilityLabel(expanded ? "收起播放页" : "打开专辑：\(player.currentTrack?.album.name ?? "")")
             .accessibilityIdentifier(expanded ? "portraitLargeArtwork" : "portraitSmallArtwork")
         } else {
             Color.clear.frame(width: size, height: size)
@@ -1490,7 +1496,7 @@ struct NowPlayingView: View {
         let trackHeight = 7 * min(1.1, plan.scale)
         return VStack(spacing: 0) {
             Color.clear.frame(height: plan.topPadding)
-            artworkView(size: plan.coverSize, swipesTracks: true)
+            artworkView(size: plan.coverSize, swipesTracks: true, collapsesOnTap: true)
                 .accessibilityIdentifier("splitPlayerArtwork")
                 .padding(.bottom, plan.artworkGap)
             VStack(spacing: 0) {
@@ -1564,7 +1570,7 @@ struct NowPlayingView: View {
                     .environment(\.nowPlayingFlushPanelEdges, true)
                     .frame(maxHeight: .infinity)
             } else {
-                artworkView(size: artworkDim)
+                artworkView(size: artworkDim, collapsesOnTap: true)
                     .frame(maxHeight: .infinity)
             }
             if !showsContentPanel {
@@ -1593,46 +1599,63 @@ struct NowPlayingView: View {
     // MARK: - Views
 
     private func artworkView(size: CGFloat, cornerRadius: CGFloat? = nil,
-                             swipesTracks: Bool = false) -> some View {
+                             swipesTracks: Bool = false,
+                             collapsesOnTap: Bool = false) -> some View {
         Group {
             #if os(iOS)
             if swipesTracks, player.currentTrack != nil {
-                swipeableArtwork(size: size, cornerRadius: cornerRadius)
+                swipeableArtwork(size: size, cornerRadius: cornerRadius,
+                                 collapsesOnTap: collapsesOnTap)
             } else {
-                tappableArtwork(size: size, cornerRadius: cornerRadius)
+                tappableArtwork(size: size, cornerRadius: cornerRadius,
+                                collapsesOnTap: collapsesOnTap)
             }
             #else
-            tappableArtwork(size: size, cornerRadius: cornerRadius)
+            tappableArtwork(size: size, cornerRadius: cornerRadius,
+                            collapsesOnTap: collapsesOnTap)
             #endif
         }
     }
 
     #if os(iOS)
-    /// Landscape artwork: swipe left/right to skip, tap to open the album.
-    private func swipeableArtwork(size: CGFloat, cornerRadius: CGFloat?) -> some View {
+    /// Landscape artwork: swipe left/right to skip. Tapping the large cover
+    /// collapses the player (anti-mistap); small covers open the album.
+    private func swipeableArtwork(size: CGFloat, cornerRadius: CGFloat?,
+                                  collapsesOnTap: Bool = false) -> some View {
         let album = player.currentTrack?.album
-        let opensAlbum = album.map { $0.id != 0 && !$0.name.isEmpty } ?? false
+        let opensAlbum = !collapsesOnTap && (album.map { $0.id != 0 && !$0.name.isEmpty } ?? false)
         let canGoPrevious = PlaybackAdvancePlan.previousIndex(
             queueCount: player.activeQueue.count, currentIndex: player.currentIndex,
             isFM: player.isFMMode, repeatMode: player.repeatMode) != nil
         return NowPlayingArtworkSwipe(
             cardWidth: size,
             canGoPrevious: canGoPrevious,
-            onOpen: opensAlbum ? { if let id = album?.id { openTrackDestination(.album(id)) } } : nil,
+            onOpen: collapsesOnTap ? { close() } : (opensAlbum ? { if let id = album?.id { openTrackDestination(.album(id)) } } : nil),
             onPrevious: { player.previous() },
             onNext: { player.next() }
         ) {
             artworkSurface(size: size, cornerRadius: cornerRadius)
         }
-        .accessibilityLabel(opensAlbum ? "打开专辑：\(album?.name ?? "")" : "专辑封面")
-        .accessibilityHint("左右滑动切换上一首或下一首")
+        .accessibilityLabel(collapsesOnTap ? "收起播放页" : (opensAlbum ? "打开专辑：\(album?.name ?? "")" : "专辑封面"))
+        .accessibilityHint(collapsesOnTap ? "点按收起，左右滑动切换上一首或下一首" : "左右滑动切换上一首或下一首")
     }
     #endif
 
     @ViewBuilder
-    private func tappableArtwork(size: CGFloat, cornerRadius: CGFloat?) -> some View {
+    private func tappableArtwork(size: CGFloat, cornerRadius: CGFloat?,
+                                 collapsesOnTap: Bool = false) -> some View {
         Group {
-            if let album = player.currentTrack?.album, album.id != 0, !album.name.isEmpty {
+            if collapsesOnTap {
+                // Anti-mistap: large cover tap collapses instead of opening the album.
+                Button {
+                    close()
+                } label: {
+                    artworkSurface(size: size, cornerRadius: cornerRadius)
+                }
+                .buttonStyle(.plain)
+                .noFocusRing()
+                .accessibilityLabel("收起播放页")
+            } else if let album = player.currentTrack?.album, album.id != 0, !album.name.isEmpty {
                 Button {
                     openTrackDestination(.album(album.id))
                 } label: {
@@ -1813,7 +1836,7 @@ private struct ActiveKaraokeLyricText: View {
             revision: cursor.seekRevision,
             playing: lyricsPresented && player.isPlaying && windowVisibility.isVisible && allowsAnimation
         )
-        .padding(-8) // Native drawing reserves room for glow and lifted ascenders.
+        .padding(-24) // Native drawing reserves room for dual-pass bloom and lifted ascenders.
     }
 }
 
@@ -2131,7 +2154,9 @@ struct NowPlayingTrackMoreMenu: View {
         }
         Menu {
             ForEach(track.artists.filter { $0.id != 0 }) { artist in
-                Button(artist.name) { onOpenDestination?(.artist(artist.id)) }
+                Button { onOpenDestination?(.artist(artist.id)) } label: {
+                    Label(artist.name, systemImage: "music.mic")
+                }
             }
         } label: { Label("前往歌手", systemImage: "music.mic") }
         Divider()
@@ -2147,14 +2172,8 @@ struct NowPlayingTrackMoreMenu: View {
             playbackControls
             Divider()
         }
-        Button {
-            Platform.copyToPasteboard(string: track.musicShareURL?.absoluteString ?? "")
-            ToastCenter.shared.show(String(localized: "链接已复制"))
-            #if os(macOS)
-            showsMorePopover = false
-            #endif
-        } label: {
-            Label("复制链接", systemImage: "link")
+        if let url = track.musicShareURL {
+            ShareLink(item: url) { Label("分享", systemImage: "square.and.arrow.up") }
         }
 
         #if os(iOS)

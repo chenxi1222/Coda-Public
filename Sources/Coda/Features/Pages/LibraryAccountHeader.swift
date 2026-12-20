@@ -45,6 +45,10 @@ struct LibraryAccountHeader: View {
     let onDownloads: () -> Void
     /// Shortcuts that sit behind "more" where the row is narrow.
     let extras: [LibraryShortcut]
+    /// Phone layout: avatars centered above a six-button labeled shortcut bar.
+    var usesCenteredLayout = false
+
+    @State private var avatarsExpanded = false
 
     @State private var width: CGFloat = 0
     @State private var shortcutsWidth: CGFloat = 0
@@ -61,8 +65,16 @@ struct LibraryAccountHeader: View {
     private var isWide: Bool { width >= Self.wideWidth }
 
     var body: some View {
+        if usesCenteredLayout {
+            centeredBody
+        } else {
+            legacyBody
+        }
+    }
+
+    private var legacyBody: some View {
         HStack(alignment: .center, spacing: Theme.Spacing.component) {
-            LibraryAvatarStack(entries: entries, side: Self.height, fansOut: isWide)
+            LibraryAvatarStack(entries: entries, side: Self.height, fansOut: isWide) { pin($0) }
             VStack(alignment: .leading, spacing: 0) {
                 platformLine
                 Spacer(minLength: 2)
@@ -74,6 +86,190 @@ struct LibraryAccountHeader: View {
         }
         .frame(height: Self.height)
         .onGeometryChange(for: CGFloat.self) { $0.size.width } action: { width = $0 }
+    }
+
+    /// Tapping an avatar moves its platform to the front of the user's order,
+    /// so that platform's playlists lead the library sections below.
+    private func pin(_ entry: Entry) {
+        let mode = AggregateMode.shared
+        withAnimation(.spring(response: 0.38, dampingFraction: 0.82)) {
+            mode.setOrder([entry.provider] + mode.order.filter { $0 != entry.provider })
+        }
+    }
+
+    private var centeredBody: some View {
+        VStack(spacing: Theme.Spacing.control) {
+            centeredAvatars
+            VStack(alignment: .center, spacing: 4) {
+                platformLine
+                nameLine
+            }
+            .frame(maxWidth: .infinity)
+            shortcutBar
+        }
+        .frame(maxWidth: .infinity)
+        .animation(.spring(response: 0.38, dampingFraction: 0.82), value: avatarsExpanded)
+    }
+
+    /// Up to five accounts sit flat and centered; six or more stack until tapped.
+    @ViewBuilder
+    private var centeredAvatars: some View {
+        if entries.isEmpty {
+            placeholderAvatar(side: 76)
+        } else if entries.count >= 6, !avatarsExpanded {
+            Button { avatarsExpanded = true } label: {
+                HStack(spacing: 8) {
+                    ZStack(alignment: .leading) {
+                        ForEach(Array(entries.prefix(5).enumerated()), id: \.element.id) { depth, entry in
+                            avatarImage(entry, side: 60)
+                                .overlay(Circle().strokeBorder(.background, lineWidth: 2))
+                                .offset(x: CGFloat(depth) * 30)
+                                .zIndex(Double(entries.count - depth))
+                        }
+                    }
+                    .frame(width: 60 + 4 * 30, height: 60, alignment: .leading)
+                    VStack(alignment: .leading, spacing: 2) {
+                        Text("\(entries.count) 个平台")
+                            .font(.system(size: 14, weight: .semibold))
+                        Label("展开", systemImage: "chevron.down")
+                            .font(.system(size: 12, weight: .medium))
+                            .foregroundStyle(.secondary)
+                    }
+                }
+                .contentShape(Rectangle())
+            }
+            .buttonStyle(.pressable)
+            .accessibilityLabel("展开全部 \(entries.count) 个平台头像")
+        } else if entries.count >= 6 {
+            ScrollView(.horizontal, showsIndicators: false) {
+                HStack(spacing: 12) {
+                    ForEach(entries) { entry in avatarButton(entry, side: 52) }
+                    Button { avatarsExpanded = false } label: {
+                        Image(systemName: "chevron.up")
+                            .font(.system(size: 16, weight: .semibold))
+                            .frame(width: 44, height: 52)
+                            .libraryGlass(in: Circle())
+                            .contentShape(Circle())
+                    }
+                    .buttonStyle(.pressable)
+                    .accessibilityLabel("收起平台头像")
+                }
+                .padding(.horizontal, 4)
+            }
+            .compatScrollClipDisabled()
+        } else {
+            HStack(spacing: 12) {
+                ForEach(entries) { entry in
+                    avatarButton(entry, side: entries.count == 1 ? 76 : 60)
+                }
+            }
+            .frame(maxWidth: .infinity)
+        }
+    }
+
+    private func avatarButton(_ entry: Entry, side: CGFloat) -> some View {
+        Button { pin(entry) } label: {
+            avatarImage(entry, side: side)
+                .overlay(alignment: .bottomTrailing) {
+                    PlatformMark(provider: entry.provider, size: 18)
+                        .padding(3)
+                        .background(.background, in: Circle())
+                        .offset(x: 4, y: 4)
+                }
+                .overlay(
+                    Circle().strokeBorder(
+                        entry.provider == entries.first?.provider ? Theme.accent : Color.primary.opacity(0.08),
+                        lineWidth: entry.provider == entries.first?.provider ? 2.5 : 1)
+                )
+                .contentShape(Circle())
+        }
+        .buttonStyle(.pressable)
+        .accessibilityLabel("\(entry.nickname)（\(entry.provider.name)），置顶该平台歌单")
+    }
+
+    private func avatarImage(_ entry: Entry, side: CGFloat) -> some View {
+        CachedAsyncImage(url: entry.avatarURL.flatMap(URL.init(string:))) { placeholderAvatar(side: side) }
+            .frame(width: side, height: side)
+            .clipShape(Circle())
+    }
+
+    private func placeholderAvatar(side: CGFloat) -> some View {
+        ZStack {
+            Circle().fill(.quaternary)
+            Image(systemName: "person.fill")
+                .font(.system(size: side * 0.4))
+                .foregroundStyle(.secondary)
+        }
+        .frame(width: side, height: side)
+    }
+
+    /// Six labeled buttons in one row; anything beyond the sixth sits behind "more".
+    private var shortcutBar: some View {
+        let items = shortcutItems
+        let shown = items.count > 6 ? Array(items.prefix(5)) : items
+        let overflow = items.count > 6 ? Array(items.dropFirst(5)) : []
+        return HStack(spacing: 8) {
+            ForEach(shown) { item in
+                Button(action: item.action) {
+                    VStack(spacing: 5) {
+                        Image(systemName: item.icon)
+                            .font(.system(size: 19, weight: .semibold))
+                        Text(item.title)
+                            .font(.system(size: 12, weight: .semibold))
+                            .lineLimit(1)
+                            .truncationMode(.tail)
+                    }
+                    .frame(maxWidth: .infinity)
+                    .frame(height: 58)
+                    .libraryGlass(in: RoundedRectangle(cornerRadius: 18, style: .continuous))
+                    .contentShape(RoundedRectangle(cornerRadius: 18, style: .continuous))
+                }
+                .buttonStyle(.pressable)
+                .disabled(item.isDisabled)
+                .opacity(item.isDisabled ? 0.4 : 1)
+                .accessibilityLabel(item.title)
+                .accessibilityIdentifier(item.identifier)
+            }
+            if !overflow.isEmpty {
+                Menu {
+                    ForEach(overflow) { item in
+                        Button(action: item.action) { Label(item.title, systemImage: item.icon) }
+                            .disabled(item.isDisabled)
+                    }
+                } label: {
+                    VStack(spacing: 5) {
+                        Image(systemName: "ellipsis")
+                            .font(.system(size: 19, weight: .semibold))
+                        Text("更多")
+                            .font(.system(size: 12, weight: .semibold))
+                            .lineLimit(1)
+                    }
+                    .frame(maxWidth: .infinity)
+                    .frame(height: 58)
+                    .libraryGlass(in: RoundedRectangle(cornerRadius: 18, style: .continuous), interactive: true)
+                    .contentShape(RoundedRectangle(cornerRadius: 18, style: .continuous))
+                }
+                .accessibilityLabel("更多操作")
+            }
+        }
+        .foregroundStyle(.primary)
+    }
+
+    private struct ShortcutItem: Identifiable {
+        let title: String
+        let icon: String
+        var isDisabled = false
+        var identifier = ""
+        let action: () -> Void
+        var id: String { icon + title }
+    }
+
+    private var shortcutItems: [ShortcutItem] {
+        [ShortcutItem(title: String(localized: "云盘"), icon: "icloud",
+                      isDisabled: !hasCloud, identifier: "profileCloud", action: onCloud),
+         ShortcutItem(title: String(localized: "继续播放"), icon: "clock", action: onRecents),
+         ShortcutItem(title: String(localized: "本地"), icon: "arrow.down", action: onDownloads)]
+            + extras.map { ShortcutItem(title: $0.title, icon: $0.icon, action: $0.action) }
     }
 
     @ViewBuilder
@@ -171,8 +367,8 @@ struct LibraryAccountHeader: View {
     private func labeledRowRuler(includingExtras: Bool) -> some View {
         HStack(spacing: Self.labeledRowSpacing) {
             LibraryShortcutCapsuleLabel(title: String(localized: "云盘"), icon: "icloud")
-            LibraryShortcutCapsuleLabel(title: String(localized: "最近"), icon: "clock")
-            LibraryShortcutCapsuleLabel(title: String(localized: "下载"), icon: "arrow.down")
+            LibraryShortcutCapsuleLabel(title: String(localized: "继续播放"), icon: "clock")
+            LibraryShortcutCapsuleLabel(title: String(localized: "本地"), icon: "arrow.down")
             if includingExtras {
                 ForEach(extras) { LibraryShortcutCapsuleLabel(title: $0.title, icon: $0.icon) }
             } else if !extras.isEmpty {
@@ -189,9 +385,9 @@ struct LibraryAccountHeader: View {
     private func labeledRow(includingExtras: Bool) -> some View {
         HStack(spacing: Self.labeledRowSpacing) {
             cloudButton { LibraryShortcutCapsule(title: String(localized: "云盘"), icon: "icloud") }
-            Button(action: onRecents) { LibraryShortcutCapsule(title: String(localized: "最近"), icon: "clock") }
+            Button(action: onRecents) { LibraryShortcutCapsule(title: String(localized: "继续播放"), icon: "clock") }
                 .buttonStyle(.pressable)
-            Button(action: onDownloads) { LibraryShortcutCapsule(title: String(localized: "下载"), icon: "arrow.down") }
+            Button(action: onDownloads) { LibraryShortcutCapsule(title: String(localized: "本地"), icon: "arrow.down") }
                 .buttonStyle(.pressable)
             if includingExtras {
                 ForEach(extras) { extra in
@@ -212,11 +408,11 @@ struct LibraryAccountHeader: View {
             Spacer(minLength: 8)
             Button(action: onRecents) { LibraryShortcutCircle(icon: "clock") }
                 .buttonStyle(.pressable)
-                .accessibilityLabel("最近")
+                .accessibilityLabel("继续播放")
             Spacer(minLength: 8)
             Button(action: onDownloads) { LibraryShortcutCircle(icon: "arrow.down") }
                 .buttonStyle(.pressable)
-                .accessibilityLabel("下载")
+                .accessibilityLabel("本地")
             if !extras.isEmpty {
                 Spacer(minLength: 8)
                 moreMenu(side: 48)
@@ -318,6 +514,7 @@ private struct LibraryAvatarStack: View {
     let entries: [Entry]
     let side: CGFloat
     let fansOut: Bool
+    var onSelect: ((Entry) -> Void)?
 
     private var step: CGFloat { fansOut ? side * 0.4 : 14 }
     private var shownBehind: Int { min(max(entries.count - 1, 0), fansOut ? entries.count : 2) }
@@ -331,7 +528,7 @@ private struct LibraryAvatarStack: View {
                     .clipShape(Circle())
             }
             ForEach(Array(entries.prefix(behind + 1).enumerated()), id: \.element.id) { depth, entry in
-                avatar(entry)
+                let image = avatar(entry)
                     .frame(width: side, height: side)
                     .clipShape(Circle())
                     .overlay(Circle().strokeBorder(.background, lineWidth: depth == 0 ? 0 : 2))
@@ -339,11 +536,18 @@ private struct LibraryAvatarStack: View {
                     .offset(x: CGFloat(depth) * step)
                     .opacity(fansOut || depth == 0 ? 1 : 0.75 - Double(depth) * 0.15)
                     .zIndex(Double(entries.count - depth))
+                if fansOut, let onSelect {
+                    Button { onSelect(entry) } label: { image.contentShape(Circle()) }
+                        .buttonStyle(.pressable)
+                        .accessibilityLabel("\(entry.nickname)（\(entry.provider.name)），置顶该平台歌单")
+                } else {
+                    image
+                }
             }
         }
         .frame(width: side + CGFloat(behind) * step, height: side, alignment: .leading)
         .animation(.spring(response: 0.38, dampingFraction: 0.82), value: fansOut)
-        .accessibilityElement(children: .ignore)
+        .accessibilityElement(children: fansOut && onSelect != nil ? .contain : .ignore)
         .accessibilityLabel(entries.isEmpty ? String(localized: "未登录") : entries.map(\.nickname).joined(separator: "、"))
     }
 

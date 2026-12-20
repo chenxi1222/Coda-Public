@@ -38,6 +38,7 @@ final class AudioPlaybackDeck: NSObject, @preconcurrency AudioPlayerDelegate {
     private var studioChain: StudioAudioChain?
     private var studioConfig: StudioRenderConfiguration = .bypass
     var httpDataSink: ((HTTPAudioDataChunk) -> Void)?
+    var cachedChunkReader: ((Int64, Int) -> CachedAudioSlice?)?
     var sampleSink: ((AVAudioPCMBuffer) -> Void)?
     var hasActiveHTTPDataSink: Bool { httpDataSink != nil }
     var hasQueuedGapless: Bool { queuedGapless != nil }
@@ -153,7 +154,7 @@ final class AudioPlaybackDeck: NSObject, @preconcurrency AudioPlayerDelegate {
             configuration: AudioPlayerConfiguration(
                 bufferSizeInSeconds: max(bufferDuration, 8),
                 secondsRequiredToStartPlaying: 0.3, gracePeriodAfterSeekInSeconds: 0.1),
-            outputFormat: format, httpDataSink: httpDataSink,
+            outputFormat: format, httpDataSink: httpDataSink, cachedChunkReader: cachedChunkReader,
             initialNodes: initialNodes)
         self.player = player
         channelCount = format?.channelCount ?? 2

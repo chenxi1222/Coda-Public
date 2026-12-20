@@ -16,6 +16,11 @@ struct ArtistDetailView: View {
     @State private var errorMessage: String?
     @State private var refreshGate = PanelRefreshGate()
     @State private var authentication: String?
+    #if os(iOS)
+    @State private var motionCoverURL: URL?
+    @ObservedObject private var settings = SettingsManager.shared
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    #endif
 
     private let player = PlayerService.shared
     @Environment(\.openDestination) private var openDestination
@@ -27,6 +32,13 @@ struct ArtistDetailView: View {
 
     var phoneLayout = PhonePageLayout()
     private var usesPhoneHeader: Bool { phoneLayout.isEnabled }
+    #if os(iOS)
+    private var motionCoverEnabled: Bool {
+        UIDevice.current.userInterfaceIdiom == .phone && usesPhoneHeader
+            && settings.enhancedFeaturesEnabled && settings.motionCoverEnabled
+            && !settings.lowPowerMode && !reduceMotion
+    }
+    #endif
 
     init(artistID: Int) {
         self.artistID = artistID
@@ -74,14 +86,53 @@ struct ArtistDetailView: View {
             }
         }
         .modifier(DetailArtworkBackground(artworkURL: artist?.picUrl))
+        #if os(iOS)
+        .environment(\.hidesTopScrollEdgeGlass, usesPhoneHeader)
+        #endif
+        .ignoresSafeArea(edges: usesPhoneHeader ? .top : [])
         .loadingCrossfade(artist == nil && isLoading)
         .musicLibraryNavigationTitle(artist?.name ?? String(localized: "歌手"), enabled: true)
         #if os(iOS)
         .navigationBarTitleDisplayMode(.inline)
+        .toolbar {
+            if usesPhoneHeader, let artist {
+                ToolbarItem(placement: .topBarTrailing) {
+                    Menu {
+                        PlatformPageMenu(page: page(artist), replace: replaceDestination)
+                        DownloadCollectionButton(tracks: hotSongs, owner: "artist:\(artistID)",
+                                                 name: "\(artist.name) · 热门单曲", menuPresentation: true)
+                    } label: {
+                        Image(systemName: "ellipsis")
+                            .contentShape(Rectangle())
+                    }
+                    .tint(.primary)
+                    .preparesPlatforms(of: page(artist))
+                    .accessibilityLabel("更多操作")
+                    .accessibilityIdentifier("artistMoreActions")
+                }
+            }
+        }
         #endif
         .panelRefresh(key: "artist:\(artistID):\(account.libraryRevision):\(MusicProviderContext.shared.authenticationKey ?? "guest")") {
             await load(force: $0)
         }
+        #if os(iOS)
+        .task(id: "\(artistID):\(artist?.name ?? ""):\(motionCoverEnabled)") {
+            guard motionCoverEnabled, let artist else {
+                motionCoverURL = nil
+                return
+            }
+            if let cached = MotionCoverStore.shared.cached(forArtist: artist.name) {
+                motionCoverURL = cached
+                return
+            }
+            motionCoverURL = nil
+            do { try await Task.sleep(for: .milliseconds(600)) } catch { return }
+            let url = await MotionCoverStore.shared.video(forArtist: artist.name, aliases: artist.alias)
+            guard !Task.isCancelled else { return }
+            motionCoverURL = url
+        }
+        #endif
         .safeAreaInset(edge: .top) {
             PanelRefreshFailure(message: artist == nil ? nil : errorMessage) { Task { await load() } }
         }
@@ -212,7 +263,14 @@ struct ArtistDetailView: View {
             subtitle: artist.alias.isEmpty ? String(localized: "歌手") : artist.alias.joined(separator: " / "),
             avatarURL: nil,
             metadataText: catalogText(artist),
-            showsAvatar: false
+            circularArtwork: true, showsAvatar: false, fullBleedArtwork: true,
+            motionCoverURL: {
+                #if os(iOS)
+                return motionCoverEnabled ? motionCoverURL : nil
+                #else
+                return nil
+                #endif
+            }()
         ) {
             detailActions(artist)
         }
@@ -289,7 +347,7 @@ struct ArtistDetailView: View {
     }
 
     private var loadingHeader: some View {
-        MusicLibraryHeaderSkeleton(artistHero: true)
+        MusicLibraryHeaderSkeleton(artistHero: true, fullBleedArtwork: true)
     }
 }
 

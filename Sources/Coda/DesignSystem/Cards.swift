@@ -8,6 +8,8 @@ struct CoverCard: View {
     var subtitle: String?
     var playCount: Int = 0
     var size: CGFloat = Theme.Layout.cardSize
+    /// The play-count badge over the cover's top trailing corner; off unless asked for.
+    var showsPlayCountBadge = false
     var onPlay: (() -> Void)?
     let onOpen: () -> Void
 
@@ -24,7 +26,7 @@ struct CoverCard: View {
                             RoundedRectangle(cornerRadius: Theme.Radius.standard, style: .continuous)
                                 .strokeBorder(.primary.opacity(0.08), lineWidth: 0.5)
                         )
-                    if playCount > 0 {
+                    if showsPlayCountBadge, playCount > 0 {
                         PlayCountBadge(count: playCount)
                             .padding(Theme.Spacing.small)
                             .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topTrailing)
@@ -65,13 +67,15 @@ struct PlaylistCoverCard: View {
     var cornerRadius: CGFloat = Theme.Radius.cover
     var badge: MusicProvider?
     var badgeLabel: String?
+    var showsPlayCountBadge = false
     var onPlay: (() -> Void)?
 
     var body: some View {
         CoverCardBody(coverURL: playlist.coverURL?.resizedImageURL(384),
                       playlistID: playlist.id, title: playlist.name, subtitle: subtitle,
                       playCount: playlist.playCount, size: size, cornerRadius: cornerRadius,
-                      reservesTitleSpace: true, badge: badge, badgeLabel: badgeLabel, onPlay: onPlay)
+                      reservesTitleSpace: true, badge: badge, badgeLabel: badgeLabel,
+                      showsPlayCountBadge: showsPlayCountBadge, onPlay: onPlay)
     }
 }
 

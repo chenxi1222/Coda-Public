@@ -18,6 +18,9 @@ struct PlaylistHeader<Actions: View>: View {
     @Binding var searchFocused: Bool
     var searchPlaceholder: String = String(localized: "在歌单中搜索")
     var isLoading = false
+    var fullBleedArtwork = false
+    var motionCoverURL: URL? = nil
+    var showsInlineSearch = true
     @ViewBuilder var actions: () -> Actions
 
     var body: some View {
@@ -45,17 +48,21 @@ struct PlaylistHeader<Actions: View>: View {
                                          isLoading: isLoading, actions: actions)
                 } else {
                     VStack(spacing: 0) {
-                        // Search is static page chrome. Keep its actual geometry rather
-                        // than presenting it as the first, cover-like skeleton block.
-                        PlaylistSearchBar(text: $filter, isFocused: $searchFocused,
-                                              placeholder: searchPlaceholder)
-                            .disabled(isLoading)
-                        .padding(.horizontal, phoneLayout.contentInset)
-                        .padding(.top, Theme.Spacing.small)
+                        if showsInlineSearch {
+                            // Search is static page chrome. Keep its actual geometry rather
+                            // than presenting it as the first, cover-like skeleton block.
+                            PlaylistSearchBar(text: $filter, isFocused: $searchFocused,
+                                                  placeholder: searchPlaceholder)
+                                .disabled(isLoading)
+                                .padding(.horizontal, phoneLayout.contentInset)
+                                .padding(.top, Theme.Spacing.small)
+                        }
 
                         PlaylistDetailHero(artworkURL: artworkURL, title: title,
                                                subtitle: subtitle, avatarURL: avatarURL,
                                                metadataText: metadataText, isLoading: isLoading,
+                                               fullBleedArtwork: fullBleedArtwork,
+                                               motionCoverURL: motionCoverURL,
                                                bottomPadding: 0, actions: actions)
                     }
                 }
@@ -264,10 +271,18 @@ struct PlaylistDetailHero<Actions: View>: View {
     var circularArtwork = false
     var showsAvatar = true
     var isLoading = false
+    var fullBleedArtwork = false
+    var motionCoverURL: URL? = nil
     var bottomPadding: CGFloat = Theme.Spacing.small
     @ViewBuilder var actions: () -> Actions
 
+    @Environment(\.colorScheme) private var colorScheme
     @State private var availableWidth: CGFloat = 320
+    #if os(iOS)
+    @State private var motionVideoReady = false
+    @State private var heroOnScreen = true
+    @State private var nowPlayingPresented = PlayerService.shared.showNowPlaying
+    #endif
     @ScaledMetric(relativeTo: .title2) private var titleLineHeight: CGFloat = 26
     @ScaledMetric(relativeTo: .title3) private var subtitleLineHeight: CGFloat = 24
     @ScaledMetric(relativeTo: .subheadline) private var metadataLineHeight: CGFloat = 18
@@ -284,9 +299,226 @@ struct PlaylistDetailHero<Actions: View>: View {
                                  subtitle: subtitle, avatarURL: avatarURL,
                                  metadataText: metadataText, circularArtwork: circularArtwork,
                                  showsAvatar: showsAvatar, isLoading: isLoading, actions: actions)
+        } else if fullBleedArtwork {
+            fullBleedPhoneHero
         } else {
             phoneHero
         }
+    }
+
+    private var fullBleedPhoneHero: some View {
+        let heroHeight = max(availableWidth * 1.26, 480)
+        return ZStack(alignment: .bottom) {
+            GeometryReader { geo in
+                let coverWidth = max(geo.size.width, 1)
+                let coverHeight = max(geo.size.height, 1)
+                Group {
+                    if isLoading {
+                        SkeletonView(cornerRadius: 0)
+                            .frame(width: coverWidth, height: coverHeight)
+                    } else {
+                        let isMotionPlaying: Bool = {
+                            #if os(iOS)
+                            return heroOnScreen && !nowPlayingPresented && geo.frame(in: .global).maxY > 0
+                            #else
+                            return false
+                            #endif
+                        }()
+                        fullBleedCover(width: coverWidth, height: coverHeight, playingMotion: isMotionPlaying)
+                    }
+                }
+                .frame(width: coverWidth, height: coverHeight, alignment: .top)
+                .clipped()
+                .overlay(alignment: .bottom) {
+                    if colorScheme == .dark {
+                        LinearGradient(
+                            stops: [
+                                .init(color: .clear, location: 0.0),
+                                .init(color: .black.opacity(0.24), location: 0.48),
+                                .init(color: .black.opacity(0.45), location: 1.0)
+                            ],
+                            startPoint: .top,
+                            endPoint: .bottom
+                        )
+                        .frame(height: coverHeight * 0.42)
+                    }
+                }
+                .mask(
+                    LinearGradient(
+                        stops: [
+                            .init(color: .black, location: 0.0),
+                            .init(color: .black, location: 0.68),
+                            .init(color: .black.opacity(0.62), location: 0.85),
+                            .init(color: .clear, location: 1.0)
+                        ],
+                        startPoint: .top,
+                        endPoint: .bottom
+                    )
+                )
+                .onAppear {
+                    if geo.size.width > 0 { availableWidth = geo.size.width }
+                }
+                .onChange(of: geo.size.width) { newWidth in
+                    if newWidth > 0 { availableWidth = newWidth }
+                }
+            }
+            .frame(maxWidth: .infinity)
+            .frame(height: heroHeight)
+            .clipped()
+            .allowsHitTesting(false)
+            .accessibilityHidden(true)
+
+            VStack(spacing: 0) {
+                heroTitleBlock
+                heroSubtitleBlock
+                heroMetadataBlock
+                actions()
+                    .padding(.top, Theme.Spacing.component)
+            }
+            .frame(maxWidth: .infinity)
+            .padding(.bottom, bottomPadding)
+        }
+        .frame(maxWidth: .infinity)
+        #if os(iOS)
+        .onAppear { heroOnScreen = true }
+        .onDisappear { heroOnScreen = false }
+        .onChange(of: motionCoverURL) { _ in motionVideoReady = false }
+        .onReceive(PlayerService.shared.$showNowPlaying) { presented in
+            if nowPlayingPresented != presented { nowPlayingPresented = presented }
+        }
+        #endif
+    }
+
+    private func fullBleedCover(width: CGFloat, height: CGFloat, playingMotion: Bool = false) -> some View {
+        let imageURL = artworkURL?.resizedImageURL(1536)
+        // All full-bleed covers (playlist, album, artist, library) bleed cleanly to the top
+        // edge with no top blur, fading into the mirrored soft extension only at the bottom.
+        let bottomMirrorTop = width * 0.74
+        let bottomMirrorHeight = max(width, height - bottomMirrorTop)
+        let bottomFadeEnd = min(1, (width * 0.16) / max(bottomMirrorHeight, 1))
+
+        return ZStack(alignment: .top) {
+            PreblurredArtworkView(artworkURL: artworkURL, pixelLimit: 256, radius: 16)
+                .aspectRatio(contentMode: .fill)
+                .frame(width: width, height: bottomMirrorHeight)
+                .clipped()
+                .scaleEffect(x: 1, y: -1)
+                .mask {
+                    LinearGradient(
+                        stops: [
+                            .init(color: .clear, location: 0),
+                            .init(color: .black, location: bottomFadeEnd),
+                            .init(color: .black, location: 1)
+                        ],
+                        startPoint: .top,
+                        endPoint: .bottom
+                    )
+                }
+                .offset(y: bottomMirrorTop)
+
+            CachedAsyncImage(url: imageURL, animated: false)
+                .frame(width: width, height: width)
+                .clipped()
+                .mask {
+                    LinearGradient(
+                        stops: [
+                            .init(color: .black, location: 0),
+                            .init(color: .black, location: 0.80),
+                            .init(color: .clear, location: 1)
+                        ],
+                        startPoint: .top,
+                        endPoint: .bottom
+                    )
+                }
+
+            #if os(iOS)
+            if let motionCoverURL {
+                LoopingVideo(url: motionCoverURL, playing: playingMotion, onReady: {
+                    motionVideoReady = true
+                })
+                .id(motionCoverURL)
+                .frame(width: width, height: height)
+                .clipped()
+                .opacity(motionVideoReady ? 1 : 0)
+                .animation(.easeInOut(duration: 0.35), value: motionVideoReady)
+            }
+            #endif
+        }
+        .frame(width: width, height: height, alignment: .top)
+        .compositingGroup()
+    }
+
+    private var heroTitleShadowColor: Color {
+        colorScheme == .dark ? Color.black.opacity(0.65) : Color.white.opacity(0.8)
+    }
+
+    private var heroTitleBlock: some View {
+        Group {
+            if isLoading {
+                SkeletonView(cornerRadius: 4)
+                    .frame(width: min(availableWidth - 48, 220), height: titleLineHeight)
+            } else {
+                Text(title)
+                    .font(Theme.Typography.detailTitle)
+                    .multilineTextAlignment(.center)
+                    .lineLimit(2)
+                    .shadow(color: fullBleedArtwork ? heroTitleShadowColor : .clear, radius: 8, x: 0, y: 2)
+                    .accessibilityAddTraits(.isHeader)
+            }
+        }
+        .padding(.top, Theme.Spacing.page)
+        .padding(.horizontal, phoneLayout.contentInset)
+    }
+
+    @ViewBuilder
+    private var heroSubtitleBlock: some View {
+        let row = HStack(spacing: Theme.Spacing.small) {
+            if showsAvatar {
+                Group {
+                    if isLoading {
+                        SkeletonView(cornerRadius: 12)
+                    } else {
+                        CachedAsyncImage(url: avatarURL?.resizedImageURL(80), animated: false) {
+                            Image(systemName: "person.crop.circle.fill")
+                                .resizable()
+                                .foregroundStyle(.secondary)
+                        }
+                    }
+                }
+                .frame(width: 24, height: 24)
+                .clipShape(Circle())
+                .accessibilityHidden(true)
+            }
+            if isLoading {
+                SkeletonView(cornerRadius: 4).frame(width: 112, height: subtitleLineHeight)
+            } else {
+                Text(subtitle)
+                    .font(Theme.Typography.secondary)
+                    .lineLimit(1)
+                    .shadow(color: fullBleedArtwork ? heroTitleShadowColor : .clear, radius: 6, x: 0, y: 1)
+            }
+        }
+        .contentShape(Rectangle())
+
+        row
+        .padding(.top, Theme.Spacing.small)
+        .padding(.horizontal, phoneLayout.contentInset)
+    }
+
+    private var heroMetadataBlock: some View {
+        Group {
+            if isLoading {
+                SkeletonView(cornerRadius: 4).frame(width: 180, height: metadataLineHeight)
+            } else {
+                Text(metadataText)
+                    .font(Theme.Typography.secondary.weight(.medium))
+                    .foregroundStyle(.secondary)
+                    .lineLimit(1)
+                    .minimumScaleFactor(0.8)
+            }
+        }
+        .padding(.top, Theme.Spacing.small)
+        .padding(.horizontal, phoneLayout.contentInset)
     }
 
     private var phoneHero: some View {
@@ -295,62 +527,9 @@ struct PlaylistDetailHero<Actions: View>: View {
                 .shadow(color: .black.opacity(0.18), radius: 18, y: 10)
                 .accessibilityHidden(true)
 
-            Group {
-                if isLoading {
-                    SkeletonView(cornerRadius: 4)
-                        .frame(width: min(availableWidth - 48, 220), height: titleLineHeight)
-                } else {
-                    Text(title)
-                        .font(Theme.Typography.detailTitle)
-                        .multilineTextAlignment(.center)
-                        .lineLimit(2)
-                        .accessibilityAddTraits(.isHeader)
-                }
-            }
-            .padding(.top, Theme.Spacing.page)
-            .padding(.horizontal, phoneLayout.contentInset)
-
-            HStack(spacing: Theme.Spacing.small) {
-                if showsAvatar {
-                    Group {
-                        if isLoading {
-                            SkeletonView(cornerRadius: 12)
-                        } else {
-                            CachedAsyncImage(url: avatarURL?.resizedImageURL(80), animated: false) {
-                                Image(systemName: "person.crop.circle.fill")
-                                    .resizable()
-                                    .foregroundStyle(.secondary)
-                            }
-                        }
-                    }
-                    .frame(width: 24, height: 24)
-                    .clipShape(Circle())
-                    .accessibilityHidden(true)
-                }
-                if isLoading {
-                    SkeletonView(cornerRadius: 4).frame(width: 112, height: subtitleLineHeight)
-                } else {
-                    Text(subtitle)
-                        .font(Theme.Typography.secondary)
-                        .lineLimit(1)
-                }
-            }
-            .padding(.top, Theme.Spacing.small)
-            .padding(.horizontal, phoneLayout.contentInset)
-
-            Group {
-                if isLoading {
-                    SkeletonView(cornerRadius: 4).frame(width: 180, height: metadataLineHeight)
-                } else {
-                    Text(metadataText)
-                        .font(Theme.Typography.secondary.weight(.medium))
-                        .foregroundStyle(.secondary)
-                        .lineLimit(1)
-                        .minimumScaleFactor(0.8)
-                }
-            }
-            .padding(.top, Theme.Spacing.small)
-            .padding(.horizontal, phoneLayout.contentInset)
+            heroTitleBlock
+            heroSubtitleBlock
+            heroMetadataBlock
 
             actions()
                 .padding(.top, Theme.Spacing.component)
@@ -596,3 +775,55 @@ struct MusicLibraryActionSkeleton: View {
         .padding(.horizontal, usesWideDetailHeader ? 0 : phoneLayout.contentInset)
     }
 }
+
+#if os(iOS)
+/// Presents a floating glass search bar below the navigation bar when triggered
+/// from the top-right `...` menu, avoiding `.searchable`'s top scroll-view gap.
+struct DetailSearchOverlayModifier: ViewModifier {
+    let enabled: Bool
+    @Binding var isPresented: Bool
+    @Binding var text: String
+    let prompt: String
+
+    @State private var searchFocused = false
+
+    func body(content: Content) -> some View {
+        content
+            .safeAreaInset(edge: .top, spacing: 0) {
+                if enabled && isPresented {
+                    HStack(spacing: Theme.Spacing.tight) {
+                        PlaylistSearchBar(text: $text, isFocused: $searchFocused, placeholder: prompt)
+                        Button("取消") {
+                            text = ""
+                            searchFocused = false
+                            withAnimation(.spring(response: 0.28, dampingFraction: 0.88)) {
+                                isPresented = false
+                            }
+                        }
+                        .font(.body.weight(.medium))
+                        .foregroundStyle(.primary)
+                        .padding(.horizontal, 12)
+                        .frame(height: Theme.Layout.controlHeight)
+                        .compatGlass(interactive: true, in: Capsule())
+                        .contentShape(Capsule())
+                        .buttonStyle(.plain)
+                    }
+                    .padding(.horizontal, Theme.Spacing.phonePage)
+                    .padding(.vertical, Theme.Spacing.small)
+                    .transition(.move(edge: .top).combined(with: .opacity))
+                    .onAppear {
+                        DispatchQueue.main.asyncAfter(deadline: .now() + 0.08) {
+                            searchFocused = true
+                        }
+                    }
+                }
+            }
+            .onChange(of: enabled) { active in
+                if !active && isPresented {
+                    isPresented = false
+                    searchFocused = false
+                }
+            }
+    }
+}
+#endif

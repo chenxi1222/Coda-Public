@@ -2,7 +2,7 @@ import Combine
 import SwiftUI
 import UniformTypeIdentifiers
 
-// MARK: - 最近播放
+// MARK: - 继续播放
 
 /// What this device played on every platform, beside each platform's own history.
 struct RecentsView: View {
@@ -30,6 +30,7 @@ private struct RecentsList: View {
     @ObservedObject var resource: PanelResource<[RecentSongPlayRecord]>
     @ObservedObject private var local = LocalPlaybackHistory.shared
     @State private var filter = ""
+    @State private var showSearch = false
     @State private var sort: MusicLibrarySort = .original
     @State private var confirmsClear = false
     private var trackLayout = MusicLibraryTrackLayout()
@@ -67,12 +68,15 @@ private struct RecentsList: View {
             if provider == nil && isLoading && records.isEmpty {
                 MusicLibraryHeaderSkeleton(showsSaveButton: false)
             } else {
-                MusicLibraryHeader(title: String(localized: "最近播放"), icon: "clock.fill",
+                MusicLibraryHeader(title: String(localized: "继续播放"), icon: "clock.fill",
                                    tracks: records.map(\.song),
                                    subtitle: provider?.name ?? String(localized: "本地"),
                                    filter: $filter, sort: $sort,
                                    historySource: $selection, historyProviders: providers,
-                                   clear: provider == nil && !records.isEmpty ? { confirmsClear = true } : nil) {
+                                   clear: provider == nil && !records.isEmpty ? { confirmsClear = true } : nil,
+                                   downloadOwner: "recents:\(provider?.rawValue ?? "local")",
+                                   downloadName: String(localized: "继续播放"),
+                                   showSearch: $showSearch) {
                     player.play(tracks: displayed.map(\.song), source: .none, context: .recents)
                 }
             }
@@ -81,7 +85,7 @@ private struct RecentsList: View {
                 MusicLibraryLoadingView()
             } else if error != nil && records.isEmpty {
                 VStack(spacing: Theme.Spacing.control) {
-                    EmptyStateView(icon: "wifi.exclamationmark", title: "最近播放加载失败")
+                    EmptyStateView(icon: "wifi.exclamationmark", title: "继续播放加载失败")
                     Button("重试") { Task { await load() } }
                         .buttonStyle(.borderedProminent)
                 }
@@ -102,14 +106,20 @@ private struct RecentsList: View {
                 )
             }
         }
+        #if os(iOS)
+        .environment(\.hidesTopScrollEdgeGlass, trackLayout.phoneLayout.isEnabled)
+        .ignoresSafeArea(edges: trackLayout.phoneLayout.isEnabled ? .top : [])
+        #endif
         .environment(\.trackVersions, platforms)
-        .phoneCoverFlow(title: String(localized: "最近播放"), tracks: displayed.map(\.song), isLoading: isLoading && error == nil, cover: nil,
+        .phoneCoverFlow(title: String(localized: "继续播放"), tracks: displayed.map(\.song), isLoading: isLoading && error == nil, cover: nil,
                         source: .none, context: .recents)
         .loadingCrossfade(isLoading && records.isEmpty)
         .musicLibraryArtworkBackground(records.first?.song.album.picUrl)
-        .musicLibraryNavigationTitle(String(localized: "最近播放"), enabled: trackLayout.usesPanel)
+        .musicLibraryNavigationTitle(String(localized: "继续播放"), enabled: trackLayout.usesPanel)
         #if os(iOS)
         .navigationBarTitleDisplayMode(.inline)
+        .scrollDismissesKeyboard(.interactively)
+        .modifier(DetailSearchOverlayModifier(enabled: trackLayout.phoneLayout.isEnabled, isPresented: $showSearch, text: $filter, prompt: String(localized: "搜索歌曲")))
         #endif
         .panelRefresh(key: "recents:\(provider?.rawValue ?? "local"):\(userID)") { await load(force: $0) }
         .alert("清空本地播放记录？", isPresented: $confirmsClear) {
@@ -176,6 +186,7 @@ private struct CloudList: View {
     @State private var deletingIDs: Set<Int> = []
     @State private var operationError: String?
     @State private var filter = ""
+    @State private var showSearch = false
     @State private var sort: MusicLibrarySort = .original
     private var trackLayout = MusicLibraryTrackLayout()
     private let player = PlayerService.shared
@@ -233,7 +244,8 @@ private struct CloudList: View {
                                    isUploading: isUploading,
                                    historySource: $selection, historyProviders: providers,
                                    historyAll: (String(localized: "全部云盘"), "icloud.fill",
-                                                String(localized: "云盘来源"), "cloudSourceMenu")) {
+                                                String(localized: "云盘来源"), "cloudSourceMenu"),
+                                   showSearch: $showSearch) {
                     player.play(tracks: displayed, source: .cloud, context: .cloud)
                 }
             }
@@ -279,6 +291,10 @@ private struct CloudList: View {
                 }
             }
         }
+        #if os(iOS)
+        .environment(\.hidesTopScrollEdgeGlass, trackLayout.phoneLayout.isEnabled)
+        .ignoresSafeArea(edges: trackLayout.phoneLayout.isEnabled ? .top : [])
+        #endif
         .environment(\.trackVersions, platforms)
         .onReceive(Publishers.MergeMany(drives.map { $0.resource.objectWillChange })) { _ in revision &+= 1 }
         .phoneCoverFlow(title: String(localized: "音乐云盘"), tracks: displayed, isLoading: isLoading, cover: nil, source: .cloud, context: .cloud)
@@ -287,6 +303,8 @@ private struct CloudList: View {
         .musicLibraryNavigationTitle(String(localized: "音乐云盘"), enabled: trackLayout.usesPanel)
         #if os(iOS)
         .navigationBarTitleDisplayMode(.inline)
+        .scrollDismissesKeyboard(.interactively)
+        .modifier(DetailSearchOverlayModifier(enabled: trackLayout.phoneLayout.isEnabled, isPresented: $showSearch, text: $filter, prompt: String(localized: "搜索歌曲")))
         #endif
         .filePickerHost(filePicker)
         .alert("从云盘中删除？", isPresented: $showsDeleteConfirmation, presenting: pendingDeletion) { track in

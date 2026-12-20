@@ -1,6 +1,8 @@
 import SwiftUI
 
-/// Every aggregated platform's charts, one two-row cover shelf per platform.
+/// Every aggregated platform's charts: one page per platform with its first
+/// four charts stacked vertically, swiping sideways to switch platform. The
+/// page header opens that platform's full chart list.
 struct ToplistsView: View {
     @EnvironmentObject private var account: AccountStore
     @Environment(\.openDestination) private var openDestination
@@ -8,16 +10,33 @@ struct ToplistsView: View {
     @ObservedObject private var model = HomeViewModel.aggregateToplists
 
     var body: some View {
-        let providers = aggregate.browsingProviders
+        let providers = aggregate.browsingProviders.filter { $0.supports(.toplists) }
         ScenePreservingScrollView {
             VStack(alignment: .leading, spacing: HomeLayout.sectionSpacing) {
-                ForEach(providers.filter { $0.supports(.toplists) }) { provider in
-                    VStack(alignment: .leading, spacing: HomeLayout.headerSpacing) {
-                        AggregateSectionHeader(provider: provider, title: provider.name) {
-                            openDestination(.providerToplists(provider))
+                if providers.isEmpty {
+                    Text("暂无内容").foregroundStyle(.secondary)
+                        .frame(maxWidth: .infinity, minHeight: 180)
+                } else {
+                    GeometryReader { geometry in
+                        let available = geometry.size.width - 2 * Theme.Layout.contentInset
+                        let peek: CGFloat = providers.count > 1 ? 20 : 0
+                        let width = max(1, min(420, available - peek))
+                        HorizontalPagingScrollView(itemCount: providers.count,
+                                                   resetKey: providers.map(\.rawValue).joined(separator: "|"),
+                                                   pageSize: 3,
+                                                   horizontalInset: Theme.Layout.contentInset,
+                                                   spacing: Theme.Spacing.group) { visibleCount in
+                            LazyHStack(alignment: .top, spacing: Theme.Spacing.group) {
+                                ForEach(providers.prefix(visibleCount)) { provider in
+                                    page(provider, providers: providers)
+                                        .frame(width: width, alignment: .topLeading)
+                                }
+                            }
+                        } placeholder: {
+                            EmptyView()
                         }
-                        content(of: provider, providers: providers)
                     }
+                    .frame(height: pageHeight)
                 }
                 PlayerClearanceSpacer()
             }
@@ -29,21 +48,40 @@ struct ToplistsView: View {
         }
     }
 
+    /// Header row, then up to four chart rows.
+    private var pageHeight: CGFloat {
+        HomeLayout.headerHeight + HomeLayout.headerSpacing
+            + ToplistChartRow.height * 4 + Theme.Spacing.small * 3
+    }
+
+    private func page(_ provider: MusicProvider, providers: [MusicProvider]) -> some View {
+        VStack(alignment: .leading, spacing: HomeLayout.headerSpacing) {
+            HStack(spacing: Theme.Spacing.small) {
+                PlatformMark(provider: provider, size: 24)
+                SectionHeader(title: LocalizedStringKey(provider.name)) {
+                    openDestination(.providerToplists(provider))
+                }
+            }
+            .frame(maxWidth: .infinity, minHeight: HomeLayout.headerHeight, alignment: .leading)
+            content(of: provider, providers: providers)
+        }
+        .frame(height: pageHeight, alignment: .topLeading)
+    }
+
     @ViewBuilder
     private func content(of provider: MusicProvider, providers: [MusicProvider]) -> some View {
         if let charts = model.toplistsByProvider[provider], !charts.isEmpty {
-            HomeCoverShelf(items: charts, cardWidth: HomeLayout.coverSize) { toplist in
-                NavigationLink(value: Destination.playlist(toplist.id)) {
-                    ToplistCoverCard(toplist: toplist, size: HomeLayout.coverSize,
-                                     cornerRadius: HomeLayout.coverCornerRadius)
+            VStack(alignment: .leading, spacing: Theme.Spacing.small) {
+                ForEach(charts.prefix(4)) { chart in
+                    ToplistChartRow(chart: chart, provider: provider) {
+                        openDestination(.playlist(chart.id))
+                    }
                 }
-                .buttonStyle(.interactiveCard)
             }
         } else if model.failedToplistProviders.contains(provider) {
             ErrorStateView(message: String(localized: "网络连接失败")) {
                 Task { await model.loadToplists(of: providers, force: true) }
             }
-            .padding(.horizontal, Theme.Layout.contentInset)
         } else if model.toplistsByProvider[provider] == nil {
             ProgressView().frame(maxWidth: .infinity, minHeight: 120)
         } else {

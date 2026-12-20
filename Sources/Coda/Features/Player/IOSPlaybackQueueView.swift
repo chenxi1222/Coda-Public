@@ -107,11 +107,19 @@ struct IOSInlinePlaybackQueueView: View {
         }
         .buttonStyle(.plain)
         .contextMenu {
-            Button(role: .destructive) {
-                player.removeUpcoming(at: upcomingIndex, matching: track.id)
-            } label: {
-                Label("从待播清单移除", systemImage: "minus.circle")
+            Group {
+                Button {
+                    player.addToPlayNext(track)
+                } label: {
+                    Label("下一首播放", systemImage: "text.line.first.and.arrowtriangle.forward")
+                }
+                Button(role: .destructive) {
+                    player.removeUpcoming(at: upcomingIndex, matching: track.id)
+                } label: {
+                    Label("从待播清单移除", systemImage: "minus.circle")
+                }
             }
+            .tint(.primary)
         }
         .accessibilityAction(named: Text("上移")) {
             if upcomingIndex > 0 {

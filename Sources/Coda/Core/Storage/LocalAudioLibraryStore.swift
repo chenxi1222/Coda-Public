@@ -12,15 +12,28 @@ struct LocalAudioItem: Identifiable, Codable, Equatable, Hashable, Sendable {
     let formatExtension: String
     let fileSize: Int64
     let modifiedAt: Date
-    let title: String
-    let artist: String
-    let album: String
+    var title: String
+    var artist: String
+    var album: String
     let durationMS: Int
-    let artworkPath: String?
+    var artworkPath: String?
+    /// True when title/artist/album/artwork came from online metadata matching.
+    var hasMatchedMetadata: Bool?
     let isManagedCopy: Bool
 
     var fileURL: URL { URL(fileURLWithPath: filePath) }
-    var artworkURL: URL? { artworkPath.map { URL(fileURLWithPath: $0) } }
+    var artworkURL: URL? {
+        guard let artworkPath else { return nil }
+        if artworkPath.hasPrefix("http://") || artworkPath.hasPrefix("https://") {
+            return URL(string: artworkPath)
+        }
+        return URL(fileURLWithPath: artworkPath)
+    }
+    /// Embedded tags / filename left something worth filling in online.
+    var needsMetadataMatch: Bool {
+        hasMatchedMetadata != true
+            && (artist == "本地音乐" || album == folderName || artworkPath == nil)
+    }
     var formatBadge: String { formatExtension.uppercased() }
 
     var track: Track {
@@ -90,24 +103,49 @@ enum LocalAudioFileMatcher {
         return -8_000_000_000_000 - offset
     }
 
+    /// Splits a filename into its two sides for `歌手 - 歌名`, `歌手-歌名`,
+    /// `歌手_歌名` (and the reversed `歌名 - 歌手`), skipping a leading track
+    /// number. Nil for a pure title with no separator.
+    static func filenameSides(_ fileName: String) -> (left: String, right: String)? {
+        var base = (fileName as NSString).deletingPathExtension
+            .trimmingCharacters(in: .whitespacesAndNewlines)
+        // Drop a leading "01." / "01、" track number.
+        if let range = base.range(of: #"^\d{1,3}[.、]\s*"#, options: .regularExpression) {
+            base = String(base[range.upperBound...])
+        }
+        for separator in [" - ", " – ", " — ", "-", "_"] {
+            let parts = base.components(separatedBy: separator)
+                .map { $0.trimmingCharacters(in: .whitespacesAndNewlines) }
+                .filter { !$0.isEmpty }
+            guard parts.count >= 2 else { continue }
+            if parts.count >= 3, parts[0].allSatisfy(\.isNumber) {
+                return (parts[1], parts[2...].joined(separator: separator))
+            }
+            if parts[0].allSatisfy(\.isNumber) { return nil }
+            return (parts[0], parts[1...].joined(separator: separator))
+        }
+        return nil
+    }
+
     /// Parses common `"Artist - Title"` or `"01 - Artist - Title"` filenames as metadata fallback.
     static func parseFilenameFallback(_ fileName: String) -> (title: String, artist: String) {
         let base = (fileName as NSString).deletingPathExtension
             .trimmingCharacters(in: .whitespacesAndNewlines)
         guard !base.isEmpty else { return ("未知歌曲", "本地音乐") }
-        let parts = base.components(separatedBy: " - ").map { $0.trimmingCharacters(in: .whitespacesAndNewlines) }.filter { !$0.isEmpty }
-        if parts.count >= 2 {
-            // Skip leading numeric track number like "01 - Artist - Title"
-            if parts.count >= 3, parts[0].allSatisfy(\.isNumber) {
-                return (parts[2...].joined(separator: " - "), parts[1])
-            }
-            if parts[0].allSatisfy(\.isNumber) {
-                return (parts[1], "本地音乐")
-            }
-            return (parts[1...].joined(separator: " - "), parts[0])
+        if let sides = filenameSides(fileName) {
+            return (sides.right, sides.left)
         }
         return (base, "本地音乐")
     }
+}
+
+/// Online-matched metadata overlay for a local file, keyed by file path so a
+/// rescan (which rebuilds items from embedded tags) keeps the matched info.
+struct LocalAudioMatchedMetadata: Codable, Equatable, Sendable {
+    var title: String
+    var artist: String
+    var album: String
+    var artworkURLString: String?
 }
 
 /// Scans and indexes device-local audio files (MP3 / FLAC / M4A / WAV / AAC / ALAC)
@@ -125,6 +163,11 @@ final class LocalAudioLibraryStore: ObservableObject {
     private let artworkCacheDirectory: URL
     private let indexFileURL: URL
     private let bookmarksFileURL: URL
+    private let metadataFileURL: URL
+    private var matchedMetadata: [String: LocalAudioMatchedMetadata] = [:]
+    private var metadataAttempts: [String: Date] = [:]
+    private var matchingPaths: Set<String> = []
+    private var autoMatchTask: Task<Void, Never>?
     private var activeSecurityScopedURLs: [UUID: URL] = [:]
     private var itemsByID: [Int: LocalAudioItem] = [:]
     private var hasBootstrapped = false
@@ -172,6 +215,7 @@ final class LocalAudioLibraryStore: ObservableObject {
         self.artworkCacheDirectory = supportDirectory.appendingPathComponent("Artwork", isDirectory: true)
         self.indexFileURL = supportDirectory.appendingPathComponent("local-audio-index.json")
         self.bookmarksFileURL = supportDirectory.appendingPathComponent("local-audio-folders.json")
+        self.metadataFileURL = supportDirectory.appendingPathComponent("local-audio-metadata.json")
 
         loadPersistedState()
     }
@@ -308,13 +352,221 @@ final class LocalAudioLibraryStore: ObservableObject {
         if deleteManagedFile && item.isManagedCopy {
             try? FileManager.default.removeItem(at: item.fileURL)
         }
+        matchedMetadata[item.filePath] = nil
+        metadataAttempts[item.filePath] = nil
+        saveMetadata()
         items.removeAll { $0.id == item.id }
         rebuildLookup()
         saveIndex()
     }
 
+    /// Deletes the actual audio file (managed copy or linked folder alike).
+    @discardableResult
+    func removeFile(_ item: LocalAudioItem) -> Bool {
+        do {
+            try FileManager.default.removeItem(at: item.fileURL)
+        } catch {
+            ToastCenter.shared.show("移除文件失败：\(error.localizedDescription)")
+            return false
+        }
+        matchedMetadata[item.filePath] = nil
+        metadataAttempts[item.filePath] = nil
+        saveMetadata()
+        items.removeAll { $0.id == item.id }
+        rebuildLookup()
+        saveIndex()
+        ToastCenter.shared.show("已移除文件「\(item.fileName)」")
+        return true
+    }
+
+    /// Renames the audio file (and same-stem .lrc / cover sidecars), then
+    /// re-matches metadata preferring the new filename.
+    @discardableResult
+    func renameItem(_ item: LocalAudioItem, to newBaseName: String) async -> Bool {
+        let trimmed = newBaseName.trimmingCharacters(in: .whitespacesAndNewlines)
+            .replacingOccurrences(of: "/", with: "-")
+        guard !trimmed.isEmpty else { return false }
+        let directory = item.fileURL.deletingLastPathComponent()
+        let ext = item.fileURL.pathExtension
+        let destination = directory.appendingPathComponent(ext.isEmpty ? trimmed : "\(trimmed).\(ext)")
+        guard destination.standardizedFileURL.path != item.filePath else { return false }
+        guard !FileManager.default.fileExists(atPath: destination.path) else {
+            ToastCenter.shared.show("已有同名文件，无法重命名")
+            return false
+        }
+        do {
+            try FileManager.default.moveItem(at: item.fileURL, to: destination)
+        } catch {
+            ToastCenter.shared.show("重命名失败：\(error.localizedDescription)")
+            return false
+        }
+        for sidecarExt in ["lrc", "jpg", "jpeg", "png", "webp"] {
+            let oldSidecar = item.fileURL.deletingPathExtension().appendingPathExtension(sidecarExt)
+            let newSidecar = destination.deletingPathExtension().appendingPathExtension(sidecarExt)
+            if FileManager.default.fileExists(atPath: oldSidecar.path),
+               !FileManager.default.fileExists(atPath: newSidecar.path) {
+                try? FileManager.default.moveItem(at: oldSidecar, to: newSidecar)
+            }
+        }
+        let newPath = destination.standardizedFileURL.path
+        matchedMetadata[newPath] = matchedMetadata.removeValue(forKey: item.filePath)
+        metadataAttempts[newPath] = nil
+        metadataAttempts[item.filePath] = nil
+        saveMetadata()
+        await rescan(rebuilding: [newPath])
+        if let renamed = items.first(where: { $0.filePath == newPath }) {
+            await matchMetadata(for: renamed, manual: true)
+        }
+        return true
+    }
+
+    /// Drops matched metadata and rebuilds the item from embedded tags.
+    func removeMatchedMetadata(_ item: LocalAudioItem) async {
+        matchedMetadata[item.filePath] = nil
+        metadataAttempts[item.filePath] = nil
+        saveMetadata()
+        await rescan(rebuilding: [item.filePath])
+        ToastCenter.shared.show("已移除媒体信息")
+    }
+
+    /// Background auto-match for every item still missing metadata (after a
+    /// scan); sequential so a big library does not hammer the platforms.
+    func autoMatchMissingMetadata() {
+        guard autoMatchTask == nil else { return }
+        autoMatchTask = Task { [weak self] in
+            defer { self?.autoMatchTask = nil }
+            guard let self else { return }
+            for item in self.items where item.needsMetadataMatch {
+                if Task.isCancelled { return }
+                if let attempted = self.metadataAttempts[item.filePath],
+                   Date().timeIntervalSince(attempted) < 7 * 86_400 { continue }
+                await self.matchMetadata(for: item, manual: false)
+            }
+        }
+    }
+
+    /// Playback hook: fill in missing metadata for the playing local song.
+    func autoMatchIfNeeded(trackID: Int) {
+        guard let item = itemsByID[trackID], item.needsMetadataMatch else { return }
+        if let attempted = metadataAttempts[item.filePath],
+           Date().timeIntervalSince(attempted) < 7 * 86_400 { return }
+        Task { await matchMetadata(for: item, manual: false) }
+    }
+
+    /// Searches every enabled platform (cross-platform fallback) for the best
+    /// title/artist/duration match and writes it as the metadata overlay.
+    /// Filename interpretations come first, so a manual match or rename
+    /// searches by the (new) filename before the current tags.
+    @discardableResult
+    func matchMetadata(for item: LocalAudioItem, manual: Bool) async -> Bool {
+        guard !matchingPaths.contains(item.filePath) else { return false }
+        matchingPaths.insert(item.filePath)
+        defer { matchingPaths.remove(item.filePath) }
+        metadataAttempts[item.filePath] = Date()
+        saveMetadata()
+
+        var queries: [String] = []
+        func addQuery(_ query: String) {
+            let q = query.trimmingCharacters(in: .whitespacesAndNewlines)
+            if !q.isEmpty, !queries.contains(q) { queries.append(q) }
+        }
+        if let sides = LocalAudioFileMatcher.filenameSides(item.fileName) {
+            addQuery("\(sides.left) \(sides.right)")
+            addQuery("\(sides.right) \(sides.left)")
+            addQuery(sides.right)
+            addQuery(sides.left)
+        }
+        if item.artist != "本地音乐" { addQuery("\(item.artist) \(item.title)") }
+        addQuery(item.title)
+
+        let providers = AggregateMode.shared.searchProviders
+            .filter { $0.isAvailable && $0.supports(.searchSongs) }
+        var best: (track: Track, score: Int)?
+        for query in queries {
+            for provider in providers {
+                let songs = (try? await MusicProviderContext.scope(provider, {
+                    try await MusicLibrary.search(query, type: .songs, limit: 8, offset: 0)
+                }).songs) ?? []
+                for song in songs {
+                    let score = Self.matchScore(song, for: item)
+                    if score > (best?.score ?? 0) { best = (song, score) }
+                }
+                if (best?.score ?? 0) >= 90 { break }
+            }
+            if (best?.score ?? 0) >= 70 { break }
+        }
+        guard let best, best.score >= 50 else {
+            if manual { ToastCenter.shared.show("没有匹配到媒体信息") }
+            return false
+        }
+        let overlay = LocalAudioMatchedMetadata(
+            title: best.track.name,
+            artist: best.track.artistNames.isEmpty ? item.artist : best.track.artistNames,
+            album: best.track.album.name.isEmpty ? item.album : best.track.album.name,
+            artworkURLString: best.track.album.picUrl
+        )
+        matchedMetadata[item.filePath] = overlay
+        saveMetadata()
+        if let index = items.firstIndex(where: { $0.filePath == item.filePath }) {
+            items[index] = Self.applying(overlay, to: items[index])
+            rebuildLookup()
+            saveIndex()
+        }
+        if manual { ToastCenter.shared.show("已匹配媒体信息：\(overlay.title)") }
+        return true
+    }
+
+    private static func applying(_ overlay: LocalAudioMatchedMetadata, to item: LocalAudioItem) -> LocalAudioItem {
+        var copy = item
+        copy.title = overlay.title
+        copy.artist = overlay.artist
+        copy.album = overlay.album
+        if let artwork = overlay.artworkURLString, !artwork.isEmpty {
+            copy.artworkPath = artwork
+        }
+        copy.hasMatchedMetadata = true
+        return copy
+    }
+
+    private static func normalizedForMatch(_ text: String) -> String {
+        text.lowercased().filter { $0.isLetter || $0.isNumber }
+    }
+
+    private static func matchScore(_ song: Track, for item: LocalAudioItem) -> Int {
+        let songTitle = normalizedForMatch(song.name)
+        let songArtist = normalizedForMatch(song.artistNames)
+        var titleCandidates = [normalizedForMatch(item.title)]
+        var artistCandidates: [String] = []
+        if item.artist != "本地音乐" { artistCandidates.append(normalizedForMatch(item.artist)) }
+        if let sides = LocalAudioFileMatcher.filenameSides(item.fileName) {
+            // Both 歌手-歌名 and the reversed 歌名-歌手 readings.
+            titleCandidates.append(normalizedForMatch(sides.right))
+            titleCandidates.append(normalizedForMatch(sides.left))
+            artistCandidates.append(normalizedForMatch(sides.left))
+            artistCandidates.append(normalizedForMatch(sides.right))
+        }
+        var score = 0
+        if titleCandidates.contains(songTitle) {
+            score += 60
+        } else if titleCandidates.contains(where: { !$0.isEmpty && (songTitle.contains($0) || $0.contains(songTitle)) }) {
+            score += 35
+        } else {
+            return 0
+        }
+        if artistCandidates.contains(where: { !$0.isEmpty && (songArtist.contains($0) || $0.contains(songArtist)) }) {
+            score += 30
+        }
+        if item.durationMS > 0, song.durationMS > 0 {
+            let diff = abs(item.durationMS - song.durationMS)
+            if diff <= 3_000 { score += 20 } else if diff <= 10_000 { score += 8 }
+        }
+        if song.album.picUrl?.isEmpty == false { score += 5 }
+        return score
+    }
+
     /// Recursively scans Coda's managed local music directory + all user-linked folders off the main thread.
-    func rescan() async {
+    /// `rebuilding` paths skip the cached index entry (rename / metadata removal).
+    func rescan(rebuilding: Set<String> = []) async {
         guard !isScanning else { return }
         isScanning = true
         defer { isScanning = false }
@@ -357,6 +609,7 @@ final class LocalAudioLibraryStore: ObservableObject {
 
                     // Reuse already-indexed metadata when file size & mtime haven't changed.
                     if let cached = existingByPath[stdPath],
+                       !rebuilding.contains(stdPath),
                        cached.fileSize == size,
                        abs(cached.modifiedAt.timeIntervalSince(modified)) < 1.0 {
                         discovered.append(cached)
@@ -390,11 +643,14 @@ final class LocalAudioLibraryStore: ObservableObject {
             return discovered
         }.value
 
-        items = scanned
+        items = scanned.map { item in
+            matchedMetadata[item.filePath].map { Self.applying($0, to: item) } ?? item
+        }
         lastScanDate = Date()
         rebuildLookup()
         saveIndex()
         RunLog.info(.library, "本地音频扫描完成：共发现 \(scanned.count) 首本地歌曲")
+        autoMatchMissingMetadata()
     }
 
     // MARK: - Private scanning & persistence
@@ -509,6 +765,20 @@ final class LocalAudioLibraryStore: ObservableObject {
             }
         }
 
+        // Same-folder cover file (同名封面 or cover/folder/front) fills in
+        // when the audio file carries no embedded artwork.
+        if artworkPath == nil {
+            let stem = url.deletingPathExtension()
+            let directory = url.deletingLastPathComponent()
+            let candidates = ["jpg", "jpeg", "png", "webp"].flatMap { ext in
+                [stem.appendingPathExtension(ext),
+                 directory.appendingPathComponent("cover.\(ext)"),
+                 directory.appendingPathComponent("folder.\(ext)"),
+                 directory.appendingPathComponent("front.\(ext)")]
+            }
+            artworkPath = candidates.first { FileManager.default.fileExists(atPath: $0.path) }?.path
+        }
+
         return LocalAudioItem(
             id: id,
             filePath: stdPath,
@@ -539,6 +809,24 @@ final class LocalAudioLibraryStore: ObservableObject {
            let decoded = try? JSONDecoder().decode([LocalAudioItem].self, from: data) {
             items = decoded
             rebuildLookup()
+        }
+        if let data = try? Data(contentsOf: metadataFileURL),
+           let decoded = try? JSONDecoder().decode(MetadataFile.self, from: data) {
+            matchedMetadata = decoded.matched
+            metadataAttempts = decoded.attempts
+        }
+    }
+
+    private struct MetadataFile: Codable {
+        var matched: [String: LocalAudioMatchedMetadata] = [:]
+        var attempts: [String: Date] = [:]
+    }
+
+    private func saveMetadata() {
+        let file = MetadataFile(matched: matchedMetadata, attempts: metadataAttempts)
+        if let data = try? JSONEncoder().encode(file) {
+            try? FileManager.default.createDirectory(at: metadataFileURL.deletingLastPathComponent(), withIntermediateDirectories: true)
+            try? data.write(to: metadataFileURL, options: .atomic)
         }
     }
 

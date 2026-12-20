@@ -331,5 +331,23 @@ private struct QueueRow: View {
         .background(.primary.opacity(isHovering ? 0.06 : 0), in: RoundedRectangle(cornerRadius: Theme.Radius.standard))
         .contentShape(Rectangle())
         .onHover { isHovering = $0 }
+        .contextMenu {
+            Group {
+                if !isCurrent {
+                    Button {
+                        player.addToPlayNext(track)
+                    } label: {
+                        Label("下一首播放", systemImage: "text.line.first.and.arrowtriangle.forward")
+                    }
+                    Button(role: .destructive) {
+                        if let upcomingIndex { player.removeUpcoming(at: upcomingIndex, matching: track.id) }
+                        else { player.removeFromUpcoming(track) }
+                    } label: {
+                        Label("从待播清单移除", systemImage: "minus.circle")
+                    }
+                }
+            }
+            .tint(.primary)
+        }
     }
 }

@@ -6,21 +6,25 @@ import SwiftUI
 struct TrackDownloadButton: View {
     let track: Track
     var isVisible = true
+    /// Rows that draw their own downloaded/cached status icon pass false so
+    /// the completed state is not drawn twice.
+    var showsCompleted = true
 
     @ObservedObject private var state: TrackDownloadState
     @State private var isSubmitting = false
     @State private var confirmRemoval = false
     @State private var isRemoving = false
 
-    init(track: Track, state: TrackDownloadState? = nil, isVisible: Bool = true) {
+    init(track: Track, state: TrackDownloadState? = nil, isVisible: Bool = true, showsCompleted: Bool = true) {
         self.track = track
         self.isVisible = isVisible
+        self.showsCompleted = showsCompleted
         _state = ObservedObject(wrappedValue: state ?? DownloadManager.shared.trackState(for: track.id))
     }
 
     private var showsControl: Bool {
         track.platformSong?.kugou?.cloud == nil
-            && (isVisible || state.status != nil || state.isDownloaded || isSubmitting || confirmRemoval || isRemoving)
+            && (isVisible || state.status != nil || (showsCompleted && state.isDownloaded) || isSubmitting || confirmRemoval || isRemoving)
     }
 
     var body: some View {
@@ -75,15 +79,21 @@ private struct TrackDownloadControl: View {
         .contextMenu {
             if let jobID = state.jobID, let status {
                 if [.queued, .resolving, .downloading, .waitingNetwork].contains(status) {
-                    Button("暂停下载") { Task { await downloads.pause(jobID) } }
+                    Button { Task { await downloads.pause(jobID) } } label: {
+                        Label("暂停下载", systemImage: "pause")
+                    }
                 } else if canResume {
-                    Button("继续下载") {
+                    Button {
                         MeteredDownloadCenter.shared.request(bulk: false, count: 1, network: downloads.network) { metered in
                             Task { await downloads.resume(jobID, allowsMetered: metered) }
                         }
+                    } label: {
+                        Label("继续下载", systemImage: "play")
                     }
                 }
-                Button("停止下载") { Task { await downloads.cancel(jobID) } }
+                Button(role: .destructive) { Task { await downloads.cancel(jobID) } } label: {
+                    Label("停止下载", systemImage: "xmark")
+                }
             } else if !isDownloaded, !isSubmitting, !isRemoving {
                 DownloadQualityMenu { activate(quality: $0) }
             }

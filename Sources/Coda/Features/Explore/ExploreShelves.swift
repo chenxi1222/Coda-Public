@@ -1,24 +1,61 @@
 import SwiftUI
 
-/// The explore page's browse content: every enabled platform's charts, then one
-/// two-row cover shelf per playlist category with all platforms' playlists.
+/// The explore page's browse content, grouped as 精选 / 风格 / 场景 / 更多:
+/// only the chosen group's shelves are built, so each category's playlists
+/// load when its group is first opened. Charts lead the 精选 group.
 struct ExploreShelves: View {
     @EnvironmentObject private var account: AccountStore
     @ObservedObject private var aggregate = AggregateMode.shared
     @ObservedObject private var catalog = ExploreCatalog.shared
+    @State private var group: ExploreShelfGroup = .featured
+    private var phoneLayout = PhonePageLayout()
 
     var body: some View {
+        let categories = catalog.categories.filter { $0.group == group }
+        let showsToplists = group == .featured
+            && aggregate.browsingProviders.contains(where: { $0.supports(.toplists) })
         PageSectionStack(spacing: HomeLayout.sectionSpacing) {
-            if aggregate.browsingProviders.contains(where: { $0.supports(.toplists) }) {
+            groupChips
+                .pageSection(kind: "explore-groups", estimatedHeight: 44)
+                .aboveHorizontalScroller()
+            if showsToplists {
                 ExploreToplists(providers: aggregate.browsingProviders)
-                    .pageSection(kind: "explore-toplists", estimatedHeight: 620)
+                    .pageSection(kind: "explore-toplists", estimatedHeight: 380)
             }
-            ForEach(catalog.categories) { category in
+            ForEach(categories) { category in
                 ExploreCategoryShelf(category: category)
                     .pageSection(kind: "explore-category", estimatedHeight: 480)
             }
+            if categories.isEmpty, !showsToplists {
+                Text("暂无内容")
+                    .foregroundStyle(.secondary)
+                    .frame(maxWidth: .infinity, minHeight: 180)
+                    .pageSection(kind: "explore-empty", estimatedHeight: 180)
+            }
         }
         .task(id: ExploreCatalog.providers) { await catalog.load() }
+    }
+
+    private var groupChips: some View {
+        HStack(spacing: 8) {
+            ForEach(ExploreShelfGroup.allCases) { option in
+                let isSelected = group == option
+                Button { group = option } label: {
+                    Text(LocalizedStringKey(option.rawValue))
+                        .font(.system(size: 14, weight: isSelected ? .semibold : .medium))
+                        .foregroundStyle(isSelected ? Theme.accent : Color.primary)
+                        .lineLimit(1)
+                        .padding(.horizontal, 16)
+                        .frame(height: 36)
+                        .compatGlass(interactive: true, in: Capsule())
+                        .contentShape(Capsule())
+                }
+                .buttonStyle(.pressable)
+                .accessibilityAddTraits(isSelected ? .isSelected : [])
+            }
+            Spacer(minLength: 0)
+        }
+        .padding(.horizontal, phoneLayout.contentInset)
     }
 }
 
@@ -33,7 +70,7 @@ private struct ExploreToplists: View {
     var body: some View {
         // The container keeps the shelf exactly one row of the lazy stack.
         VStack(alignment: .leading, spacing: 0) {
-            HomeToplistsSection(model: model, contentInset: phoneLayout.contentInset)
+            HomeToplistsSection(model: model, contentInset: phoneLayout.contentInset, providers: providers)
             if model.toplists.isEmpty, !model.loadingModules.contains(.toplists) {
                 HStack(spacing: Theme.Spacing.control) {
                     Text("暂无内容").foregroundStyle(.secondary)

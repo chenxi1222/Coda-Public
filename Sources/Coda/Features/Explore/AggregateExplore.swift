@@ -10,7 +10,11 @@ struct ExploreCategory: Identifiable, Equatable {
 
     let title: String
     var sources: [Source]
+    /// The earliest tier any platform gave this kind; decides its explore group.
+    var tier: ExploreTier = .curated
     var id: String { title }
+
+    var group: ExploreShelfGroup { ExploreShelfGroup.of(title: title, tier: tier) }
 
     /// Platforms name the same kind differently; the shelf uses one name for all.
     private static let aliases = [
@@ -26,17 +30,50 @@ struct ExploreCategory: Identifiable, Equatable {
         var result: [ExploreCategory] = []
         for tier in [ExploreTier.recommended, .popular, .curated, .styles] {
             for (provider, shelf) in shelves where shelf.tier == tier {
+                // Radios are not part of explore anymore.
+                guard !shelf.title.contains("电台"),
+                      !shelf.feed.id.lowercased().contains("radio") else { continue }
                 let title = aliases[shelf.title] ?? shelf.title
                 let source = Source(provider: provider, feed: shelf.feed)
                 if let index = result.firstIndex(where: { $0.title == title }) {
                     // Two of one platform's kinds may share a name here; the first one stands.
                     if !result[index].sources.contains(where: { $0.provider == provider }) { result[index].sources.append(source) }
                 } else {
-                    result.append(.init(title: title, sources: [source]))
+                    result.append(.init(title: title, sources: [source], tier: tier))
                 }
             }
         }
         return result
+    }
+}
+
+/// The explore page's four groups. Only the chosen group's shelves are built,
+/// so their playlists load on demand instead of all at once.
+enum ExploreShelfGroup: String, CaseIterable, Identifiable {
+    case featured = "精选"
+    case styles = "风格"
+    case scenes = "场景"
+    case more = "更多"
+    var id: String { rawValue }
+
+    private static let sceneWords = ["场景", "心情", "时段", "清晨", "夜晚", "深夜", "午后", "运动",
+                                     "健身", "跑步", "学习", "工作", "办公", "睡眠", "助眠", "驾驶",
+                                     "开车", "派对", "聚会", "旅行", "咖啡", "雨天", "放松", "治愈",
+                                     "冥想", "专注"]
+    private static let styleWords = ["华语", "欧美", "日语", "韩语", "粤语", "电子", "说唱", "摇滚",
+                                     "民谣", "爵士", "古典", "ACG", "怀旧", "流行", "乡村", "蓝调",
+                                     "金属", "朋克", "R&B", "独立", "小语种", "轻音乐", "纯音乐",
+                                     "影视", "游戏"]
+
+    /// Scene names win over tier: a platform may file 「运动」 under styles.
+    static func of(title: String, tier: ExploreTier) -> ExploreShelfGroup {
+        if sceneWords.contains { title.contains($0) } { return .scenes }
+        switch tier {
+        case .recommended, .popular: return .featured
+        case .styles: return .styles
+        case .curated:
+            return styleWords.contains { title.contains($0) } ? .styles : .more
+        }
     }
 }
 

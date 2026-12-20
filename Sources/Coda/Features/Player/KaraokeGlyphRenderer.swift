@@ -24,7 +24,7 @@ struct KaraokeGlyphRenderer {
             finish = timings.map { timing in
                 let span = max(timing.wordEndTime - timing.wordStartTime,
                                timing.syllableEndTime - timing.syllableStartTime, 0)
-                return max(timing.endTime, timing.syllableEndTime, timing.wordEndTime) + span * 0.55 + 1
+                return max(timing.endTime, timing.syllableEndTime, timing.wordEndTime) + span * 0.55 + 1.2
             }.max() ?? 0
         }
 
@@ -50,7 +50,7 @@ struct KaraokeGlyphRenderer {
         func glow(for tile: Tile, blur: CGFloat, scale: CGFloat) -> Glow? {
             if built { return value }
             built = true
-            let pad = ceil(blur * 1.5 * scale)
+            let pad = ceil(blur * 1.6 * scale)
             let width = Int(ceil(tile.rect.width * scale) + pad * 2)
             let height = Int(ceil(tile.rect.height * scale) + pad * 2)
             guard width > 0, height > 0, width < 8192, height < 8192,
@@ -60,9 +60,14 @@ struct KaraokeGlyphRenderer {
             // Drawn in place: Core Graphics culls off-canvas draws together with
             // their shadow. The glyph ink is covered by the white glyph drawn
             // on top, or masked with it by the wipe.
-            bitmap.setShadow(offset: .zero, blur: blur * scale, color: CGColor(gray: 1, alpha: 1))
-            bitmap.draw(tile.image, in: CGRect(x: pad, y: pad, width: CGFloat(tile.image.width),
-                                               height: CGFloat(tile.image.height)))
+            let drawRect = CGRect(x: pad, y: pad, width: CGFloat(tile.image.width),
+                                  height: CGFloat(tile.image.height))
+            // Two-pass pre-baked bloom (wide outer aura + tight luminous core),
+            // rendered once per tile: no extra per-frame blur cost.
+            bitmap.setShadow(offset: .zero, blur: blur * scale, color: CGColor(gray: 1, alpha: 0.85))
+            bitmap.draw(tile.image, in: drawRect)
+            bitmap.setShadow(offset: .zero, blur: blur * 0.42 * scale, color: CGColor(gray: 1, alpha: 0.90))
+            bitmap.draw(tile.image, in: drawRect)
             guard let image = bitmap.makeImage() else { return nil }
             let inset = pad / scale
             value = Glow(image: image, rect: tile.rect.insetBy(dx: -inset, dy: -inset))
@@ -117,7 +122,7 @@ struct KaraokeGlyphRenderer {
         let phases = tiles.map { tile in
             let state = tile.phase(at: time, reduced: reduced)
             return SIMD4<Int16>([state.reveal, state.lift, state.emphasis, state.glow]
-                .map { Int16(($0 * 128).rounded()) })
+                .map { Int16(($0 * 256).rounded()) })
         }
         guard lastPhases.count == phases.count else {
             lastPhases = phases
@@ -131,10 +136,11 @@ struct KaraokeGlyphRenderer {
         return dirty.isNull ? nil : dirty.integral
     }
 
-    /// Covers the glyph with its lift, swell and glow.
+    /// Covers the glyph with its lift, swell and two-pass bloom halo so
+    /// partial redraws never clip ghost pixels.
     private func paintedRect(_ tile: Tile) -> CGRect {
-        tile.rect.insetBy(dx: -(size * 0.38 + tile.rect.width * 0.04 + 2),
-                          dy: -(size * 0.37 + tile.rect.height * 0.04 + 2))
+        tile.rect.insetBy(dx: -(size * 0.68 + tile.rect.width * 0.08 + 4),
+                          dy: -(size * 0.76 + tile.rect.height * 0.08 + 4))
     }
 
     mutating func draw(in bounds: CGRect, context: CGContext, at time: TimeInterval, scale tileScale: CGFloat = 2) {
@@ -154,16 +160,17 @@ struct KaraokeGlyphRenderer {
         for tile in tiles where paintedRect(tile).intersects(clip) {
             let state = tile.phase(at: time, reduced: reduced)
             context.saveGState()
-            let scale = 1 + CGFloat(state.emphasis) * 0.075
-            context.translateBy(x: tile.rect.midX, y: tile.rect.midY + CGFloat(state.lift) * size * 0.065)
+            let activeGlow = state.glow > 0.004 ? state.glow : 0
+            let scale = 1 + CGFloat(state.emphasis) * 0.095 + CGFloat(activeGlow) * 0.018
+            context.translateBy(x: tile.rect.midX, y: tile.rect.midY + CGFloat(state.lift) * size * 0.12)
             context.scaleBy(x: scale, y: scale)
             let rect = CGRect(x: -tile.rect.width / 2, y: -tile.rect.height / 2,
                               width: tile.rect.width, height: tile.rect.height)
             context.setAlpha(0.28)
             context.draw(tile.image, in: rect)
             if state.reveal > 0 {
-                let glow = state.glow > 0.004
-                    ? tile.glow.glow(for: tile, blur: size * 0.24, scale: tileScale) : nil
+                let glow = activeGlow > 0
+                    ? tile.glow.glow(for: tile, blur: size * 0.36, scale: tileScale) : nil
                 // Glow rect in the same translated/scaled space as `rect`.
                 let glowRect = glow.map {
                     CGRect(x: $0.rect.minX - tile.rect.midX, y: $0.rect.minY - tile.rect.midY,
@@ -171,7 +178,7 @@ struct KaraokeGlyphRenderer {
                 }
                 if state.reveal >= 1 {
                     if let glow, let glowRect {
-                        context.setAlpha(CGFloat(state.glow * 0.65))
+                        context.setAlpha(min(1, CGFloat(state.glow * 0.92)))
                         context.draw(glow.image, in: glowRect)
                     }
                     context.setAlpha(1)
@@ -183,13 +190,13 @@ struct KaraokeGlyphRenderer {
                     // Bounded: an open-ended layer covers the whole line per glyph.
                     context.beginTransparencyLayer(in: glowRect ?? rect, auxiliaryInfo: nil)
                     if let glow, let glowRect {
-                        context.setAlpha(CGFloat(state.glow * 0.65))
+                        context.setAlpha(min(1, CGFloat(state.glow * 0.92)))
                         context.draw(glow.image, in: glowRect)
                     }
                     context.setAlpha(1)
                     context.draw(tile.image, in: rect)
                     context.setBlendMode(.destinationIn)
-                    let feather = min(rect.width * 0.45, size * 0.22)
+                    let feather = min(rect.width * 0.55, size * 0.30)
                     let front = rect.minX - feather + (rect.width + 2 * feather) * state.reveal
                     context.drawLinearGradient(Self.wipeGradient,
                         start: CGPoint(x: front - feather, y: 0), end: CGPoint(x: front + feather, y: 0),
@@ -278,14 +285,21 @@ enum KaraokeGlyphVisualState {
         guard !timing.isWhitespace else { return State(reveal: time >= timing.startTime ? 1 : 0, lift: 0, emphasis: 0, glow: 0) }
         let reveal = LyricHighlightRevealProgress.progress(playbackTime: time, timing: timing,
             detectionMode: .character, durationThreshold: 0.95)
-        let progress = min(1, max(0, (time - timing.startTime) / max(0.001, timing.endTime - timing.startTime + 0.32)))
-        let lift = progress * progress * (3 - 2 * progress)
         let emphasis = LyricLongToneEmphasis.state(playbackTime: time, timing: timing,
             detectionMode: .character, durationThreshold: 0.95)
-        let attack = min(1, max(0, (time - timing.startTime) / 0.12))
-        let tail = min(1, max(0, 1 - (time - timing.endTime) / 0.55))
+        // Buoyant ease-out rise on entry + extra float on held long tones
+        // (lift may overshoot 1 mid-tone, then settles back to 1).
+        let liftSpan = max(0.24, (timing.endTime - timing.startTime) + 0.28)
+        let liftProgress = min(1, max(0, (time - timing.startTime) / liftSpan))
+        let baseLift = 1 - pow(1 - liftProgress, 2.8)
+        let lift = baseLift + emphasis.envelope * 0.35
+        // Smooth luminous attack & lingering bloom tail (Apple Music style).
+        let attackRaw = min(1, max(0, (time - timing.startTime) / 0.10))
+        let attack = 1 - pow(1 - attackRaw, 2.2)
+        let tailRaw = min(1, max(0, 1 - (time - timing.endTime) / 0.68))
+        let tail = tailRaw * tailRaw * (3 - 2 * tailRaw)
         return State(reveal: reveal, lift: lift,
                      emphasis: emphasis.envelope * emphasis.expansionAmount,
-                     glow: max(emphasis.envelope * emphasis.glowAmount, attack * tail * 0.48))
+                     glow: max(emphasis.envelope * emphasis.glowAmount, attack * tail * 0.78))
     }
 }

@@ -460,7 +460,9 @@ struct SearchView: View {
         .padding(.leading, Theme.Spacing.component)
         .padding(.trailing, 8)
         .frame(minHeight: 48)
-        .background(.primary.opacity(0.06), in: RoundedRectangle(cornerRadius: 12))
+        .compatGlass(interactive: true, in: Capsule())
+        .contentShape(Capsule())
+        .onTapGesture { searchFocused = true }
         .accessibilityElement(children: .contain)
         .accessibilityIdentifier("iPadSearchBar")
         .task(id: focusRequested) {
@@ -542,14 +544,25 @@ struct SearchView: View {
     private var keywordChips: some View {
         ZStack(alignment: .leading) {
             // An invisible chip sizes the row while no keywords are shown.
-            Button("热搜") {}.buttonStyle(.bordered).hidden()
+            Text("热搜")
+                .padding(.horizontal, 14)
+                .frame(minWidth: 52, minHeight: 36)
+                .hidden()
             ScenePreservingScrollView(.horizontal, showsIndicators: false) {
-                HStack(spacing: 12) {
+                HStack(spacing: 10) {
                     ForEach(searchKeywords, id: \.self) { keyword in
                         Button { applyKeyword(keyword) } label: {
-                            Text(keyword).frame(minWidth: 52)
+                            Text(keyword)
+                                .font(Theme.Typography.secondary.weight(.medium))
+                                .lineLimit(1)
+                                .truncationMode(.tail)
+                                .frame(minWidth: 52, maxWidth: 220)
+                                .padding(.horizontal, 14)
+                                .frame(height: 36)
+                                .compatGlass(interactive: true, in: Capsule())
+                                .contentShape(Capsule())
                         }
-                        .buttonStyle(.bordered)
+                        .buttonStyle(.pressable)
                     }
                 }
                 .padding(.horizontal, Theme.Layout.contentInset)
@@ -602,6 +615,8 @@ struct SearchView: View {
                                 Text(entry.query)
                                     .font(Theme.Typography.secondary)
                                     .lineLimit(1)
+                                    .truncationMode(.tail)
+                                    .frame(maxWidth: 220, alignment: .leading)
                                     .padding(.leading, 12)
                                     .padding(.vertical, 7)
                             }
@@ -620,7 +635,8 @@ struct SearchView: View {
                             .padding(.trailing, 4)
                             .accessibilityLabel("删除历史 \(entry.query)")
                         }
-                        .background(.primary.opacity(0.06), in: Capsule())
+                        .compatGlass(interactive: true, in: Capsule())
+                        .contentShape(Capsule())
                         .contextMenu {
                             Button(role: .destructive) {
                                 history.remove(entry.query)
@@ -740,6 +756,21 @@ private struct SearchResultsView: View {
     }
 
     private static let unused = AggregateSearch()
+
+    #if os(iOS)
+    @Environment(\.verticalSizeClass) private var verticalSizeClass
+    #endif
+
+    /// iPhone portrait: one row of large covers, two and a half across.
+    private var shelfCoverWidth: CGFloat {
+        #if os(iOS)
+        if UIDevice.current.userInterfaceIdiom == .phone, verticalSizeClass == .regular {
+            return max(96, (UIScreen.main.bounds.width - Theme.Layout.contentInset
+                            - 2 * Theme.Spacing.component) / 2.5)
+        }
+        #endif
+        return Theme.Layout.cardSize
+    }
 
     private struct LoadKey: Hashable {
         let tab: SearchViewModel.Tab
@@ -869,14 +900,14 @@ private struct SearchResultsView: View {
             if !model.albums.isEmpty {
                 Shelf(title: "专辑", seeAll: { showAll(.albums) },
                       itemCount: model.albums.count, resetKey: model.albums.first?.id,
-                      loading: model.horizontalLoading(for: .albums)) { visibleCount in
+                      loading: model.horizontalLoading(for: .albums), cardWidth: shelfCoverWidth) { visibleCount in
                     albumCards(model.albums.prefix(visibleCount))
                 }
             }
             if !model.playlists.isEmpty {
                 Shelf(title: "歌单", seeAll: { showAll(.playlists) },
                       itemCount: model.playlists.count, resetKey: model.playlists.first?.id,
-                      loading: model.horizontalLoading(for: .playlists)) { visibleCount in
+                      loading: model.horizontalLoading(for: .playlists), cardWidth: shelfCoverWidth) { visibleCount in
                     playlistCards(model.playlists.prefix(visibleCount))
                 }
             }
@@ -893,15 +924,22 @@ private struct SearchResultsView: View {
             }
             .padding(.horizontal, Theme.Layout.contentInset)
         case .albums:
-            CardGrid {
-                albumCards(model.albums)
-            }
-            .padding(.horizontal, Theme.Layout.contentInset)
+            fullGrid { albumCards(model.albums) }
         case .playlists:
-            CardGrid {
-                playlistCards(model.playlists)
-            }
-            .padding(.horizontal, Theme.Layout.contentInset)
+            fullGrid { playlistCards(model.playlists) }
+        }
+    }
+
+    @ViewBuilder
+    private func fullGrid<Content: View>(@ViewBuilder content: () -> Content) -> some View {
+        if phoneLayout.isEnabled {
+            LazyVGrid(columns: CollectionsView.phoneColumns, alignment: .leading,
+                      spacing: Theme.Spacing.component) { content() }
+                .environment(\.flexibleCardWidth, true)
+                .padding(.horizontal, Theme.Layout.contentInset)
+        } else {
+            CardGrid { content() }
+                .padding(.horizontal, Theme.Layout.contentInset)
         }
     }
 
@@ -918,6 +956,7 @@ private struct SearchResultsView: View {
                         .font(Theme.Typography.body.weight(.medium))
                         .foregroundStyle(.primary)
                         .lineLimit(1)
+                        .truncationMode(.tail)
                 }
                 .frame(width: SearchLayout.artistSize)
             }
@@ -932,7 +971,9 @@ private struct SearchResultsView: View {
                 CoverCardBody(
                     coverURL: album.picUrl?.resizedImageURL(384),
                     title: album.name,
-                    subtitle: album.artistName
+                    subtitle: album.artistName,
+                    size: model.tab == .all ? shelfCoverWidth : Theme.Layout.cardSize,
+                    reservesTitleSpace: true
                 )
             }
             .buttonStyle(.cardPress)
@@ -943,7 +984,9 @@ private struct SearchResultsView: View {
     private func playlistCards(_ items: some Collection<PlaylistSummary>) -> some View {
         ForEach(Array(items)) { playlist in
             NavigationLink(value: Destination.playlist(playlist.id)) {
-                PlaylistCoverCard(playlist: playlist, badge: merged == nil ? nil : PlatformCatalogStore.shared.provider(ofID: playlist.id))
+                PlaylistCoverCard(playlist: playlist,
+                                  size: model.tab == .all ? shelfCoverWidth : Theme.Layout.cardSize,
+                                  badge: merged == nil ? nil : PlatformCatalogStore.shared.provider(ofID: playlist.id))
             }
             .buttonStyle(.cardPress)
         }

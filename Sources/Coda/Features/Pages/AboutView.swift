@@ -60,6 +60,10 @@ struct AboutSections: View {
                 AboutLinkRow(title: "GitHub 仓库", systemImage: "chevron.left.forwardslash.chevron.right",
                              detail: info.repository, url: url)
             }
+            if let upstreamURL = info.upstreamURL {
+                AboutLinkRow(title: "原作者", systemImage: "person.2",
+                             detail: AppAboutInfo.upstreamRepository, url: upstreamURL)
+            }
             if let url = info.communityURL {
                 AboutLinkRow(title: "交流群", systemImage: "bubble.left.and.bubble.right", detail: "Telegram", url: url)
             }

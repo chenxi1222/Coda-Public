@@ -121,6 +121,13 @@ final class MotionCoverStore {
             try? FileManager.default.setAttributes([.modificationDate: now()], ofItemAtPath: url.path)
             return url
         }
+        // Data saver: cellular / Low Data Mode plays only cached covers.
+        #if os(iOS)
+        if SettingsManager.shared.motionCoverDataSaverEnabled {
+            let network = DownloadManager.shared.network
+            if network.expensive || network.constrained { return nil }
+        }
+        #endif
         if isCurrent(entries[cacheKey]) || isCurrent(entries[unmatchedKey]) { return nil }
         if let failed = failures[unmatchedKey], now().timeIntervalSince(failed) < Self.failureLifetime { return nil }
 

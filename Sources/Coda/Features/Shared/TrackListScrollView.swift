@@ -520,6 +520,7 @@ struct MusicLibraryHeaderSkeleton: View {
     var artistHero = false
     var collectionHeader = false
     var showsSaveButton = true
+    var fullBleedArtwork = true
 
     var body: some View {
         Group {
@@ -538,7 +539,8 @@ struct MusicLibraryHeaderSkeleton: View {
                 PlaylistDetailHero(artworkURL: nil, title: "正在加载歌手",
                                        subtitle: "歌手信息", avatarURL: nil,
                                        metadataText: "正在加载歌曲信息",
-                                       showsAvatar: false, isLoading: true) {
+                                       circularArtwork: true, showsAvatar: false, isLoading: true,
+                                       fullBleedArtwork: fullBleedArtwork) {
                     MusicLibraryActionSkeleton()
                 }
             } else {
@@ -546,7 +548,9 @@ struct MusicLibraryHeaderSkeleton: View {
                                     subtitle: "正在加载", avatarURL: nil,
                                     metadataText: "正在加载歌曲信息",
                                     filter: .constant(""), searchFocused: .constant(false),
-                                    isLoading: true) {
+                                    isLoading: true,
+                                    fullBleedArtwork: fullBleedArtwork,
+                                    showsInlineSearch: !fullBleedArtwork) {
                     MusicLibraryActionSkeleton(showsSaveButton: showsSaveButton)
                 }
             }
@@ -600,9 +604,26 @@ struct MusicLibraryHeader: View {
     /// Overrides the switcher's meaning of nil (e.g. every platform's cloud).
     var historyAll: (title: String, icon: String, menuTitle: String, id: String)? = nil
     var clear: (() -> Void)? = nil
+    /// Whole-list download owner (e.g. recents / liked); nil hides the
+    /// download-all, remove-download and cache-to-local menu actions.
+    var downloadOwner: String? = nil
+    var downloadName: String = ""
+    var showSearch: Binding<Bool>? = nil
+    var searchPrompt: String = String(localized: "搜索歌曲")
     let play: () -> Void
 
+    var phoneLayout = PhonePageLayout()
+    private var showsMenuSearch: Bool {
+        #if os(iOS)
+        return phoneLayout.isEnabled && showSearch != nil
+        #else
+        return false
+        #endif
+    }
+
     @State private var searchFocused = false
+    @State private var isConvertingCache = false
+    @ObservedObject private var downloads = DownloadManager.shared
     @EnvironmentObject private var account: AccountStore
 
     var body: some View {
@@ -612,7 +633,9 @@ struct MusicLibraryHeader: View {
             avatarURL: account.profile?.avatarUrl,
             metadataText: subtitle.map { "\(tracks.count) 首歌曲 · \($0)" } ?? "\(tracks.count) 首歌曲",
             filter: $filter, searchFocused: $searchFocused,
-            searchPlaceholder: String(localized: "搜索歌曲")
+            searchPlaceholder: searchPrompt,
+            fullBleedArtwork: true,
+            showsInlineSearch: false
         ) {
             playlistActions()
         }
@@ -635,7 +658,19 @@ struct MusicLibraryHeader: View {
                 return AnyView(HistorySourceMenu(selection: selection, providers: historyProviders))
             }
         ) {
-            Menu { moreActions } label: { PlaylistMoreLabel() }
+            Menu {
+                if showsMenuSearch, let showSearch {
+                    Button {
+                        withAnimation(.spring(response: 0.28, dampingFraction: 0.88)) {
+                            showSearch.wrappedValue = true
+                        }
+                    } label: {
+                        Label(searchPrompt, systemImage: "magnifyingglass")
+                    }
+                }
+                moreActions
+            } label: { PlaylistMoreLabel() }
+                .tint(.primary)
                 .accessibilityLabel("更多操作")
         }
     }
@@ -659,10 +694,39 @@ struct MusicLibraryHeader: View {
             if let upload, !uploadTargets.isEmpty {
                 uploadActions(upload)
             }
+            if let downloadOwner {
+                DownloadCollectionButton(tracks: tracks, owner: downloadOwner,
+                                         name: downloadName, menuPresentation: true)
+                cacheToLocalAction
+            }
             if let clear {
                 Button(role: .destructive, action: clear) { Label("清空播放记录", systemImage: "trash") }
             }
         }
+    }
+
+    /// Batch-converts this list's cached songs into downloads.
+    private var cacheToLocalAction: some View {
+        let count = downloads.cacheToLocalCandidates(in: tracks).count
+        return Button {
+            guard !isConvertingCache else { return }
+            isConvertingCache = true
+            let list = tracks
+            Task {
+                await downloads.saveCachedToDownloads(tracks: list)
+                isConvertingCache = false
+            }
+        } label: {
+            Label {
+                Text(isConvertingCache ? String(localized: "正在转存缓存…")
+                     : String(localized: "缓存转本地（\(count) 首）"))
+            } icon: {
+                Image(systemName: "internaldrive")
+            }
+        }
+        .disabled(count == 0 || isConvertingCache)
+        .accessibilityIdentifier("cache-to-local")
+        .task { await downloads.refreshCachedTracks() }
     }
 
     @ViewBuilder

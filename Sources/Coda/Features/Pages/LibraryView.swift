@@ -92,7 +92,8 @@ struct LibraryView: View {
             onCloud: { openPhoneShortcut(.cloud) },
             onRecents: { openPhoneShortcut(.recents, requiresLogin: false) },
             onDownloads: { openPhoneShortcut(.downloaded, requiresLogin: false) },
-            extras: profileExtras
+            extras: profileExtras,
+            usesCenteredLayout: isPhone
         )
     }
 

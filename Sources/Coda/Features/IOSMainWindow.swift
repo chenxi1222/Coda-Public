@@ -821,43 +821,6 @@ public struct IOSMainWindow: View {
         UIDevice.current.userInterfaceIdiom == .phone && verticalSizeClass == .compact
     }
 
-    /// Portrait iPhone bottom bar style. Pure Vanilla Mode
-    /// (`enhancedFeaturesEnabled == false`), iPad, and landscape always
-    /// fall back to the stock native bar.
-    private var activeBottomBarStyle: IOSBottomBarStyle {
-        guard UIDevice.current.userInterfaceIdiom == .phone,
-              !isPhoneLandscape,
-              settings.enhancedFeaturesEnabled else {
-            return .native
-        }
-        return settings.iosBottomBarStyle
-    }
-
-    /// On iOS 26+, `.native` and `.appleMusicCollapsible` use Apple's
-    /// native Liquid Glass `TabView` + `tabViewBottomAccessory` (with
-    /// `.tabBarMinimizeBehavior(.onScrollDown)` driving the collapse).
-    /// `.safariCompact` always renders the custom Safari capsule; on
-    /// iOS 16-25 `.appleMusicCollapsible` renders the custom collapsible bar.
-    private var usesCustomBottomBar: Bool {
-        if activeBottomBarStyle == .safariCompact {
-            return true
-        }
-        #if compiler(>=6.2)
-        if #available(iOS 26.0, *) {
-            return false
-        }
-        #endif
-        return activeBottomBarStyle == .appleMusicCollapsible
-    }
-
-    private var customBottomBarClearance: CGFloat {
-        switch activeBottomBarStyle {
-        case .native: return 0
-        case .safariCompact: return 74
-        case .appleMusicCollapsible: return usesCustomBottomBar ? 126 : 0
-        }
-    }
-
     /// The app's intended scheme, read on this ancestor so the search-active
     /// tab environment can't invert it (#31).
     private var resolvedColorScheme: ColorScheme {
@@ -945,13 +908,6 @@ public struct IOSMainWindow: View {
             .modifier(CarPlayLiveLyricsPromptModifier())
             .modifier(PlayerChromeTopOverlay(toasts: toasts))
             .animation(.spring(duration: 0.3), value: toasts.current)
-            // Dynamic Island long-press HUD: window-level recognizer plus
-            // topmost overlay, gated by `dynamicIslandPullDownEnabled`.
-            .overlay {
-                if settings.enhancedFeaturesEnabled {
-                    DynamicIslandPullDownRoot()
-                }
-            }
     }
 
     /// The player loads its own artwork; the shared copy serves the ambient background.
@@ -1119,50 +1075,43 @@ public struct IOSMainWindow: View {
 
     @ViewBuilder
     private var tabInterface: some View {
-        Group {
-            #if compiler(>=6.2)
-            if #available(iOS 26.0, *) {
-                iOS26TabInterface
-            } else {
-                customTabInterface
-            }
-            #else
+        #if compiler(>=6.2)
+        if #available(iOS 26.0, *) {
+            iOS26TabInterface
+        } else {
             customTabInterface
-            #endif
+                .modifier(MiniPlayerAccessoryModifier(
+                    transitionNamespace: nowPlayingTransition,
+                    isEnabled: !isPhoneLandscape
+                ))
         }
-        .modifier(MiniPlayerAccessoryModifier(
-            transitionNamespace: nowPlayingTransition,
-            isEnabled: !isPhoneLandscape && !usesCustomBottomBar
-        ))
+        #else
+        customTabInterface
+            .modifier(MiniPlayerAccessoryModifier(
+                transitionNamespace: nowPlayingTransition,
+                isEnabled: !isPhoneLandscape
+            ))
+        #endif
     }
 
     #if compiler(>=6.2)
     @available(iOS 26.0, *)
     private var iOS26TabInterface: some View {
-        let shouldMinimizeOnScroll = activeBottomBarStyle == .appleMusicCollapsible
-            && settings.safariBarScrollCollapseEnabled
-            && !isPhoneLandscape
-        let hidesNativeBar = isPhoneLandscape || activeBottomBarStyle == .safariCompact
-        return ZStack(alignment: .bottom) {
-            iOS26TabView
-                .tabBarMinimizeBehavior(shouldMinimizeOnScroll ? .onScrollDown : .never)
+        iOS26TabView
+            .tabBarMinimizeBehavior(.onScrollDown)
+            .modifier(MiniPlayerAccessoryModifier(
+                transitionNamespace: nowPlayingTransition,
+                isEnabled: !isPhoneLandscape
+            ))
             // Turned, the tab bar gives way to `LandscapeChromeBar`. Neither is done with
             // modifiers on the tabs themselves (`.toolbar(_:for: .tabBar)`,
             // `.safeAreaInset`): with those in place the bar's bottom accessory stopped
             // being found as the Now Playing zoom source, so the player grew out of, and
             // shrank back into, the middle of the screen.
-                .contentMargins(.bottom, isPhoneLandscape ? LandscapeChromeBar.height : customBottomBarClearance)
-                .background(NativeTabBarVisibility(hidesBar: hidesNativeBar))
-
-            if activeBottomBarStyle == .safariCompact {
-                SafariCompactBottomBar(
-                    selectedTab: tabSelection,
-                    onReselect: popToRoot,
-                    transitionNamespace: nowPlayingTransition
-                )
-                .padding(.bottom, 6)
-            }
-        }
+            // Pass `nil` in portrait so SwiftUI keeps automatic scroll margins for
+            // `.tabBarMinimizeBehavior(.onScrollDown)` instead of overriding them with 0.
+            .contentMargins(.bottom, isPhoneLandscape ? LandscapeChromeBar.height : nil)
+            .background(NativeTabBarVisibility(hidesBar: isPhoneLandscape))
     }
 
     @available(iOS 26.0, *)
@@ -1212,29 +1161,10 @@ public struct IOSMainWindow: View {
             .onChange(of: selectedTab) { pagerTab = $0 }
 
             if !isPhoneLandscape {
-                if activeBottomBarStyle == .safariCompact {
-                    SafariCompactBottomBar(
-                        selectedTab: tabSelection,
-                        onReselect: popToRoot,
-                        transitionNamespace: nowPlayingTransition
-                    )
-                    .padding(.bottom, 8)
-                } else if activeBottomBarStyle == .appleMusicCollapsible {
-                    AppleMusicCollapsibleTabBar(
-                        selectedTab: tabSelection,
-                        onReselect: popToRoot,
-                        onOpenSearch: {
-                            searchPath = []
-                        },
-                        transitionNamespace: nowPlayingTransition
-                    )
-                    .padding(.bottom, 8)
-                } else {
-                    GlassTabBar(items: IOSTab.barItems, selection: tabSelection, onReselect: popToRoot)
-                        .frame(height: Theme.Layout.FloatingChrome.tabBarHeight)
-                        .padding(.horizontal, Theme.Layout.FloatingChrome.horizontalMargin)
-                        .padding(.bottom, Theme.Layout.FloatingChrome.bottomMargin)
-                }
+                GlassTabBar(items: IOSTab.barItems, selection: tabSelection, onReselect: popToRoot)
+                    .frame(height: Theme.Layout.FloatingChrome.tabBarHeight)
+                    .padding(.horizontal, Theme.Layout.FloatingChrome.horizontalMargin)
+                    .padding(.bottom, Theme.Layout.FloatingChrome.bottomMargin)
             }
         }
     }
@@ -1943,7 +1873,7 @@ private struct MiniPlayerAccessoryModifier: ViewModifier {
         if #available(iOS 26.1, *) {
             // Empty content while disabled: a hidden accessory still
             // registering its matchedTransitionSource would duplicate the
-            // Safari capsule's source ID in the same namespace.
+            // landscape bar's source ID in the same namespace.
             content.tabViewBottomAccessory(isEnabled: isEnabled) {
                 if isEnabled { accessory }
             }

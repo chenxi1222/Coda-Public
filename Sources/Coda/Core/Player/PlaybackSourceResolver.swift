@@ -120,17 +120,26 @@ enum PlaybackSourceResolver {
     /// Asks the track's own platform.
     static func official(_ track: Track) async -> Official {
         let settings = SettingsManager.shared
+        let preferSpatial = settings.preferSpatialAudio
+        let quality = settings.preferredPlaybackQuality
+        let alwaysHighest = settings.alwaysHighestAudioQuality
+        let trackID = track.id
         do {
-            // The spatial mix is asked for alone first: a platform without it
-            // answers a lower tier, which the slider's own request decides.
-            if settings.preferSpatialAudio,
-               let spatial = try? await MusicLibrary.preferredSongURL(id: track.id, quality: .sky, alwaysHighest: false),
-               spatial.resolvedAudioQuality == .sky, spatial.freeTrialInfo == nil, spatial.url?.isEmpty == false {
-                return Official(data: spatial)
+            // Query the spatial mix and the expected tier concurrently so songs
+            // without spatial audio don't pay two sequential network round-trips.
+            if preferSpatial, quality != .sky {
+                async let spatialTask = try? MusicLibrary.preferredSongURL(
+                    id: trackID, quality: .sky, alwaysHighest: false)
+                async let preferredTask = MusicLibrary.preferredSongURL(
+                    id: trackID, quality: quality, alwaysHighest: alwaysHighest)
+                if let spatial = await spatialTask,
+                   spatial.resolvedAudioQuality == .sky, spatial.freeTrialInfo == nil, spatial.url?.isEmpty == false {
+                    return Official(data: spatial)
+                }
+                return Official(data: try await preferredTask)
             }
             return Official(data: try await MusicLibrary.preferredSongURL(
-                id: track.id, quality: settings.preferredPlaybackQuality,
-                alwaysHighest: settings.alwaysHighestAudioQuality))
+                id: trackID, quality: quality, alwaysHighest: alwaysHighest))
         } catch {
             return Official(error: error)
         }

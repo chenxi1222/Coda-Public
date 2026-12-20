@@ -207,7 +207,7 @@ struct SyncedMarqueePair<Primary: View, Secondary: View>: View {
     }
 }
 
-private struct MarqueeAnimationSpec: Equatable {
+struct MarqueeAnimationSpec: Equatable {
     let resetKey: String
     let containerWidth: CGFloat
     let rowHeight: CGFloat
@@ -234,7 +234,7 @@ private struct MarqueeAnimationSpec: Equatable {
     }
 }
 
-private enum MarqueeCoreAnimationBuilder {
+enum MarqueeCoreAnimationBuilder {
     static let scrollKey = "coda.marquee.scroll"
     static let maskKey = "coda.marquee.mask"
 
@@ -243,7 +243,11 @@ private enum MarqueeCoreAnimationBuilder {
         spec: MarqueeAnimationSpec,
         to stripLayer: CALayer,
         maskLayer: CAGradientLayer,
-        windowScreenMaxFPS: Int? = nil
+        windowScreenMaxFPS: Int? = nil,
+        maxLeadingFade: CGFloat = 0.06,
+        leadingFadeWidth: CGFloat = 10,
+        maxTrailingFade: CGFloat = 0.10,
+        trailingFadeWidth: CGFloat = 16
     ) {
         guard spec.totalDuration > 0, spec.rowScrollDuration > 0, spec.containerWidth > 1 else {
             stripLayer.removeAnimation(forKey: scrollKey)
@@ -286,8 +290,8 @@ private enum MarqueeCoreAnimationBuilder {
         scroll.beginTime = stripLayer.convertTime(now, from: nil) - elapsed
         stripLayer.add(scroll, forKey: scrollKey)
 
-        let leadingFade = Double(min(0.06, 10 / max(spec.containerWidth, 1)))
-        let trailingStop = Double(max(0.08, 1 - min(0.10, 16 / max(spec.containerWidth, 1))))
+        let leadingFade = Double(min(maxLeadingFade, leadingFadeWidth / max(spec.containerWidth, 1)))
+        let trailingStop = Double(max(0.08, 1 - min(maxTrailingFade, trailingFadeWidth / max(spec.containerWidth, 1))))
         let ramp = min(0.18 / spec.totalDuration, (scrollEnd - pauseEnd) * 0.2)
 
         let restLocations: [NSNumber] = [0, 0, NSNumber(value: trailingStop), 1]
