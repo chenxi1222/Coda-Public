@@ -361,7 +361,8 @@ open class AudioPlayer {
     /// Queues the specified URL
     ///
     /// - Parameter url: A `URL` specifying the audio content to be played.
-    public func queue(url: URL) {
+    @discardableResult
+    public func queue(url: URL) -> AudioEntryId {
         queue(url: url, headers: [:])
     }
 
@@ -406,9 +407,43 @@ open class AudioPlayer {
     ///
     /// - Parameter url: A `URL` specifying the audio content to be played.
     /// - parameter headers: A `Dictionary` specifying any additional headers to be pass to the network request.
-    public func queue(url: URL, headers: [String: String], after afterUrl: URL? = nil) {
+    /// Removes all queued upcoming/buffering entries without disturbing the currently playing entry.
+    public func clearQueuedEntries() {
+        var readingToClose: AudioEntry?
+        serializationQueue.sync {
+            for item in entriesQueue.items(type: .upcoming) {
+                entriesQueue.remove(item: item, type: .upcoming)
+            }
+            for item in entriesQueue.items(type: .buffering) {
+                entriesQueue.remove(item: item, type: .buffering)
+                item.delegate = nil
+                item.close()
+            }
+            playerContext.entriesLock.lock()
+            if let reading = playerContext.audioReadingEntry,
+               reading !== playerContext.audioPlayingEntry {
+                readingToClose = reading
+                playerContext.audioReadingEntry = nil
+            }
+            playerContext.entriesLock.unlock()
+        }
+        if let readingToClose {
+            sourceQueue.async {
+                readingToClose.delegate = nil
+                readingToClose.close()
+            }
+        }
+    }
+
+    func setRenderGain(_ gain: Float, rampDuration: TimeInterval = 0) {
+        playerRenderProcessor.setGain(gain, rampDuration: rampDuration)
+    }
+
+    @discardableResult
+    public func queue(url: URL, headers: [String: String], after afterUrl: URL? = nil) -> AudioEntryId {
         let audioEntry = entryProvider.provideAudioEntry(url: url, headers: headers)
         queue(audioEntry: audioEntry, after: afterUrl)
+        return audioEntry.id
     }
 
     /// Queues the specified URLs

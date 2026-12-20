@@ -238,6 +238,126 @@ enum CarBluetoothLyricsMode: String, CaseIterable, Identifiable {
     }
 }
 
+/// User-assigned or auto-inferred category for a connected Bluetooth audio device.
+enum BluetoothDeviceKind: String, CaseIterable, Identifiable, Codable, Sendable {
+    case car
+    case headphones
+
+    var id: String { rawValue }
+
+    var displayName: String {
+        switch self {
+        case .car: return String(localized: "车载蓝牙 / 车机")
+        case .headphones: return String(localized: "耳机 / 音箱")
+        }
+    }
+
+    var shortBadge: String {
+        switch self {
+        case .car: return "🚗 车载"
+        case .headphones: return "🎧 耳机"
+        }
+    }
+
+    var systemImage: String {
+        switch self {
+        case .car: return "car.fill"
+        case .headphones: return "airpodspro"
+        }
+    }
+}
+
+/// Policy controlling whether connecting Bluetooth auto-opens Driving Mode.
+enum BluetoothDrivingTriggerMode: String, CaseIterable, Identifiable, Codable, Sendable {
+    case carDevicesOnly
+    case allBluetooth
+    case manualOnly
+
+    var id: String { rawValue }
+
+    var displayName: String {
+        switch self {
+        case .carDevicesOnly: return String(localized: "仅已标记的车载蓝牙自动弹出（推荐）")
+        case .allBluetooth: return String(localized: "所有蓝牙设备连接时自动弹出")
+        case .manualOnly: return String(localized: "关闭自动弹出（仅手动点 🚗 进入）")
+        }
+    }
+
+    var shortTitle: String {
+        switch self {
+        case .carDevicesOnly: return String(localized: "仅车载蓝牙")
+        case .allBluetooth: return String(localized: "全部蓝牙")
+        case .manualOnly: return String(localized: "仅手动切换")
+        }
+    }
+}
+
+/// Pure, deterministic classifier for distinguishing car head units from headphones/speakers.
+enum BluetoothDeviceClassifier {
+    private static let headphoneKeywords: [String] = [
+        "airpods", "beats", "earpods", "buds", "freebuds", "enco", "wh-1000", "wf-1000",
+        "bose", "qc35", "qc45", "quietcomfort", "sony", "sennheiser", "headphone", "headset",
+        "earphone", "earbud", "marshall", "jbl", "homepod", "speaker", "soundbar", "pod",
+        "耳机", "音箱", "音响", "小爱", "天猫精灵"
+    ]
+
+    private static let carKeywords: [String] = [
+        "car", "carplay", "mycar", "bmw", "benz", "mercedes", "audi", "tesla", "byd",
+        "nio", "xpeng", "lixiang", "li auto", "zeekr", "xiaomi su7", "su7", "huawei",
+        "hicar", "toyota", "honda", "nissan", "volkswagen", "vw ", "mazda", "ford",
+        "porsche", "lexus", "volvo", "geely", "changan", "haval", "lynk", "sync",
+        "handsfree", "hands-free", "mbux", "idrive", "uconnect", "mygig", "car_bt",
+        "车载", "汽车", "车机", "比亚迪", "理想", "蔚来", "小鹏", "问界", "极氪", "奔驰", "宝马", "奥迪", "特斯拉"
+    ]
+
+    static func inferKind(name: String, isCarAudioPort: Bool) -> BluetoothDeviceKind {
+        if isCarAudioPort { return .car }
+        let normalized = name.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+        guard !normalized.isEmpty else { return .headphones }
+        if headphoneKeywords.contains(where: { normalized.contains($0) }) {
+            return .headphones
+        }
+        if carKeywords.contains(where: { normalized.contains($0) }) {
+            return .car
+        }
+        return .headphones
+    }
+
+    static func effectiveKind(
+        deviceName: String,
+        isCarAudioPort: Bool,
+        overrides: [String: BluetoothDeviceKind]
+    ) -> BluetoothDeviceKind {
+        let trimmed = deviceName.trimmingCharacters(in: .whitespacesAndNewlines)
+        if !trimmed.isEmpty, let explicit = overrides[trimmed] {
+            return explicit
+        }
+        return inferKind(name: trimmed, isCarAudioPort: isCarAudioPort)
+    }
+
+    static func shouldAutoEnterDrivingMode(
+        enhancedFeaturesEnabled: Bool,
+        triggerMode: BluetoothDrivingTriggerMode,
+        isBluetoothOrCarConnected: Bool,
+        deviceKind: BluetoothDeviceKind,
+        dismissedSessionKey: String?,
+        currentSessionKey: String?
+    ) -> Bool {
+        guard enhancedFeaturesEnabled, isBluetoothOrCarConnected else { return false }
+        if let currentSessionKey, !currentSessionKey.isEmpty, dismissedSessionKey == currentSessionKey {
+            return false
+        }
+        switch triggerMode {
+        case .manualOnly:
+            return false
+        case .allBluetooth:
+            return true
+        case .carDevicesOnly:
+            return deviceKind == .car
+        }
+    }
+}
+
 /// Three polished portrait bottom bar styles on iPhone (Settings › 通用).
 enum IOSBottomBarStyle: String, CaseIterable, Identifiable, Sendable {
     case native
@@ -334,6 +454,11 @@ final class SettingsManager: ObservableObject {
         static let lockScreenLyricsMode = "settings.lockScreenLyricsMode"
         static let lockScreenCoverLyricsEnabled = "settings.lockScreenCoverLyricsEnabled"
         static let lockScreenCoverLyricsMigratedV2 = "settings.lockScreenCoverLyricsMigratedV2"
+        static let gaplessPlaybackEnabled = "settings.gaplessPlaybackEnabled"
+        static let embedAudioMetadataOnDownload = "settings.embedAudioMetadataOnDownload"
+        static let lockScreenFullScreenArtworkEnabled = "settings.lockScreenFullScreenArtworkEnabled"
+        static let motionCoverFallbackBreathingEnabled = "settings.motionCoverFallbackBreathingEnabled"
+        static let lockScreenFaceFramingEnabled = "settings.lockScreenFaceFramingEnabled"
         static let dynamicIslandPullDownEnabled = "settings.dynamicIslandPullDownEnabled"
         static let desktopLyricsCentered = "settings.desktopLyricsCentered"
         static let wideCoverFlowEnabled = "settings.wideCoverFlowEnabled"
@@ -364,6 +489,18 @@ final class SettingsManager: ObservableObject {
         static let appleMusicBarShowSearchTab = "settings.appleMusicBarShowSearchTab"
         static let appleMusicBarLiveLyricsEnabled = "settings.appleMusicBarLiveLyricsEnabled"
         static let titleMarqueeEnabled = "settings.titleMarqueeEnabled"
+        static let bluetoothDrivingTriggerMode = "settings.bluetoothDrivingTriggerMode"
+        static let bluetoothDeviceClassifications = "settings.bluetoothDeviceClassifications"
+        static let knownBluetoothDevices = "settings.knownBluetoothDevices"
+        static let autoDrivingModeOnBluetooth = "settings.autoDrivingModeOnBluetooth"
+        static let drivingModeHideLyrics = "settings.drivingModeHideLyrics"
+        static let drivingModeKeepAwake = "settings.drivingModeKeepAwake"
+        static let carPlayNowPlayingLyricsEnabled = "settings.carPlayNowPlayingLyricsEnabled"
+        static let carPlayDynamicLyricsPromptEnabled = "settings.carPlayDynamicLyricsPromptEnabled"
+        static let enforceBluetoothCarControl = "settings.enforceBluetoothCarControl"
+        static let carBluetoothLyricsEnabled = "settings.carBluetoothLyricsEnabled"
+        static let carBluetoothLyricsMode = "settings.carBluetoothLyricsMode"
+        static let carLyricOffset = "settings.carLyricOffset"
     }
 
     /// The tier the current network asks for. Set by the network's slider;
@@ -564,7 +701,66 @@ final class SettingsManager: ObservableObject {
         didSet {
             RunLog.setting("AutoMix", oldValue, automixEnabled)
             UserDefaults.standard.set(automixEnabled, forKey: Keys.automix)
+            if automixEnabled && gaplessPlaybackEnabled {
+                gaplessPlaybackEnabled = false
+            }
             AudioStudioManager.shared.broadcast()
+        }
+    }
+
+    /// Single-engine 0ms true gapless playback without crossfade/BPM stretching.
+    /// Mutually exclusive with AutoMix.
+    @Published var gaplessPlaybackEnabled: Bool {
+        didSet {
+            RunLog.setting("无间隙播放", oldValue, gaplessPlaybackEnabled)
+            UserDefaults.standard.set(gaplessPlaybackEnabled, forKey: Keys.gaplessPlaybackEnabled)
+            if gaplessPlaybackEnabled && automixEnabled {
+                automixEnabled = false
+            }
+        }
+    }
+
+    /// Automatically writes song title, artist, album, track/disc numbers, and HD cover art
+    /// into downloaded MP3 / FLAC / M4A files.
+    @Published var embedAudioMetadataOnDownload: Bool {
+        didSet {
+            RunLog.setting("下载自动写入标签与封面", oldValue, embedAudioMetadataOnDownload)
+            UserDefaults.standard.set(embedAudioMetadataOnDownload, forKey: Keys.embedAudioMetadataOnDownload)
+        }
+    }
+
+    /// Enables iOS 26+ full-screen animated lock screen cover (3:4 / 1:1) and high-res full-screen static cover.
+    @Published var lockScreenFullScreenArtworkEnabled: Bool {
+        didSet {
+            RunLog.setting("锁屏全屏封面与动态封面", oldValue, lockScreenFullScreenArtworkEnabled)
+            UserDefaults.standard.set(lockScreenFullScreenArtworkEnabled, forKey: Keys.lockScreenFullScreenArtworkEnabled)
+            #if os(iOS)
+            if #available(iOS 26.0, *) {
+                NowPlayingManager.shared.applyLockScreenArtworkPreference()
+            }
+            #endif
+            NowPlayingManager.shared.refreshBluetoothLyricsState(immediate: true)
+        }
+    }
+
+    /// When Motion Cover is ON and Apple Music has no official video for a release,
+    /// gently animate the artwork with an Apple-like slow breathing zoom/drift.
+    @Published var motionCoverFallbackBreathingEnabled: Bool {
+        didSet {
+            RunLog.setting("动态封面无官方视频轻呼吸兜底", oldValue, motionCoverFallbackBreathingEnabled)
+            UserDefaults.standard.set(motionCoverFallbackBreathingEnabled, forKey: Keys.motionCoverFallbackBreathingEnabled)
+        }
+    }
+
+    /// Uses Vision face/saliency framing for full-screen Lock Screen artwork (Heartbeat 1:1; default ON).
+    @Published var lockScreenFaceFramingEnabled: Bool {
+        didSet {
+            UserDefaults.standard.set(lockScreenFaceFramingEnabled, forKey: Keys.lockScreenFaceFramingEnabled)
+            #if os(iOS)
+            if #available(iOS 26.0, *) {
+                NowPlayingManager.shared.applyLockScreenArtworkPreference()
+            }
+            #endif
         }
     }
 
@@ -580,7 +776,7 @@ final class SettingsManager: ObservableObject {
             RunLog.setting("增强版功能模式", oldValue, enhancedFeaturesEnabled)
             UserDefaults.standard.set(enhancedFeaturesEnabled, forKey: Keys.enhancedFeaturesEnabled)
             AudioStudioManager.shared.broadcast()
-            NowPlayingManager.shared.refreshLockScreenLyricsState(immediate: true)
+            NowPlayingManager.shared.refreshBluetoothLyricsState(immediate: true)
             NotificationCenter.default.post(name: .codaEnhancedFeaturesChanged, object: enhancedFeaturesEnabled)
         }
     }
@@ -725,7 +921,13 @@ final class SettingsManager: ObservableObject {
     /// Match albums with Apple Music's motion artwork and fill the iPhone
     /// player's artwork page with it. Experimental, so off until chosen.
     @Published var motionCoverEnabled: Bool {
-        didSet { RunLog.setting("动态封面", oldValue, motionCoverEnabled); UserDefaults.standard.set(motionCoverEnabled, forKey: Keys.motionCover) }
+        didSet {
+            RunLog.setting("动态封面", oldValue, motionCoverEnabled)
+            UserDefaults.standard.set(motionCoverEnabled, forKey: Keys.motionCover)
+            if motionCoverEnabled && !oldValue {
+                MotionCoverStore.shared.clearNegativeCache()
+            }
+        }
     }
 
     /// Shake the device to flip between portrait and landscape, even with
@@ -742,7 +944,7 @@ final class SettingsManager: ObservableObject {
     @Published var lockScreenLyricOffset: Double? {
         didSet {
             UserDefaults.standard.set(lockScreenLyricOffset, forKey: Keys.lockScreenLyricOffset)
-            NowPlayingManager.shared.refreshLockScreenLyricsState(immediate: true)
+            NowPlayingManager.shared.refreshBluetoothLyricsState(immediate: true)
         }
     }
 
@@ -751,7 +953,7 @@ final class SettingsManager: ObservableObject {
     @Published var lockScreenLyricsEnabled: Bool {
         didSet {
             UserDefaults.standard.set(lockScreenLyricsEnabled, forKey: Keys.lockScreenLyricsEnabled)
-            NowPlayingManager.shared.refreshLockScreenLyricsState(immediate: true)
+            NowPlayingManager.shared.refreshBluetoothLyricsState(immediate: true)
         }
     }
 
@@ -759,7 +961,7 @@ final class SettingsManager: ObservableObject {
     @Published var lockScreenLyricsMode: CarBluetoothLyricsMode {
         didSet {
             UserDefaults.standard.set(lockScreenLyricsMode.rawValue, forKey: Keys.lockScreenLyricsMode)
-            NowPlayingManager.shared.refreshLockScreenLyricsState(immediate: true)
+            NowPlayingManager.shared.refreshBluetoothLyricsState(immediate: true)
         }
     }
 
@@ -769,7 +971,7 @@ final class SettingsManager: ObservableObject {
     @Published var lockScreenCoverLyricsEnabled: Bool {
         didSet {
             UserDefaults.standard.set(lockScreenCoverLyricsEnabled, forKey: Keys.lockScreenCoverLyricsEnabled)
-            NowPlayingManager.shared.refreshLockScreenLyricsState(immediate: true)
+            NowPlayingManager.shared.refreshBluetoothLyricsState(immediate: true)
         }
     }
 
@@ -907,6 +1109,151 @@ final class SettingsManager: ObservableObject {
             )
         }
     }
+
+    // MARK: - 智能蓝牙分级 / 驾驶模式 / CarPlay 实时歌词
+
+    /// Controls which Bluetooth devices trigger Driving Mode automatically.
+    /// Default `.carDevicesOnly`, as in the enhanced build.
+    @Published var bluetoothDrivingTriggerMode: BluetoothDrivingTriggerMode {
+        didSet {
+            RunLog.setting("蓝牙车载触发策略", oldValue, bluetoothDrivingTriggerMode)
+            UserDefaults.standard.set(bluetoothDrivingTriggerMode.rawValue, forKey: Keys.bluetoothDrivingTriggerMode)
+            let legacyAuto = bluetoothDrivingTriggerMode != .manualOnly
+            if autoDrivingModeOnBluetooth != legacyAuto {
+                autoDrivingModeOnBluetooth = legacyAuto
+            }
+        }
+    }
+
+    /// Legacy mirror of `bluetoothDrivingTriggerMode != .manualOnly`, kept in
+    /// sync for compatibility with the enhanced build's stored value.
+    @Published var autoDrivingModeOnBluetooth: Bool {
+        didSet { UserDefaults.standard.set(autoDrivingModeOnBluetooth, forKey: Keys.autoDrivingModeOnBluetooth) }
+    }
+
+    /// User-tagged classification (`car` vs `headphones`) keyed by Bluetooth output device name.
+    @Published var bluetoothDeviceClassifications: [String: BluetoothDeviceKind] {
+        didSet {
+            if let data = try? JSONEncoder().encode(bluetoothDeviceClassifications) {
+                UserDefaults.standard.set(data, forKey: Keys.bluetoothDeviceClassifications)
+            }
+        }
+    }
+
+    /// Recently seen Bluetooth output device names so users can classify each device in Settings.
+    @Published var knownBluetoothDevices: [String] {
+        didSet {
+            UserDefaults.standard.set(knownBluetoothDevices, forKey: Keys.knownBluetoothDevices)
+        }
+    }
+
+    func recordBluetoothDevice(_ rawName: String, isCarAudioPort: Bool) {
+        let name = rawName.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !name.isEmpty else { return }
+        if !knownBluetoothDevices.contains(name) {
+            var updated = knownBluetoothDevices
+            updated.insert(name, at: 0)
+            if updated.count > 20 { updated = Array(updated.prefix(20)) }
+            knownBluetoothDevices = updated
+        }
+        if bluetoothDeviceClassifications[name] == nil {
+            bluetoothDeviceClassifications[name] = BluetoothDeviceClassifier.inferKind(name: name, isCarAudioPort: isCarAudioPort)
+        }
+    }
+
+    func classification(forBluetoothDevice rawName: String, isCarAudioPort: Bool) -> BluetoothDeviceKind {
+        BluetoothDeviceClassifier.effectiveKind(
+            deviceName: rawName,
+            isCarAudioPort: isCarAudioPort,
+            overrides: bluetoothDeviceClassifications
+        )
+    }
+
+    /// Manual override: the user explicitly marks a device as car head unit
+    /// or headphones/speaker; this always wins over keyword inference.
+    func setBluetoothDeviceKind(_ kind: BluetoothDeviceKind, for rawName: String) {
+        let name = rawName.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !name.isEmpty else { return }
+        var updated = bluetoothDeviceClassifications
+        updated[name] = kind
+        bluetoothDeviceClassifications = updated
+        if !knownBluetoothDevices.contains(name) {
+            knownBluetoothDevices.insert(name, at: 0)
+        }
+        RunLog.info(.settings, "已将蓝牙设备「\(name)」设为 \(kind.displayName)")
+    }
+
+    func removeKnownBluetoothDevice(_ rawName: String) {
+        knownBluetoothDevices.removeAll { $0 == rawName }
+        bluetoothDeviceClassifications.removeValue(forKey: rawName)
+    }
+
+    /// Hide full-screen scrolling lyrics in Driving Mode (default ON).
+    @Published var drivingModeHideLyrics: Bool {
+        didSet { UserDefaults.standard.set(drivingModeHideLyrics, forKey: Keys.drivingModeHideLyrics) }
+    }
+
+    /// Keep the screen awake while Driving Mode is shown (default ON, iOS).
+    @Published var drivingModeKeepAwake: Bool {
+        didSet { UserDefaults.standard.set(drivingModeKeepAwake, forKey: Keys.drivingModeKeepAwake) }
+    }
+
+    /// Shows live synced lyrics inside Apple CarPlay Now Playing and adds a
+    /// lyrics button on CarPlay (default ON, as in the enhanced build).
+    @Published var carPlayNowPlayingLyricsEnabled: Bool {
+        didSet {
+            RunLog.setting("CarPlay 播放页实时歌词", oldValue, carPlayNowPlayingLyricsEnabled)
+            UserDefaults.standard.set(carPlayNowPlayingLyricsEnabled, forKey: Keys.carPlayNowPlayingLyricsEnabled)
+            NowPlayingManager.shared.refreshBluetoothLyricsState(immediate: true)
+            NotificationCenter.default.post(name: .codaCarPlaySettingsChanged, object: nil)
+        }
+    }
+
+    /// Prompt on the phone when CarPlay connects and CarPlay live lyrics are
+    /// off, offering to turn them on (default ON). The enhanced build's
+    /// Folia-stage prompt is not ported; this drives the lyrics prompt.
+    @Published var carPlayDynamicLyricsPromptEnabled: Bool {
+        didSet {
+            RunLog.setting("连接 CarPlay 提醒开启实时歌词", oldValue, carPlayDynamicLyricsPromptEnabled)
+            UserDefaults.standard.set(carPlayDynamicLyricsPromptEnabled, forKey: Keys.carPlayDynamicLyricsPromptEnabled)
+        }
+    }
+
+    /// Keep the long-form audio channel asserted for car Bluetooth steering
+    /// controls / head-unit metadata (default ON, as in the enhanced build).
+    @Published var enforceBluetoothCarControl: Bool {
+        didSet { UserDefaults.standard.set(enforceBluetoothCarControl, forKey: Keys.enforceBluetoothCarControl) }
+    }
+
+    /// Push the live lyric line into car Bluetooth AVRCP metadata (default
+    /// OFF). The metadata injection itself lives in `NowPlayingManager`;
+    /// toggling refreshes it at once so the head unit picks up (or drops)
+    /// the lyric line without waiting for the next track or route change.
+    @Published var carBluetoothLyricsEnabled: Bool {
+        didSet {
+            UserDefaults.standard.set(carBluetoothLyricsEnabled, forKey: Keys.carBluetoothLyricsEnabled)
+            NowPlayingManager.shared.refreshBluetoothLyricsState(immediate: true)
+            NotificationCenter.default.post(name: .codaCarPlaySettingsChanged, object: nil)
+        }
+    }
+
+    /// Which AVRCP text field carries the car Bluetooth lyric line.
+    @Published var carBluetoothLyricsMode: CarBluetoothLyricsMode {
+        didSet {
+            UserDefaults.standard.set(carBluetoothLyricsMode.rawValue, forKey: Keys.carBluetoothLyricsMode)
+            NowPlayingManager.shared.refreshBluetoothLyricsState(immediate: true)
+            NotificationCenter.default.post(name: .codaCarPlaySettingsChanged, object: nil)
+        }
+    }
+
+    /// Manual car Bluetooth lyric timing offset in seconds; nil = automatic.
+    @Published var carLyricOffset: Double? {
+        didSet {
+            UserDefaults.standard.set(carLyricOffset, forKey: Keys.carLyricOffset)
+            NowPlayingManager.shared.refreshBluetoothLyricsState(immediate: true)
+            NotificationCenter.default.post(name: .codaCarPlaySettingsChanged, object: nil)
+        }
+    }
     private init() {
         let defaults = UserDefaults.standard
         let storedQuality = defaults.string(forKey: Keys.quality).flatMap(AudioQuality.init) ?? .exhigh
@@ -954,6 +1301,11 @@ final class SettingsManager: ObservableObject {
         autoCheckUpdates = defaults.object(forKey: Keys.autoCheckUpdates) as? Bool ?? true
         showDesktopLyrics = defaults.object(forKey: Keys.desktopLyrics) as? Bool ?? false
         automixEnabled = defaults.object(forKey: Keys.automix) as? Bool ?? false
+        gaplessPlaybackEnabled = (defaults.object(forKey: Keys.gaplessPlaybackEnabled) as? Bool ?? false) && !automixEnabled
+        embedAudioMetadataOnDownload = defaults.object(forKey: Keys.embedAudioMetadataOnDownload) as? Bool ?? true
+        lockScreenFullScreenArtworkEnabled = defaults.object(forKey: Keys.lockScreenFullScreenArtworkEnabled) as? Bool ?? true
+        motionCoverFallbackBreathingEnabled = defaults.object(forKey: Keys.motionCoverFallbackBreathingEnabled) as? Bool ?? true
+        lockScreenFaceFramingEnabled = defaults.object(forKey: Keys.lockScreenFaceFramingEnabled) as? Bool ?? true
         let storedEnhanced = defaults.object(forKey: Keys.enhancedFeaturesEnabled) as? Bool ?? true
         enhancedFeaturesEnabled = storedEnhanced
         enhancedEasterEggUnlocked = defaults.object(forKey: Keys.enhancedEasterEggUnlocked) as? Bool ?? storedEnhanced
@@ -1050,12 +1402,39 @@ final class SettingsManager: ObservableObject {
             max(storedAmbientBackgroundIntensity, Self.mainWindowAmbientBackgroundIntensityRange.lowerBound),
             Self.mainWindowAmbientBackgroundIntensityRange.upperBound
         )
+        let legacyAutoDriving = defaults.object(forKey: Keys.autoDrivingModeOnBluetooth) as? Bool ?? true
+        autoDrivingModeOnBluetooth = legacyAutoDriving
+        if let rawTrigger = defaults.string(forKey: Keys.bluetoothDrivingTriggerMode),
+           let parsedTrigger = BluetoothDrivingTriggerMode(rawValue: rawTrigger) {
+            bluetoothDrivingTriggerMode = parsedTrigger
+        } else {
+            bluetoothDrivingTriggerMode = legacyAutoDriving ? .carDevicesOnly : .manualOnly
+        }
+        if let data = defaults.data(forKey: Keys.bluetoothDeviceClassifications),
+           let decoded = try? JSONDecoder().decode([String: BluetoothDeviceKind].self, from: data) {
+            bluetoothDeviceClassifications = decoded
+        } else {
+            bluetoothDeviceClassifications = [:]
+        }
+        knownBluetoothDevices = defaults.stringArray(forKey: Keys.knownBluetoothDevices) ?? []
+        drivingModeHideLyrics = defaults.object(forKey: Keys.drivingModeHideLyrics) as? Bool ?? true
+        drivingModeKeepAwake = defaults.object(forKey: Keys.drivingModeKeepAwake) as? Bool ?? true
+        carPlayNowPlayingLyricsEnabled = defaults.object(forKey: Keys.carPlayNowPlayingLyricsEnabled) as? Bool ?? true
+        carPlayDynamicLyricsPromptEnabled = defaults.object(forKey: Keys.carPlayDynamicLyricsPromptEnabled) as? Bool ?? true
+        enforceBluetoothCarControl = defaults.object(forKey: Keys.enforceBluetoothCarControl) as? Bool ?? true
+        carBluetoothLyricsEnabled = defaults.object(forKey: Keys.carBluetoothLyricsEnabled) as? Bool ?? false
+        carBluetoothLyricsMode = defaults.string(forKey: Keys.carBluetoothLyricsMode)
+            .flatMap(CarBluetoothLyricsMode.init) ?? .title
+        carLyricOffset = (defaults.object(forKey: Keys.carLyricOffset) as? Double)
+            .flatMap { $0.isFinite ? min(5, max(-2, $0)) : nil }
     }
 }
 
 extension Notification.Name {
     static let codaLowPowerModeChanged = Notification.Name("coda.lowPowerModeChanged")
     static let codaEnhancedFeaturesChanged = Notification.Name("coda.enhancedFeaturesChanged")
+    static let codaCarPlayDidConnect = Notification.Name("coda.carPlayDidConnect")
+    static let codaCarPlaySettingsChanged = Notification.Name("coda.carPlaySettingsChanged")
 }
 
 /// Pure policy governing smart audio coexistence with third-party apps (Douyin, Bilibili,
@@ -1216,6 +1595,7 @@ enum HeadphoneAutoResumePolicy {
 /// (Folia / driving mode / karaoke / lyric-share items are not ported.)
 enum PlayerActionBarItem: String, CaseIterable, Identifiable, Codable, Sendable {
     case chorus
+    case driving
     case comments
     case queue
     case lyrics
@@ -1237,6 +1617,7 @@ enum PlayerActionBarItem: String, CaseIterable, Identifiable, Codable, Sendable 
     var title: String {
         switch self {
         case .chorus: return "高潮直达 / 速听"
+        case .driving: return "车载驾驶模式"
         case .comments: return "歌曲评论"
         case .queue: return "待播清单 / 历史"
         case .lyrics: return "经典歌词"
@@ -1253,6 +1634,7 @@ enum PlayerActionBarItem: String, CaseIterable, Identifiable, Codable, Sendable 
     var subtitle: String {
         switch self {
         case .chorus: return "短按跳高潮，长按/右键开启高潮速听连播"
+        case .driving: return "大字大按钮防误触驾驶模式"
         case .comments: return "查看当前歌曲热门评论"
         case .queue: return "查看待播队列、定位歌曲与播放历史"
         case .lyrics: return "在专辑封面与滚动歌词之间快速切换"
@@ -1269,6 +1651,7 @@ enum PlayerActionBarItem: String, CaseIterable, Identifiable, Codable, Sendable 
     var systemImage: String {
         switch self {
         case .chorus: return "flame.fill"
+        case .driving: return "car.fill"
         case .comments: return "text.bubble"
         case .queue: return "list.bullet"
         case .lyrics: return "quote.bubble"

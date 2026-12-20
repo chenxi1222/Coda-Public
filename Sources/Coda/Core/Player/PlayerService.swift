@@ -424,6 +424,19 @@ final class PlayerService: ObservableObject {
             .flatMap(RepeatMode.init) ?? .off
 
         #if os(iOS)
+        BluetoothAudioMonitor.shared.refreshRoute(notifyIfActivated: false)
+        BluetoothAudioMonitor.shared.onBluetoothRouteActivated = { [weak self] in
+            guard let self else { return }
+            // Re-assert metadata/remote commands for the car head unit, but
+            // never activate the session while paused/interrupted or while
+            // another app owns the microphone (no focus stealing).
+            if self.isPlaying, !self.isAudioSessionInterrupted,
+               !Self.isIOSRouteUsingVoiceMicrophone() {
+                self.ensureAudioSessionActiveForPlayback()
+            }
+            NowPlayingManager.shared.reassertRemoteCommands()
+            NowPlayingManager.shared.forceRefresh(player: self)
+        }
         // Only configure the category on launch without calling
         // `setActive(true)` — activating the session before playback starts
         // interferes with WeChat/QQ voice input and system keyboard
@@ -472,6 +485,7 @@ final class PlayerService: ObservableObject {
         ) { [weak self] _ in
             MainActor.assumeIsolated {
                 guard let self else { return }
+                BluetoothAudioMonitor.shared.refreshRoute()
                 if self.wasPlayingBeforeInterruption, !self.isPlaying,
                    AudioInterruptionRecoveryPolicy.shouldReclaimNowPlaying(
                     smartCoexistence: SettingsManager.shared.mixWithOtherApps,
@@ -504,6 +518,7 @@ final class PlayerService: ObservableObject {
                 guard let self,
                       let reasonValue = note.userInfo?[AVAudioSessionRouteChangeReasonKey] as? UInt,
                       let reason = AVAudioSession.RouteChangeReason(rawValue: reasonValue) else { return }
+                BluetoothAudioMonitor.shared.refreshRoute()
                 let outputs = AVAudioSession.sharedInstance().currentRoute.outputs.map(\.portType.rawValue)
                 PlaybackDiagnostics.note("route change reason=\(reasonValue) outputs=\(outputs) playing=\(self.isPlaying)")
                 switch reason {
@@ -565,6 +580,7 @@ final class PlayerService: ObservableObject {
             }
         }
         #else
+        BluetoothAudioMonitor.shared.refreshRoute(notifyIfActivated: false)
         installMacAudioRouteMonitor()
         #endif
 
@@ -955,6 +971,41 @@ final class PlayerService: ObservableObject {
         NowPlayingManager.shared.forceRefresh(player: self)
     }
 
+    /// Re-asserts audio session policy, remote commands, and Now Playing
+    /// metadata (immediately, then again at 0.35s and 1.2s) so Lock Screen,
+    /// Dynamic Island, and car Bluetooth head units receive song info and
+    /// controls. Automatic refreshes never activate the session while
+    /// paused, interrupted, or while another app owns the microphone.
+    func refreshCarBluetoothNowPlaying(userInitiated: Bool = true) {
+        BluetoothAudioMonitor.shared.refreshRoute()
+        #if os(iOS)
+        let canActivate = (userInitiated || isPlaying)
+            && !isAudioSessionInterrupted
+            && !Self.isIOSRouteUsingVoiceMicrophone()
+            && (UIApplication.shared.applicationState == .active || isPlaying)
+        if canActivate {
+            ensureAudioSessionActiveForPlayback()
+        }
+        #endif
+        NowPlayingManager.shared.reassertRemoteCommands()
+        NowPlayingManager.shared.forceRefresh(player: self)
+        RunLog.info(.playback, "刷新锁屏/灵动岛/车机元数据：\(currentTrack?.name ?? "无")（输出：\(BluetoothAudioMonitor.shared.outputDeviceName)）")
+        Task { @MainActor [weak self] in
+            for delayMS in [350, 1200] {
+                try? await Task.sleep(for: .milliseconds(delayMS))
+                guard !Task.isCancelled, let self else { return }
+                #if os(iOS)
+                if self.isPlaying, !self.isAudioSessionInterrupted,
+                   !Self.isIOSRouteUsingVoiceMicrophone() {
+                    self.ensureAudioSessionActiveForPlayback()
+                }
+                #endif
+                NowPlayingManager.shared.reassertRemoteCommands()
+                NowPlayingManager.shared.forceRefresh(player: self)
+            }
+        }
+    }
+
     private func handleMediaServicesReset() {
         PlaybackDiagnostics.note("media services reset playing=\(isPlaying)")
         configureAudioSessionCategoryIfNeeded()
@@ -1157,6 +1208,12 @@ final class PlayerService: ObservableObject {
                 return
             }
         }
+        NowPlayingManager.shared.forceRefresh(player: self)
+    }
+    #else
+    func refreshCarBluetoothNowPlaying(userInitiated: Bool = true) {
+        BluetoothAudioMonitor.shared.refreshRoute()
+        NowPlayingManager.shared.reassertRemoteCommands()
         NowPlayingManager.shared.forceRefresh(player: self)
     }
     #endif
@@ -2127,10 +2184,27 @@ final class PlayerService: ObservableObject {
 
     // MARK: - Advancing
 
+    private var isManualGaplessPromote = false
+
     private func advanceToNext(userInitiated: Bool) {
         let outgoingTrack = currentTrack
         let outgoingSeconds = engine.currentPlaybackTime ?? progress
         if pendingQishuiScene != nil { cancelQishuiFeedLoad() }
+        if userInitiated, isPlaying, SettingsManager.shared.gaplessPlaybackEnabled,
+           let target = autoMixTarget() {
+            isManualGaplessPromote = true
+            let promoted = autoMix.promotePreparedIfReady(for: target.id, wantsPlayback: true)
+            isManualGaplessPromote = false
+            if promoted {
+                AggregateRoamingService.shared.recordTrackTransition(
+                    finishedTrack: outgoingTrack,
+                    listenedSeconds: outgoingSeconds,
+                    userSkipped: true,
+                    in: self
+                )
+                return
+            }
+        }
         let step = PlaybackAdvancePlan.next(
             queueCount: activeQueue.count, currentIndex: currentIndex,
             hasPlayNext: !playNextList.isEmpty, isFM: isFMMode,
@@ -3055,10 +3129,17 @@ final class PlayerService: ObservableObject {
             self.autoMixStatus.end()
             self.releaseOutgoingResources()
         }
-        autoMixSettingObservation = SettingsManager.shared.$automixEnabled
-            .removeDuplicates().dropFirst().sink { [weak self] enabled in
-                if !enabled { self?.cancelAutoMixPreparation() }
+        autoMixSettingObservation = Publishers.CombineLatest(
+            SettingsManager.shared.$automixEnabled.removeDuplicates(),
+            SettingsManager.shared.$gaplessPlaybackEnabled.removeDuplicates()
+        )
+        .dropFirst()
+        .sink { [weak self] automixOn, gaplessOn in
+            self?.cancelAutoMixPreparation()
+            if automixOn || gaplessOn {
+                self?.prepareAutoMixIfNeeded()
             }
+        }
     }
 
     /// The song the player would move to on its own, when a hand-over into it
@@ -3076,7 +3157,9 @@ final class PlayerService: ObservableObject {
 
     private func prepareAutoMixIfNeeded() {
         guard let track = currentTrack, let url = currentAudioURL else { return }
-        let enabled = SettingsManager.shared.automixEnabled && !isSwitchingAudioQuality && pendingSeek == nil
+        let automixOn = SettingsManager.shared.automixEnabled
+        let gaplessOn = !automixOn && SettingsManager.shared.gaplessPlaybackEnabled
+        let enabled = (automixOn || gaplessOn) && !isSwitchingAudioQuality && pendingSeek == nil
         let target = enabled ? autoMixTarget() : nil
         guard let target else {
             cancelAutoMixPreparation()
@@ -3092,7 +3175,8 @@ final class PlayerService: ObservableObject {
             outgoingDuration: duration,
             outgoingProgress: livePlaybackTime,
             incoming: target,
-            configuration: AutoMixPreferences.shared.configuration)
+            configuration: AutoMixPreferences.shared.configuration,
+            gaplessOnly: gaplessOn)
     }
 
     /// Drops a preparation that has not started; a running hand-over goes on.
@@ -3224,7 +3308,7 @@ final class PlayerService: ObservableObject {
         }
         PlaybackDiagnostics.note("automix handoff \(context.outgoingTrackID)->\(track.id) "
             + "source=\(incoming.externalSourceID?.rawValue ?? "official") local=\(incoming.isLocal)")
-        scrobbleIfNeeded(completed: true)
+        scrobbleIfNeeded(completed: !isManualGaplessPromote)
 
         releaseOutgoingResources()
         outgoingResources = (audioCacheLease, offlinePlaybackLease, streamCache)

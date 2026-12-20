@@ -942,6 +942,7 @@ public struct IOSMainWindow: View {
             }
             .loginSheet(isPresented: $showLogin)
             .modifier(FirstLaunchOnboarding())
+            .modifier(CarPlayLiveLyricsPromptModifier())
             .modifier(PlayerChromeTopOverlay(toasts: toasts))
             .animation(.spring(duration: 0.3), value: toasts.current)
             // Dynamic Island long-press HUD: window-level recognizer plus
@@ -1661,6 +1662,37 @@ private struct PlayerChromeTopOverlay: ViewModifier {
                 .padding(.top, 8)
             }
             .animation(.spring(duration: 0.35), value: chrome.hasCurrentTrack)
+    }
+}
+
+/// Prompts once on iPhone when Apple CarPlay connects and CarPlay live
+/// lyrics are off, so the user can turn them on with a single tap
+/// (controlled by Settings). Adapted from the enhanced build's CarPlay
+/// prompt; its Folia dynamic-lyrics stage is not ported.
+private struct CarPlayLiveLyricsPromptModifier: ViewModifier {
+    @ObservedObject private var settings = SettingsManager.shared
+    @State private var showPrompt = false
+
+    func body(content: Content) -> some View {
+        content
+            .onReceive(NotificationCenter.default.publisher(for: .codaCarPlayDidConnect)) { _ in
+                guard settings.enhancedFeaturesEnabled,
+                      settings.carPlayDynamicLyricsPromptEnabled,
+                      !settings.carPlayNowPlayingLyricsEnabled else { return }
+                showPrompt = true
+            }
+            .alert("已连接 Apple CarPlay", isPresented: $showPrompt) {
+                Button("立即开启") {
+                    settings.carPlayNowPlayingLyricsEnabled = true
+                    ToastCenter.shared.show("已开启 CarPlay 播放页实时歌词")
+                }
+                Button("不再提醒", role: .destructive) {
+                    settings.carPlayDynamicLyricsPromptEnabled = false
+                }
+                Button("暂不", role: .cancel) {}
+            } message: {
+                Text("是否在车机「正在播放」页开启实时歌词按钮？开启后可在 CarPlay 上一键展开同步滚动歌词。")
+            }
     }
 }
 

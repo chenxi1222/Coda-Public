@@ -104,8 +104,8 @@ actor OfflineStore {
     }
 
     /// Background URLSession already owns a whole temporary file. Move it onto
-    /// this volume, verify it, then publish it.
-    func importDownload(at url: URL, descriptor: OfflineAudioDescriptor, name: String? = nil) async throws {
+    /// this volume, verify it, embed audio tags/artwork if supplied, then publish it.
+    func importDownload(at url: URL, descriptor: OfflineAudioDescriptor, name: String? = nil, tagMetadata: AudioTagMetadata? = nil) async throws {
         try descriptor.validate()
         let db = try preparedDatabase()
         let id = descriptor.identity.id
@@ -118,7 +118,23 @@ actor OfflineStore {
             // Removed while it plays: the file goes when playback lets go of it,
             // and this copy has to wait for that.
             guard existing.state != .deleting else { throw OfflineAudioError.busy }
-            if existing.state == .complete { return }
+            if existing.state == .complete {
+                if !existing.isTagged, let tagMetadata, tagMetadata.hasAnyMetadata {
+                    let target = audioURL(existing)
+                    if let taggedByteCount = await AudioFileTagger.embedIfSupported(
+                        at: target,
+                        descriptor: existing.descriptor,
+                        metadata: tagMetadata
+                    ) {
+                        var updated = existing
+                        updated.storedByteCount = taggedByteCount
+                        updated.isTagged = true
+                        updated.verifiedModificationDate = try? target.resourceValues(forKeys: [.contentModificationDateKey]).contentModificationDate
+                        try? db.save(updated)
+                    }
+                }
+                return
+            }
             record = existing
         } else {
             record = OfflineAudioRecord(descriptor: descriptor)
@@ -137,11 +153,17 @@ actor OfflineStore {
         try removeFiles(record)
         try FileManager.default.moveItem(at: url, to: stagingURL(record))
         record.state = .verifying
+        record.storedByteCount = nil
+        record.isTagged = false
         try db.save(record)
-        try await verify(record, database: db)
+        try await verify(record, tagMetadata: tagMetadata, database: db)
     }
 
-    private func verify(_ candidate: OfflineAudioRecord, database db: OfflineAudioDatabase) async throws {
+    private func verify(
+        _ candidate: OfflineAudioRecord,
+        tagMetadata: AudioTagMetadata?,
+        database db: OfflineAudioDatabase
+    ) async throws {
         var record = candidate
         let id = record.id
         validating.insert(id)
@@ -149,9 +171,21 @@ actor OfflineStore {
         let staging = stagingURL(record)
         do {
             try await validateAudio(staging, record.descriptor)
+            var taggedByteCount: Int64? = nil
+            if let tagMetadata {
+                taggedByteCount = await AudioFileTagger.embedIfSupported(
+                    at: staging,
+                    descriptor: record.descriptor,
+                    metadata: tagMetadata
+                )
+            }
             // Removal while verifying wins: the file is deleted, not published.
             guard let current = try db.record(id: id), current.state == .verifying else { throw CancellationError() }
             record = current
+            if let taggedByteCount {
+                record.storedByteCount = taggedByteCount
+                record.isTagged = true
+            }
             try FileManager.default.moveItem(at: staging, to: audioURL(record))
             try protect(audioURL(record))
             record.state = .complete
@@ -235,9 +269,14 @@ actor OfflineStore {
         let url = audioURL(record)
         let values = try? url.resourceValues(forKeys: [.fileSizeKey, .contentModificationDateKey])
         do {
-            guard values?.fileSize.map(Int64.init) == record.descriptor.byteCount else { throw OfflineAudioError.incomplete }
+            guard values?.fileSize.map(Int64.init) == record.expectedFileSize else { throw OfflineAudioError.incomplete }
             if record.verifiedModificationDate == nil || values?.contentModificationDate != record.verifiedModificationDate {
-                try OfflineAudioValidator.validate(url: url, descriptor: record.descriptor)
+                try OfflineAudioValidator.validate(
+                    url: url,
+                    descriptor: record.descriptor,
+                    expectedByteCount: record.expectedFileSize,
+                    skipsTransportMD5: record.isTagged
+                )
                 record.verifiedModificationDate = values?.contentModificationDate
                 try db.save(record)
             }
@@ -332,6 +371,8 @@ actor OfflineStore {
             adopted.lastPlayed = record.lastPlayed
             adopted.verifiedModificationDate = record.verifiedModificationDate
             adopted.fileName = record.fileName
+            adopted.storedByteCount = record.storedByteCount
+            adopted.isTagged = record.isTagged
             if var existing = try db.record(id: adopted.id) {
                 // The same song downloaded under two accounts: keep one file.
                 existing.retainedBy.formUnion(record.retainedBy)
@@ -342,6 +383,8 @@ actor OfflineStore {
                     existing.fileName = adopted.fileName
                     existing.state = .complete
                     existing.verifiedModificationDate = adopted.verifiedModificationDate
+                    existing.storedByteCount = adopted.storedByteCount
+                    existing.isTagged = adopted.isTagged
                 } else {
                     try removeFiles(record)
                 }
@@ -439,7 +482,12 @@ actor OfflineStore {
                 let final = audioURL(record)
                 let candidate = FileManager.default.fileExists(atPath: final.path) ? final : stagingURL(record)
                 do {
-                    try OfflineAudioValidator.validate(url: candidate, descriptor: record.descriptor)
+                    try OfflineAudioValidator.validate(
+                        url: candidate,
+                        descriptor: record.descriptor,
+                        expectedByteCount: record.expectedFileSize,
+                        skipsTransportMD5: record.isTagged
+                    )
                     if candidate != final { try FileManager.default.moveItem(at: candidate, to: final) }
                     try protect(final)
                     record.state = .complete

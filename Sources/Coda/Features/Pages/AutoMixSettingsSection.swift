@@ -9,6 +9,13 @@ struct AutoMixSettingsSection: View {
 
     var body: some View {
         Section {
+            Toggle(isOn: $settings.gaplessPlaybackEnabled) {
+                caption(
+                    String(localized: "无间隙播放（0ms 无缝衔接）"),
+                    detail: String(localized: "单引擎无缝拼接下一首歌曲（适合 Live 演唱会与概念专辑，零交叉淡化与变速，比 AutoMix 更省电；与 AutoMix 互斥）。")
+                )
+            }
+            .accessibilityIdentifier("gaplessPlaybackEnabled")
             Toggle(isOn: $settings.automixEnabled) {
                 caption("AutoMix", detail: String(localized: "在歌曲之间平滑过渡，不再生硬切歌。"))
             }

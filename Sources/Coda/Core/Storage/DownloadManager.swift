@@ -1,8 +1,11 @@
 import Combine
 import Foundation
+import ImageIO
 import Network
 #if os(iOS)
 import UIKit
+#else
+import AppKit
 #endif
 
 @MainActor
@@ -788,8 +791,15 @@ final class DownloadManager: ObservableObject {
             try? await persist()
             guard current(job) else { transport.acknowledge(receipt); return }
             do {
-                try await store.importDownload(at: transport.inbox.appendingPathComponent(receipt.fileName), descriptor: descriptor,
-                                               name: Self.fileName(for: job.track))
+                let tagMetadata = (checksCustomSource && SettingsManager.shared.embedAudioMetadataOnDownload)
+                    ? await prepareTagMetadata(for: job.track, jobID: job.id)
+                    : nil
+                try await store.importDownload(
+                    at: transport.inbox.appendingPathComponent(receipt.fileName),
+                    descriptor: descriptor,
+                    name: Self.fileName(for: job.track),
+                    tagMetadata: tagMetadata
+                )
                 if current(job) { await complete(job: job, descriptor: descriptor) }
                 else { try? await store.remove(id: descriptor.identity.id) }
             } catch { await fail(job: job, error: error) }
@@ -1203,6 +1213,83 @@ final class DownloadManager: ObservableObject {
         backgroundCompletion = nil
         backgroundEventsDelivered = false
         completion()
+    }
+
+    private func prepareTagMetadata(for track: Track, jobID: UUID? = nil) async -> AudioTagMetadata {
+        if let jobID, let worker = displayWorkers[jobID]?.task {
+            await worker.value
+        }
+        var effectiveTrack = track
+        var picURLString = effectiveTrack.album.picUrl?.trimmingCharacters(in: .whitespacesAndNewlines)
+        if (picURLString == nil || picURLString?.isEmpty == true),
+           effectiveTrack.id > 0, effectiveTrack.platformSong == nil,
+           (!network.isKnown || network.connected),
+           let detail = try? await MusicLibrary.songDetails(ids: [effectiveTrack.id]).songs.first {
+            effectiveTrack = detail
+            picURLString = detail.album.picUrl?.trimmingCharacters(in: .whitespacesAndNewlines)
+        }
+        var artworkData: Data? = nil
+        if let picURLString, !picURLString.isEmpty, let originalURL = URL(string: picURLString) {
+            artworkData = await metadata.artwork(url: originalURL, scope: scope)
+            if artworkData == nil {
+                let candidates = [
+                    picURLString.resizedImageURL(800),
+                    picURLString.resizedImageURL(1536),
+                    picURLString.resizedImageURL(1000),
+                    picURLString.resizedImageURL(600),
+                    picURLString.resizedImageURL(512),
+                    picURLString.resizedImageURL(300),
+                    picURLString.resizedImageURL(200),
+                    originalURL
+                ].compactMap { $0 }
+                for url in candidates {
+                    if let cachedImage = ImageCache.shared.cachedImage(for: url),
+                       let encoded = Self.encodeArtworkJPEG(cachedImage) {
+                        artworkData = encoded
+                        break
+                    }
+                }
+            }
+            if artworkData == nil, (!network.isKnown || network.connected) {
+                let httpsOriginal: URL? = {
+                    guard var comps = URLComponents(url: originalURL, resolvingAgainstBaseURL: false) else { return originalURL }
+                    if comps.scheme == "http" { comps.scheme = "https" }
+                    return comps.url ?? originalURL
+                }()
+                var fetchCandidates: [URL] = []
+                for candidate in [picURLString.resizedImageURL(800)?.imageSourceURL,
+                                  picURLString.resizedImageURL(500)?.imageSourceURL,
+                                  httpsOriginal] {
+                    if let candidate, !fetchCandidates.contains(candidate) {
+                        fetchCandidates.append(candidate)
+                    }
+                }
+                for fetchURL in fetchCandidates {
+                    var request = URLRequest(url: fetchURL)
+                    request.timeoutInterval = 10
+                    if let (data, response) = try? await URLSession.shared.data(for: request),
+                       let http = response as? HTTPURLResponse,
+                       (200..<300).contains(http.statusCode),
+                       !data.isEmpty,
+                       CGImageSourceCreateWithData(data as CFData, nil) != nil {
+                        try? await metadata.saveArtwork(data, url: originalURL, scope: scope)
+                        artworkData = data
+                        break
+                    }
+                }
+            }
+        }
+        return AudioTagMetadata(track: effectiveTrack, artworkData: artworkData)
+    }
+
+    private static func encodeArtworkJPEG(_ image: PlatformImage) -> Data? {
+        #if os(iOS)
+        return image.jpegData(compressionQuality: 0.9)
+        #else
+        guard let cgImage = image.cgImageRef else { return nil }
+        let rep = NSBitmapImageRep(cgImage: cgImage)
+        return rep.representation(using: .jpeg, properties: [.compressionFactor: 0.9])
+        #endif
     }
 
     private func observeForeground() {

@@ -42,6 +42,7 @@ struct NowPlayingView: View {
     @EnvironmentObject private var player: PlayerService
     @EnvironmentObject private var account: AccountStore
     @EnvironmentObject private var settings: SettingsManager
+    @ObservedObject private var bluetooth = BluetoothAudioMonitor.shared
     @ObservedObject private var audioStudio = AudioStudioManager.shared
     @ObservedObject private var downloads = DownloadManager.shared
     @ObservedObject private var sleepTimer = PlayerService.shared.sleepTimer
@@ -108,6 +109,36 @@ struct NowPlayingView: View {
         }
     }
     @State private var activeActionSheet: ActionBarSheet?
+    @State private var manualDrivingMode = false
+    /// Connection session the user manually exited Driving Mode from; auto
+    /// entry stays suppressed for that whole connection (no focus stealing
+    /// on route jitter) and only re-arms after a real disconnect.
+    @State private var dismissedDrivingSessionKey: String? = nil
+
+    private var isDrivingModeActive: Bool {
+        guard settings.enhancedFeaturesEnabled else { return false }
+        return manualDrivingMode || bluetooth.shouldAutoTriggerDrivingMode(dismissedSessionKey: dismissedDrivingSessionKey)
+    }
+
+    private func exitDrivingModeForCurrentSession() {
+        withAnimation(.easeInOut(duration: 0.25)) {
+            manualDrivingMode = false
+            dismissedDrivingSessionKey = bluetooth.currentConnectionSessionID ?? "manual"
+        }
+    }
+
+    private func toggleDrivingMode() {
+        guard settings.enhancedFeaturesEnabled else { return }
+        withAnimation(.easeInOut(duration: 0.25)) {
+            if isDrivingModeActive {
+                manualDrivingMode = false
+                dismissedDrivingSessionKey = bluetooth.currentConnectionSessionID ?? "manual"
+            } else {
+                dismissedDrivingSessionKey = nil
+                manualDrivingMode = true
+            }
+        }
+    }
 
     var body: some View {
         GeometryReader { geo in
@@ -118,6 +149,14 @@ struct NowPlayingView: View {
                 #endif
                 backdrop(size: geo.size)
 
+                if isDrivingModeActive {
+                    DrivingModePlayerView(
+                        availableWidth: geo.size.width,
+                        onExitDrivingMode: exitDrivingModeForCurrentSession,
+                        onCloseNowPlaying: close
+                    )
+                    .transition(.opacity)
+                } else {
                 #if os(iOS)
                 if usesPortraitLayout(size: geo.size) {
                     portraitLayout(size: geo.size)
@@ -131,11 +170,13 @@ struct NowPlayingView: View {
                     regularLayout(size: geo.size)
                 }
                 #endif
+                }
             }
             // Pin to the screen width so an intrinsically-wide child can never
             // stretch the ZStack and push the corner overlays off-screen.
             .frame(width: geo.size.width)
             .environment(\.playlistPanelSelected, playlistTrack != nil)
+            .environment(\.nowPlayingToggleDrivingMode, toggleDrivingMode)
             #if os(macOS)
             .overlay(alignment: .top) {
                 DesktopPlayerHandle(close: close)
@@ -213,6 +254,14 @@ struct NowPlayingView: View {
             case .similarSongs(let track):
                 SimilarSongsSheet(seedTrack: track)
                     .environmentObject(player)
+            }
+        }
+        .onChange(of: bluetooth.currentConnectionSessionID) { sessionID in
+            // Only clear the dismissal lock once Bluetooth truly disconnects;
+            // route jitter within the same connection will never yank the
+            // user back into Driving Mode.
+            if sessionID == nil {
+                dismissedDrivingSessionKey = nil
             }
         }
         .onChange(of: player.currentTrack?.id) { _ in
@@ -404,6 +453,20 @@ struct NowPlayingView: View {
         )
     }
     #endif
+
+    /// Light breathing fallback while Motion Cover is on but Apple Music has
+    /// no official video ready for this album (iOS only, like Motion Cover).
+    private var showsBreathingFallbackMotion: Bool {
+        #if os(iOS)
+        return motionCoverEnabled
+            && settings.motionCoverFallbackBreathingEnabled
+            && !motionCover.isReady(for: player.currentTrack)
+            && player.isPlaying
+            && player.showNowPlaying
+        #else
+        return false
+        #endif
+    }
 
     // MARK: - Layouts
 
@@ -777,6 +840,7 @@ struct NowPlayingView: View {
                 isPlaying: player.isPlaying,
                 rippleTransition: activeRippleTransition
             )
+                .modifier(MotionCoverBreathingModifier(active: expanded && showsBreathingFallbackMotion))
                 .frame(width: displayedFrame.width, height: displayedFrame.height)
                 .position(x: displayedFrame.midX, y: displayedFrame.midY)
                 .animation(PortraitPageMotion.artwork(reduced: reducePlayerMotion), value: expanded)
@@ -1185,6 +1249,11 @@ struct NowPlayingView: View {
         switch item {
         case .chorus:
             ChorusJumpButton()
+
+        case .driving:
+            iPadPanelButton("car.fill", label: "车载驾驶模式", selected: isDrivingModeActive) {
+                toggleDrivingMode()
+            }
 
         case .comments:
             iPadPanelButton("text.bubble", label: "歌曲评论", selected: iPadPanel == .comments && playlistTrack == nil) {
@@ -1612,6 +1681,7 @@ struct NowPlayingView: View {
                 Image(platformImage: shownImage)
                     .resizable()
                     .aspectRatio(contentMode: .fill)
+                    .modifier(MotionCoverBreathingModifier(active: showsBreathingFallbackMotion))
                     .transition(.opacity)
             }
             if let ripple = activeRippleTransition {
@@ -1904,6 +1974,7 @@ struct NowPlayingTrackMoreMenu: View {
     var onOpenDestination: ((Destination) -> Void)? = nil
     @EnvironmentObject private var account: AccountStore
     @ObservedObject private var mode = AggregateMode.shared
+    @Environment(\.nowPlayingToggleDrivingMode) private var toggleDrivingModeAction
     @State private var activeSheet: MoreMenuSheet?
 
     /// One presentation slot for every menu destination: several chained
@@ -2038,6 +2109,16 @@ struct NowPlayingTrackMoreMenu: View {
         } label: {
             Label("查看相似音乐", systemImage: "sparkles")
         }
+        if let toggleDrivingModeAction {
+            Button {
+                #if os(macOS)
+                showsMorePopover = false
+                #endif
+                toggleDrivingModeAction()
+            } label: {
+                Label("车载驾驶模式（居中音效与大按键）", systemImage: "car.fill")
+            }
+        }
         Button {
             #if os(macOS)
             showsMorePopover = false
@@ -2117,6 +2198,16 @@ struct NowPlayingTrackMoreMenu: View {
             activeSheet = .similarSongs
         } label: {
             Label("查看相似音乐", systemImage: "sparkles")
+        }
+        if let toggleDrivingModeAction {
+            Button {
+                #if os(macOS)
+                showsMorePopover = false
+                #endif
+                toggleDrivingModeAction()
+            } label: {
+                Label("车载驾驶模式（居中音效与大按键）", systemImage: "car.fill")
+            }
         }
         Button {
             #if os(macOS)
@@ -2634,10 +2725,19 @@ private struct PlaylistPanelSelectedKey: EnvironmentKey {
     static let defaultValue = false
 }
 
+private struct NowPlayingToggleDrivingModeKey: EnvironmentKey {
+    static let defaultValue: (() -> Void)? = nil
+}
+
 private extension EnvironmentValues {
     var playlistPanelSelected: Bool {
         get { self[PlaylistPanelSelectedKey.self] }
         set { self[PlaylistPanelSelectedKey.self] = newValue }
+    }
+
+    var nowPlayingToggleDrivingMode: (() -> Void)? {
+        get { self[NowPlayingToggleDrivingModeKey.self] }
+        set { self[NowPlayingToggleDrivingModeKey.self] = newValue }
     }
 }
 
