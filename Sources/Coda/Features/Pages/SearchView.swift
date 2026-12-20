@@ -931,7 +931,7 @@ private struct SearchResultsView: View {
     }
 
     @ViewBuilder
-    private func fullGrid<Content: View>(@ViewBuilder content: () -> Content) -> some View {
+    private func fullGrid<Content: View>(@ViewBuilder content: @escaping () -> Content) -> some View {
         if phoneLayout.isEnabled {
             LazyVGrid(columns: CollectionsView.phoneColumns, alignment: .leading,
                       spacing: Theme.Spacing.component) { content() }
