@@ -14,6 +14,7 @@ enum SettingsPage: Hashable {
     #if os(iOS)
     case lockScreenCoexistence
     case bottomBarGestures
+    case experimentalFeatures
     #endif
     #if os(macOS)
     case shortcuts
@@ -99,6 +100,7 @@ struct SettingsPageView: View {
         #if os(iOS)
         case .lockScreenCoexistence: LockScreenCoexistenceSettingsPage()
         case .bottomBarGestures: BottomBarGesturesSettingsPage()
+        case .experimentalFeatures: ExperimentalFeaturesSettingsPage()
         #endif
         #if os(macOS)
         case .shortcuts: ShortcutSettingsView()
@@ -284,7 +286,7 @@ private struct GeneralSettingsPage: View {
             if settings.enhancedFeaturesEnabled {
                 enhancedFeatureLinks
             }
-            pureVanillaSection
+            PureVanillaSettingsSection()
         }
         .settingsPageTitle("外观")
         #else
@@ -312,19 +314,14 @@ private struct GeneralSettingsPage: View {
                 coverTransitionSection
                 enhancedFeatureLinks
             }
-            pureVanillaSection
+            if UIDevice.current.userInterfaceIdiom != .phone {
+                PureVanillaSettingsSection()
+            }
             if UIDevice.current.userInterfaceIdiom == .phone {
                 Section {
-                    toggle("动态封面", detail: "用歌名、歌手与专辑名在 Apple Music 网页匹配动态封面，在播放页大封面中全屏显示", isOn: $settings.motionCoverEnabled)
-                if settings.motionCoverEnabled {
-                    toggle("无官方视频时轻呼吸动效兜底",
-                           detail: "对于 Apple Music 未制作官方动态视频的老歌或冷门专辑，自动启用柔和呼吸缩放微动效，每首歌都能灵动展示",
-                           isOn: $settings.motionCoverFallbackBreathingEnabled)
-                }
-                } header: {
-                    Text("实验性功能")
-                } footer: {
-                    Text("每张专辑的视频约 10 MB，仅下载一次，低数据模式下不下载。匹配不到时显示静态封面。")
+                    SettingsPageLink(page: .experimentalFeatures, title: "实验性功能", systemImage: "sparkles") {
+                        Text(settings.motionCoverEnabled ? "已开启" : "已关闭")
+                    }
                 }
             }
         }
@@ -337,38 +334,6 @@ private struct GeneralSettingsPage: View {
             ForEach(AppAppearance.allCases) { appearance in
                 Text(appearance.displayName).tag(appearance)
             }
-        }
-    }
-
-    /// Pure Vanilla Mode switch. Turning it off hides every enhanced
-    /// surface; recovery is the 3-tap version easter egg in 关于 (the
-    /// toggle there appears once unlocked).
-    @ViewBuilder
-    private var pureVanillaSection: some View {
-        if settings.enhancedFeaturesEnabled || settings.enhancedEasterEggUnlocked {
-        Section {
-            Toggle(isOn: Binding(
-                get: { !settings.enhancedFeaturesEnabled },
-                set: { pure in
-                    if pure {
-                        settings.enterPureVanillaMode()
-                    } else {
-                        settings.enableEnhancedFeaturesFromEasterEgg()
-                    }
-                }
-            )) {
-                VStack(alignment: .leading, spacing: Theme.Spacing.tight) {
-                    Text("纯净原版模式")
-                    Text(settings.enhancedFeaturesEnabled
-                         ? "一键隐藏全部增强功能（专业音效、高潮速听、聚合漫游、收缩底栏、锁屏歌词等）并停用音效 DSP，回到原版极致省电；恢复方法：在「关于」页连点 3 次版本号"
-                         : "当前为纯净原版模式，增强功能已全部隐藏；在「关于」页连点 3 次版本号即可恢复")
-                        .font(Theme.Typography.caption)
-                        .foregroundStyle(.secondary)
-                }
-            }
-        } header: {
-            Text("纯净原版")
-        }
         }
     }
 
@@ -413,6 +378,43 @@ private struct GeneralSettingsPage: View {
     #endif
 }
 
+/// Pure Vanilla Mode switch. Turning it off hides every enhanced
+/// surface; recovery is the 3-tap version easter egg in 关于 (the
+/// toggle there appears once unlocked). Lives in the 实验性功能
+/// sub-page on iPhone; Mac and iPad keep it on the general page
+/// (no experimental entry there).
+private struct PureVanillaSettingsSection: View {
+    @EnvironmentObject private var settings: SettingsManager
+
+    @ViewBuilder
+    var body: some View {
+        if settings.enhancedFeaturesEnabled || settings.enhancedEasterEggUnlocked {
+            Section {
+                Toggle(isOn: Binding(
+                    get: { !settings.enhancedFeaturesEnabled },
+                    set: { pure in
+                        if pure {
+                            settings.enterPureVanillaMode()
+                        } else {
+                            settings.enableEnhancedFeaturesFromEasterEgg()
+                        }
+                    }
+                )) {
+                    VStack(alignment: .leading, spacing: Theme.Spacing.tight) {
+                        Text("纯净原版模式")
+                        Text(settings.enhancedFeaturesEnabled
+                             ? "一键隐藏全部增强功能（专业音效、高潮速听、聚合漫游、收缩底栏、锁屏歌词等）并停用音效 DSP，回到原版极致省电；恢复方法：在「关于」页连点 3 次版本号"
+                             : "当前为纯净原版模式，增强功能已全部隐藏；在「关于」页连点 3 次版本号即可恢复")
+                            .font(Theme.Typography.caption)
+                            .foregroundStyle(.secondary)
+                    }
+                }
+            } header: {
+                Text("纯净原版")
+            }
+        }
+    }
+}
 
 /// Sheet presenter for the general settings page, attached outside the `Form`.
 /// A `.sheet` hung off a Form `Section` is dropped/flashes closed when iOS
@@ -971,6 +973,39 @@ private struct BottomBarGesturesSettingsSection: View {
                    isOn: $settings.appleMusicBarLiveLyricsEnabled)
         } header: {
             Text("底部栏与手势")
+        }
+    }
+}
+
+private struct ExperimentalFeaturesSettingsPage: View {
+    var body: some View {
+        SettingsPageForm {
+            ExperimentalFeaturesSettingsSection()
+            PureVanillaSettingsSection()
+        }
+        .settingsPageTitle("实验性功能")
+    }
+}
+
+/// Experimental motion-cover options (iPhone only, as on the general page).
+/// No sheet is presented from this section.
+private struct ExperimentalFeaturesSettingsSection: View {
+    @EnvironmentObject private var settings: SettingsManager
+
+    var body: some View {
+        Section {
+            DetailedToggleRow("动态封面",
+                   detail: "用歌名、歌手与专辑名在 Apple Music 网页匹配动态封面，在播放页大封面中全屏显示",
+                   isOn: $settings.motionCoverEnabled)
+            if settings.motionCoverEnabled {
+                DetailedToggleRow("无官方视频时轻呼吸动效兜底",
+                       detail: "对于 Apple Music 未制作官方动态视频的老歌或冷门专辑，自动启用柔和呼吸缩放微动效，每首歌都能灵动展示",
+                       isOn: $settings.motionCoverFallbackBreathingEnabled)
+            }
+        } header: {
+            Text("实验性功能")
+        } footer: {
+            Text("每张专辑的视频约 10 MB，仅下载一次，低数据模式下不下载。匹配不到时显示静态封面。")
         }
     }
 }
