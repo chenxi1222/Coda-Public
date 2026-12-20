@@ -15,8 +15,12 @@ final class DownloadAppDelegate: NSObject, UIApplicationDelegate {
     func application(_ application: UIApplication,
                      didFinishLaunchingWithOptions launchOptions: [UIApplication.LaunchOptionsKey: Any]? = nil) -> Bool {
         RunLog.recordLaunch()
-        PerformanceMonitor.shared.start()
-        ShakeOrientationController.shared.activate()
+        // Defer non-essential startup work one runloop turn so container
+        // environments (LiveContainer etc.) finish their scene hooks first.
+        DispatchQueue.main.async {
+            PerformanceMonitor.shared.start()
+            ShakeOrientationController.shared.activate()
+        }
         return true
     }
 

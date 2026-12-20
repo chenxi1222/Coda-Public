@@ -69,7 +69,12 @@ struct DynamicIslandPullDownHost: UIViewRepresentable {
 
         func attachIfNeeded() {
             guard let window, let coordinator else { return }
-            coordinator.attach(to: window)
+            // Defer mutating the window's gesture recognizers out of the
+            // SwiftUI update pass that called updateUIView/didMoveToWindow.
+            DispatchQueue.main.async { [weak coordinator, weak window] in
+                guard let coordinator, let window else { return }
+                coordinator.attach(to: window)
+            }
         }
     }
 
@@ -130,7 +135,9 @@ struct DynamicIslandPullDownHost: UIViewRepresentable {
         }
 
         nonisolated func gestureRecognizerShouldBegin(_ gestureRecognizer: UIGestureRecognizer) -> Bool {
-            MainActor.assumeIsolated {
+            // UIKit normally calls this on the main thread; never trap if it doesn't.
+            guard Thread.isMainThread else { return false }
+            return MainActor.assumeIsolated {
                 guard isEnabled, let window = attachedWindow else { return false }
                 let point = gestureRecognizer.location(in: window)
                 return isInsideDynamicIslandZone(point, in: window)

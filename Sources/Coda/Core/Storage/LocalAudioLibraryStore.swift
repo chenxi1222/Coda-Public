@@ -336,7 +336,7 @@ final class LocalAudioLibraryStore: ObservableObject {
             }
             return nil
         }
-        let existingByPath = Dictionary(uniqueKeysWithValues: items.map { ($0.filePath, $0) })
+        let existingByPath = Dictionary(items.map { ($0.filePath, $0) }, uniquingKeysWith: { first, _ in first })
 
         let scanned: [LocalAudioItem] = await Task.detached(priority: .utility) {
             var discovered: [LocalAudioItem] = []
@@ -527,7 +527,7 @@ final class LocalAudioLibraryStore: ObservableObject {
     }
 
     private func rebuildLookup() {
-        itemsByID = Dictionary(uniqueKeysWithValues: items.map { ($0.id, $0) })
+        itemsByID = Dictionary(items.map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first })
     }
 
     private func loadPersistedState() {

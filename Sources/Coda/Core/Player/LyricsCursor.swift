@@ -51,7 +51,7 @@ final class LyricsCursor: ObservableObject {
             self.lyrics = lyrics
             lyricsRevision = revision
             lines = lyrics?.synchronizedLines ?? []
-            indicesByID = Dictionary(uniqueKeysWithValues: lines.enumerated().map { ($0.element.id, $0.offset) })
+            indicesByID = Dictionary(lines.enumerated().map { ($0.element.id, $0.offset) }, uniquingKeysWith: { first, _ in first })
             lastNextTransitionTime = nil
         }
         // The engine reports whole render blocks, so samples jitter around the

@@ -117,7 +117,11 @@ final class ChorusLocatorService: ObservableObject {
     }()
 
     private init() {
-        startObservingIfNeeded()
+        // Deliberately does not touch PlayerService.shared here: if this
+        // singleton is first touched while PlayerService.shared is still
+        // initializing, re-entering its swift_once would deadlock/trap.
+        // PlayerService.init calls startObservingIfNeeded() when ready,
+        // and the player-page button calls it on appear as a fallback.
     }
 
     var previewScope: ChorusPreviewScope {

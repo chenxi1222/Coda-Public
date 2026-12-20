@@ -1941,7 +1941,12 @@ private struct MiniPlayerAccessoryModifier: ViewModifier {
     func body(content: Content) -> some View {
         #if compiler(>=6.2)
         if #available(iOS 26.1, *) {
-            content.tabViewBottomAccessory(isEnabled: isEnabled) { accessory }
+            // Empty content while disabled: a hidden accessory still
+            // registering its matchedTransitionSource would duplicate the
+            // Safari capsule's source ID in the same namespace.
+            content.tabViewBottomAccessory(isEnabled: isEnabled) {
+                if isEnabled { accessory }
+            }
         } else if #available(iOS 26.0, *) {
             content.tabViewBottomAccessory {
                 if isEnabled { accessory }

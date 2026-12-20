@@ -165,8 +165,15 @@ final class NowPlayingManager {
         #endif
     }
 
+    private var isAttached = false
+
     func attach(to player: PlayerService) {
         self.player = player
+        if isAttached {
+            reassertRemoteCommands()
+            return
+        }
+        isAttached = true
         #if os(iOS)
         UIApplication.shared.beginReceivingRemoteControlEvents()
         #endif
@@ -387,11 +394,14 @@ final class NowPlayingManager {
     }
 
     func updateMetadata(for track: Track, duration: TimeInterval) {
+        // Used when restoring a paused session at launch: report rate 0 so
+        // the system does not treat us as actively playing (which also
+        // kicks off animated lock-screen artwork work during startup).
         updateMetadata(
             for: track,
             duration: duration,
             elapsed: 0,
-            rate: Double(AudioStudioManager.shared.tuning.effectivePlaybackRate)
+            rate: 0
         )
     }
 
