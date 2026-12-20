@@ -423,12 +423,12 @@ final class PlayerService: ObservableObject {
             .flatMap(RepeatMode.init) ?? .off
 
         #if os(iOS)
-        do {
-            try setSessionCategory(mixing: sessionMixesWithOthers)
-            try AVAudioSession.sharedInstance().setActive(true)
-        } catch {
-            print("Failed to activate audio session: \(error)")
-        }
+        // Only configure the category on launch without calling
+        // `setActive(true)` — activating the session before playback starts
+        // interferes with WeChat/QQ voice input and system keyboard
+        // dictation even when Coda is idle. The session is activated when
+        // playback actually starts (engine load / reclaim).
+        configureAudioSessionCategoryIfNeeded()
         // @Published delivers before the setting is stored; apply afterwards.
         mixSettingObservation = SettingsManager.shared.$mixWithOtherApps
             .removeDuplicates().dropFirst().sink { [weak self] _ in
@@ -442,6 +442,49 @@ final class PlayerService: ObservableObject {
         ) { [weak self] note in
             MainActor.assumeIsolated {
                 self?.handleAudioInterruption(note)
+            }
+        }
+        NotificationCenter.default.addObserver(
+            forName: AVAudioSession.silenceSecondaryAudioHintNotification,
+            object: AVAudioSession.sharedInstance(), queue: .main
+        ) { [weak self] note in
+            MainActor.assumeIsolated {
+                self?.handleSecondaryAudioHint(note)
+            }
+        }
+        NotificationCenter.default.addObserver(
+            forName: UIApplication.willResignActiveNotification, object: nil, queue: .main
+        ) { [weak self] _ in
+            MainActor.assumeIsolated {
+                guard let self, self.hasCurrentTrack else { return }
+                // Only reassert the audio session when actively playing and
+                // NOT interrupted (never hijack WeChat/QQ voice recording,
+                // Siri, or phone calls when switching away).
+                if self.isPlaying, !self.isAudioSessionInterrupted {
+                    self.ensureAudioSessionActiveForPlayback()
+                }
+                NowPlayingManager.shared.forceRefresh(player: self)
+            }
+        }
+        NotificationCenter.default.addObserver(
+            forName: UIApplication.didBecomeActiveNotification, object: nil, queue: .main
+        ) { [weak self] _ in
+            MainActor.assumeIsolated {
+                guard let self else { return }
+                if self.wasPlayingBeforeInterruption, !self.isPlaying,
+                   AudioInterruptionRecoveryPolicy.shouldReclaimNowPlaying(
+                    smartCoexistence: SettingsManager.shared.mixWithOtherApps,
+                    hasCurrentTrack: self.hasCurrentTrack,
+                    otherAudioPlaying: AVAudioSession.sharedInstance().isOtherAudioPlaying,
+                    isAudioSessionInterrupted: self.isAudioSessionInterrupted,
+                    isAppActive: true,
+                    hasVoiceMicRoute: Self.isIOSRouteUsingVoiceMicrophone()
+                   ) {
+                    self.wasPlayingBeforeInterruption = false
+                    self.interruptionBeganAt = nil
+                    self.cancelOtherAppFinishWatcher()
+                    NowPlayingManager.shared.forceRefresh(player: self)
+                }
             }
         }
         // Pause when the output route disappears (headphones unplugged).
@@ -462,8 +505,30 @@ final class PlayerService: ObservableObject {
                       let reason = AVAudioSession.RouteChangeReason(rawValue: reasonValue) else { return }
                 let outputs = AVAudioSession.sharedInstance().currentRoute.outputs.map(\.portType.rawValue)
                 PlaybackDiagnostics.note("route change reason=\(reasonValue) outputs=\(outputs) playing=\(self.isPlaying)")
-                guard reason == .oldDeviceUnavailable, self.isPlaying else { return }
-                self.pause()
+                switch reason {
+                case .oldDeviceUnavailable:
+                    if self.isPlaying { self.pause() }
+                case .newDeviceAvailable:
+                    if AudioSessionActivationPolicy.shouldReactivateOnRouteChange(
+                        kind: .newDeviceAvailable,
+                        isPlaying: self.isPlaying,
+                        isInterrupted: self.isAudioSessionInterrupted,
+                        hasVoiceMicRoute: Self.isIOSRouteUsingVoiceMicrophone()
+                    ) {
+                        self.ensureAudioSessionActiveForPlayback()
+                        NowPlayingManager.shared.forceRefresh(player: self)
+                    }
+                case .override, .categoryChange:
+                    // NEVER call setCategory/setActive(true) here! When
+                    // WeChat, QQ, or iOS dictation activates
+                    // `.playAndRecord`/`.record`, iOS broadcasts
+                    // `.categoryChange`/`.override` to background apps;
+                    // reactivating `.playback` here immediately hijacks and
+                    // aborts the user's microphone input even when paused.
+                    break
+                default:
+                    break
+                }
             }
         }
         // The media server restarted: every audio object is gone, ours too.
@@ -533,44 +598,115 @@ final class PlayerService: ObservableObject {
 
     #if os(iOS)
     private var wasPlayingBeforeInterruption = false
-    private var sessionMixesWithOthers = SettingsManager.shared.mixWithOtherApps
+    private var isAudioSessionInterrupted = false
+    private var interruptionBeganAt: Date?
+    private var otherAppFinishWatcherTask: Task<Void, Never>?
+    private var interruptionWatcherBgTaskID: UIBackgroundTaskIdentifier = .invalid
+    private var sessionMixesWithOthers = false
     private var mixSettingObservation: AnyCancellable?
 
+    /// Never pins raw `.mixWithOthers` on the primary playback session —
+    /// iOS strips Lock Screen, Control Center, and Dynamic Island controls
+    /// whenever `.mixWithOthers` is set. Standard `.playback` yields cleanly
+    /// to other media apps (Douyin, Bilibili, WeChat voice) and the smart
+    /// coexistence logic below reclaims the controls and resumes playback
+    /// as soon as the other app finishes.
+    private var effectiveSessionMixing: Bool { false }
+
+    /// Returns `true` when the active iOS audio route currently has an
+    /// active microphone input or Bluetooth Hands-Free Profile (HFP) voice
+    /// channel (WeChat/QQ voice, dictation, calls, Siri).
+    private static func isIOSRouteUsingVoiceMicrophone() -> Bool {
+        let route = AVAudioSession.sharedInstance().currentRoute
+        if !route.inputs.isEmpty {
+            return true
+        }
+        return route.outputs.contains { $0.portType == .bluetoothHFP }
+    }
+
     /// The long-form policy and `mixWithOthers` cannot be combined.
+    /// Falls back gracefully from `.longFormAudio` to `.default` if
+    /// LiveContainer or a route rejects it.
     private func setSessionCategory(mixing: Bool) throws {
-        try AVAudioSession.sharedInstance().setCategory(
-            .playback, mode: .default,
-            policy: mixing ? .default : .longFormAudio,
-            options: mixing ? .mixWithOthers : [])
+        let session = AVAudioSession.sharedInstance()
+        if mixing {
+            try session.setCategory(.playback, mode: .default, policy: .default, options: [.mixWithOthers])
+            return
+        }
+        do {
+            try session.setCategory(.playback, mode: .default, policy: .longFormAudio, options: [])
+        } catch {
+            try session.setCategory(.playback, mode: .default, options: [])
+        }
+    }
+
+    private func configureAudioSessionCategoryIfNeeded() {
+        let mixing = effectiveSessionMixing
+        do {
+            try setSessionCategory(mixing: mixing)
+            sessionMixesWithOthers = mixing
+        } catch {
+            try? AVAudioSession.sharedInstance().setCategory(.playback, mode: .default, options: [])
+        }
+    }
+
+    private func ensureAudioSessionActiveForPlayback() {
+        let mixing = effectiveSessionMixing
+        let session = AVAudioSession.sharedInstance()
+        do {
+            try setSessionCategory(mixing: mixing)
+            sessionMixesWithOthers = mixing
+            try session.setActive(true)
+        } catch {
+            do {
+                try session.setCategory(.playback, mode: .default, options: [])
+                try session.setActive(true)
+            } catch {
+                PlaybackDiagnostics.note("audio session activation failed: \(error.localizedDescription) category=\(session.category.rawValue)")
+            }
+        }
     }
 
     private func applyMixSetting() {
-        let mixing = SettingsManager.shared.mixWithOtherApps
-        guard mixing != sessionMixesWithOthers else { return }
+        // The session itself never mixes (see `effectiveSessionMixing`); the
+        // switch only governs smart-coexistence recovery. Turning it off
+        // must stop a pending watcher from resuming playback later.
+        if !SettingsManager.shared.mixWithOtherApps {
+            cancelOtherAppFinishWatcher()
+            wasPlayingBeforeInterruption = false
+            interruptionBeganAt = nil
+        }
+        let mixing = effectiveSessionMixing
+        guard mixing != sessionMixesWithOthers else {
+            NowPlayingManager.shared.reassertRemoteCommands()
+            return
+        }
         // Changing the policy can reroute the output: stop the hardware first
         // and let the resume reactivate the session and restart the engine.
         let resumes = engine.state == .playing
         if resumes { engine.pause() }
         do {
             try setSessionCategory(mixing: mixing)
+            try AVAudioSession.sharedInstance().setActive(true)
             sessionMixesWithOthers = mixing
         } catch {
             // Keep the previous behavior, and the switch in step with it.
             SettingsManager.shared.mixWithOtherApps = sessionMixesWithOthers
             ToastCenter.shared.show("无法切换播放方式，请稍后重试")
         }
+        NowPlayingManager.shared.reassertRemoteCommands()
         guard resumes else { return }
         engine.play()
         isPlaying = engine.state == .playing || engine.state == .loading
-        NowPlayingManager.shared.updateElapsed(progress, rate: isPlaying ? 1 : 0)
+        NowPlayingManager.shared.forceRefresh(player: self)
     }
-
 
     private func handleMediaServicesReset() {
         PlaybackDiagnostics.note("media services reset playing=\(isPlaying)")
-        try? setSessionCategory(mixing: sessionMixesWithOthers)
-        try? AVAudioSession.sharedInstance().setActive(true)
+        configureAudioSessionCategoryIfNeeded()
+        NowPlayingManager.shared.reassertRemoteCommands()
         guard isPlaying, let track = currentTrack else { return }
+        ensureAudioSessionActiveForPlayback()
         startPlaying(track, resumeAt: progress)
     }
 
@@ -595,27 +731,179 @@ final class PlayerService: ObservableObject {
                 engine.play()
             }
         case .began:
-            wasPlayingBeforeInterruption = isPlaying
-            if isPlaying {
-                // Freeze decoding too, so resume can restart the hardware after
-                // the system releases our audio session.
+            cancelOtherAppFinishWatcher()
+            isAudioSessionInterrupted = true
+            let wasPlayingNow = isPlaying
+            wasPlayingBeforeInterruption = wasPlayingNow
+            interruptionBeganAt = Date()
+            if wasPlayingNow || engine.state == .playing || engine.state == .loading {
+                // Freeze decoding too, so resume can restart the hardware
+                // after the system releases our audio session.
                 engine.pause()
+            }
+            if wasPlayingNow {
                 isPlaying = false
+                backgroundKeepAlive.update(needed: false)
                 NowPlayingManager.shared.updateElapsed(progress, rate: 0)
                 persistState()
+                if SettingsManager.shared.mixWithOtherApps {
+                    startOtherAppFinishWatcher()
+                }
             }
         case .ended:
-            let optionsValue = note.userInfo?[AVAudioSessionInterruptionOptionKey] as? UInt ?? 0
-            let options = AVAudioSession.InterruptionOptions(rawValue: optionsValue)
-            let shouldResume = wasPlayingBeforeInterruption && options.contains(.shouldResume)
+            cancelOtherAppFinishWatcher()
+            isAudioSessionInterrupted = false
+            let options = AVAudioSession.InterruptionOptions(rawValue: optionsValue ?? 0)
+            let hasShouldResume = options.contains(.shouldResume)
+            let smartCoexist = SettingsManager.shared.mixWithOtherApps
+            let wasPlaying = wasPlayingBeforeInterruption
+            let elapsed = interruptionBeganAt.map { Date().timeIntervalSince($0) } ?? 0
             wasPlayingBeforeInterruption = false
-            guard shouldResume else { return }
-            engine.play()
-            isPlaying = engine.state == .playing || engine.state == .loading
-            NowPlayingManager.shared.updateElapsed(progress, rate: isPlaying ? 1 : 0)
+            interruptionBeganAt = nil
+
+            // Never activate `AVAudioSession` in the background when Coda
+            // wasn't playing before the interruption — otherwise brief
+            // chime-to-mic transitions in WeChat/QQ get hijacked.
+            guard wasPlaying else { return }
+
+            // Let the other app fully release the route before deciding;
+            // a longer settle when the system did not promise resumption.
+            let settleDelay: Duration = hasShouldResume ? .milliseconds(250) : .milliseconds(650)
+            Task { @MainActor [weak self] in
+                try? await Task.sleep(for: settleDelay)
+                guard let self, !self.isAudioSessionInterrupted, !self.isPlaying else { return }
+                let session = AVAudioSession.sharedInstance()
+                if AudioSessionActivationPolicy.shouldResumeAfterInterruptionEnd(
+                    smartCoexistence: smartCoexist,
+                    wasPlayingBeforeInterruption: wasPlaying,
+                    hasShouldResumeOption: hasShouldResume,
+                    interruptionDuration: elapsed,
+                    otherAudioPlaying: session.isOtherAudioPlaying,
+                    secondaryAudioShouldBeSilenced: session.secondaryAudioShouldBeSilencedHint,
+                    hasVoiceMicRoute: Self.isIOSRouteUsingVoiceMicrophone()
+                ) {
+                    self.reclaimNowPlayingAfterOtherAppFinished(resumePlayback: true)
+                }
+            }
         @unknown default:
             break
         }
+    }
+
+    private func handleSecondaryAudioHint(_ note: Notification) {
+        guard let raw = note.userInfo?[AVAudioSessionSilenceSecondaryAudioHintTypeKey] as? UInt,
+              let hint = AVAudioSession.SilenceSecondaryAudioHintType(rawValue: raw) else { return }
+        switch hint {
+        case .begin:
+            if isPlaying {
+                wasPlayingBeforeInterruption = true
+                interruptionBeganAt = Date()
+                engine.pause()
+                isPlaying = false
+                backgroundKeepAlive.update(needed: false)
+                NowPlayingManager.shared.updateElapsed(progress, rate: 0)
+                persistState()
+            }
+        case .end:
+            guard SettingsManager.shared.mixWithOtherApps, wasPlayingBeforeInterruption else { return }
+            let session = AVAudioSession.sharedInstance()
+            guard !isAudioSessionInterrupted,
+                  !session.isOtherAudioPlaying,
+                  !session.secondaryAudioShouldBeSilencedHint,
+                  !Self.isIOSRouteUsingVoiceMicrophone() else { return }
+            wasPlayingBeforeInterruption = false
+            interruptionBeganAt = nil
+            reclaimNowPlayingAfterOtherAppFinished(resumePlayback: true)
+        @unknown default:
+            break
+        }
+    }
+
+    /// Fallback recovery for interruptions whose `.ended` never arrives:
+    /// polls whether another app is still producing audio. Only recovers
+    /// after other-app audio was genuinely observed and then stopped — while
+    /// WeChat/QQ records a voice message `isOtherAudioPlaying` stays false
+    /// throughout, and the watcher must never steal the microphone.
+    private func startOtherAppFinishWatcher() {
+        cancelOtherAppFinishWatcher()
+        interruptionWatcherBgTaskID = UIApplication.shared.beginBackgroundTask(
+            withName: "Coda.AudioCoexistenceWatcher"
+        ) { [weak self] in
+            Task { @MainActor in
+                self?.cancelOtherAppFinishWatcher()
+            }
+        }
+        otherAppFinishWatcherTask = Task { @MainActor [weak self] in
+            defer { self?.endInterruptionWatcherBgTask() }
+            var sawOtherAudioActive = false
+            var consecutiveSilentTicks = 0
+            // 28 ticks x 0.9s ~= 25s, inside the background-task budget.
+            for _ in 0..<28 {
+                try? await Task.sleep(for: .milliseconds(900))
+                guard !Task.isCancelled, let self else { return }
+                guard !self.isPlaying, self.wasPlayingBeforeInterruption else { return }
+                let session = AVAudioSession.sharedInstance()
+                let otherPlaying = session.isOtherAudioPlaying
+                if session.secondaryAudioShouldBeSilencedHint
+                    || Self.isIOSRouteUsingVoiceMicrophone() {
+                    consecutiveSilentTicks = 0
+                } else if otherPlaying {
+                    sawOtherAudioActive = true
+                    consecutiveSilentTicks = 0
+                } else if sawOtherAudioActive {
+                    consecutiveSilentTicks += 1
+                    if AudioInterruptionRecoveryPolicy.shouldTriggerWatcherRecovery(
+                        consecutiveSilentTicks: consecutiveSilentTicks,
+                        otherAudioPlaying: otherPlaying,
+                        smartCoexistence: SettingsManager.shared.mixWithOtherApps,
+                        sawOtherAudioActive: sawOtherAudioActive,
+                        isAudioSessionInterrupted: false
+                    ) {
+                        self.isAudioSessionInterrupted = false
+                        self.wasPlayingBeforeInterruption = false
+                        self.interruptionBeganAt = nil
+                        self.reclaimNowPlayingAfterOtherAppFinished(resumePlayback: true)
+                        return
+                    }
+                }
+            }
+        }
+    }
+
+    private func cancelOtherAppFinishWatcher() {
+        otherAppFinishWatcherTask?.cancel()
+        otherAppFinishWatcherTask = nil
+        endInterruptionWatcherBgTask()
+    }
+
+    private func endInterruptionWatcherBgTask() {
+        if interruptionWatcherBgTaskID != .invalid {
+            let id = interruptionWatcherBgTaskID
+            interruptionWatcherBgTaskID = .invalid
+            UIApplication.shared.endBackgroundTask(id)
+        }
+    }
+
+    /// Reclaims the Lock Screen / Dynamic Island controls after another
+    /// app's audio finishes: reactivates the session, re-asserts the remote
+    /// commands, resumes playback, and re-pushes the metadata.
+    private func reclaimNowPlayingAfterOtherAppFinished(resumePlayback: Bool) {
+        ensureAudioSessionActiveForPlayback()
+        NowPlayingManager.shared.reassertRemoteCommands()
+        if resumePlayback, let track = currentTrack {
+            if engine.hasCurrentItem {
+                engine.play()
+                isPlaying = engine.state == .playing || engine.state == .loading
+            }
+            if !isPlaying {
+                // Engine item was torn down during the interruption (or the
+                // track never finished loading): re-open instead of leaving
+                // a paused ghost card on the lock screen.
+                startPlaying(track, resumeAt: progress)
+                return
+            }
+        }
+        NowPlayingManager.shared.forceRefresh(player: self)
     }
     #endif
 
@@ -765,6 +1053,15 @@ final class PlayerService: ObservableObject {
             startPlaying(track, resumeAt: progress)
             return
         } else {
+            # A manual resume supersedes any pending smart-coexistence
+            // recovery; activate our session before restarting the engine
+            // in case another app took the route while we were paused.
+            #if os(iOS)
+            cancelOtherAppFinishWatcher()
+            wasPlayingBeforeInterruption = false
+            interruptionBeganAt = nil
+            ensureAudioSessionActiveForPlayback()
+            #endif
             engine.play()
             zzTrace("toggle engine.play state=\(engine.state) t=\(String(describing: engine.currentPlaybackTime)) progress=\(progress)")
             isPlaying = engine.state == .playing || engine.state == .loading
@@ -774,6 +1071,11 @@ final class PlayerService: ObservableObject {
     }
 
     func pause() {
+        #if os(iOS)
+        cancelOtherAppFinishWatcher()
+        wasPlayingBeforeInterruption = false
+        interruptionBeganAt = nil
+        #endif
         if isPlaying { RunLog.info(.playback, "暂停 \(currentTrack?.id ?? 0) at=\(Int(progress))") }
         fmLoadID = nil
         cancelQishuiFeedLoad()
@@ -2106,6 +2408,15 @@ final class PlayerService: ObservableObject {
             + (engine.error.map { " error=\(PlaybackFailure.describe($0))" } ?? ""))
         guard generation == resolveGeneration, installationID == engineInstallationID else { return .superseded }
         if loaded {
+            #if os(iOS)
+            // Playback is really starting: claim the session (launch only
+            // configures the category) and re-assert the remote commands
+            // so LiveContainer shows lock-screen controls.
+            if isPlaying {
+                ensureAudioSessionActiveForPlayback()
+                NowPlayingManager.shared.reassertRemoteCommands()
+            }
+            #endif
             itemBecameReady(generation: generation)
             if track.platformSong?.source == .qishui, asset.url.isFileURL,
                let option = AudioQualityOption.qishuiLocal(url: asset.url, level: servedQuality, duration: duration) {

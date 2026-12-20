@@ -5,6 +5,10 @@ import SwiftUI
 enum SettingsPage: Hashable {
     /// Theme and device behavior on iOS; theme and desktop lyrics on Mac.
     case general
+    /// Enhanced-feature sub-pages reached from the general page.
+    case chorus
+    case roaming
+    case audioStudio
     #if os(macOS)
     case shortcuts
     #endif
@@ -81,6 +85,9 @@ struct SettingsPageView: View {
     var body: some View {
         switch page {
         case .general: GeneralSettingsPage()
+        case .chorus: ChorusSettingsPage()
+        case .roaming: RoamingSettingsPage()
+        case .audioStudio: AudioStudioSettingsPage()
         #if os(macOS)
         case .shortcuts: ShortcutSettingsView()
         #endif
@@ -191,11 +198,25 @@ private extension View {
 
 private struct GeneralSettingsPage: View {
     @EnvironmentObject private var settings: SettingsManager
-    @StateObject private var presentation = GeneralSettingsPresentation()
 
     var body: some View {
         content
-            .modifier(GeneralSettingsPresenter(presentation: presentation))
+    }
+
+    /// Entry rows for the ported enhanced features; each opens its own
+    /// sub-page under 通用 instead of expanding inline.
+    private var enhancedFeatureLinks: some View {
+        Section {
+            SettingsPageLink(page: .chorus, title: "高潮速听连播", systemImage: "flame.fill") {
+                Text(settings.chorusPreviewModeEnabled ? "已开启" : "已关闭")
+            }
+            SettingsPageLink(page: .roaming, title: "跨平台聚合漫游", systemImage: "dot.radiowaves.left.and.right") {
+                Text(settings.aggregateRoamingEnabled ? "已开启" : "已关闭")
+            }
+            AudioStudioSettingsLink()
+        } header: {
+            Text("增强功能")
+        }
     }
 
     @ViewBuilder
@@ -218,9 +239,7 @@ private struct GeneralSettingsPage: View {
             } footer: {
                 Text("默认关闭；开启后每次点击红心会在后台自动尝试同步收藏到其他已登录的音乐平台（未登录平台静默跳过）")
             }
-            ChorusSettingsSection()
-            AggregateRoamingSettingsSection(presentation: presentation)
-            AudioStudioSettingsSection(presentation: presentation)
+            enhancedFeatureLinks
         }
         .settingsPageTitle("外观")
         #else
@@ -228,15 +247,14 @@ private struct GeneralSettingsPage: View {
             Section { themePicker }
             Section {
                 toggle("播放页常亮", detail: "停留在播放页时屏幕不会自动锁定", isOn: $settings.keepNowPlayingAwake)
-                toggle("允许与其他应用同时播放", detail: "锁屏、控制中心与车载将不显示播放的歌曲", isOn: $settings.mixWithOtherApps)
+                toggle("允许与其他应用智能切换播放", detail: "兼容锁屏与灵动岛；发微信/QQ 语音时绝不抢占麦克风，发完语音自动无缝恢复音乐", isOn: $settings.mixWithOtherApps)
                 if UIDevice.current.userInterfaceIdiom == .phone {
                     toggle("摇一摇切换横竖屏", detail: "开启系统竖排方向锁定时也可切换", isOn: $settings.shakeToRotate)
                 }
                 toggle("点喜欢同步收藏到所有已登录平台", detail: "默认关闭；开启后每次点击红心会在后台自动尝试同步收藏到其他已登录的音乐平台（未登录平台静默跳过）", isOn: $settings.syncLikeToAllSignedInPlatforms)
             }
-            ChorusSettingsSection()
-            AggregateRoamingSettingsSection(presentation: presentation)
-            AudioStudioSettingsSection(presentation: presentation)
+            lockScreenCoexistenceSection
+            enhancedFeatureLinks
             if UIDevice.current.userInterfaceIdiom == .phone {
                 Section {
                     toggle("动态封面", detail: "用歌名、歌手与专辑名在 Apple Music 网页匹配动态封面，在播放页大封面中全屏显示", isOn: $settings.motionCoverEnabled)
@@ -260,6 +278,52 @@ private struct GeneralSettingsPage: View {
     }
 
     #if os(iOS)
+    /// Lock Screen / Dynamic Island lyrics, cover lyrics, and the
+    /// long-press HUD. No sheet is presented from this section.
+    private var lockScreenCoexistenceSection: some View {
+        Section {
+            toggle("锁屏与灵动岛文字歌词",
+                   detail: "仅在锁屏/灵动岛文字栏滚动显示当前歌词，不改动封面图标；关闭则只显示原歌名与静态高清封面",
+                   isOn: $settings.lockScreenLyricsEnabled)
+            if settings.lockScreenLyricsEnabled {
+                Picker("锁屏歌词位置", selection: $settings.lockScreenLyricsMode) {
+                    ForEach(CarBluetoothLyricsMode.allCases) { mode in
+                        Text(mode.displayName).tag(mode)
+                    }
+                }
+                Toggle("自动微调提前 (+0.18s)", isOn: Binding(
+                    get: { settings.lockScreenLyricOffset == nil },
+                    set: { settings.lockScreenLyricOffset = $0 ? nil : 0.18 }))
+                if let lockOffset = settings.lockScreenLyricOffset {
+                    VStack(alignment: .leading, spacing: 6) {
+                        Text(abs(lockOffset) < 0.05
+                             ? "锁屏歌词同步偏移  0.0 秒"
+                             : String(format: "锁屏歌词同步偏移  %+.1f 秒", lockOffset))
+                            .monospacedDigit()
+                        Slider(value: Binding(get: { settings.lockScreenLyricOffset ?? 0.18 },
+                                              set: { settings.lockScreenLyricOffset = $0 }),
+                               in: -2.0...3.0, step: 0.1)
+                        Text("若锁屏/灵动岛歌词与人声略有快慢，可在此 -2.0 ~ +3.0 秒微调（+ 为提前显示）。")
+                            .font(Theme.Typography.caption)
+                            .foregroundStyle(.secondary)
+                    }
+                }
+            }
+            toggle("锁屏封面三行歌词（独立可选）",
+                   detail: "默认关闭以保持灵动岛封面稳定不刷新且更省电；开启后会在锁屏封面底部实时绘制三行同步歌词",
+                   isOn: $settings.lockScreenCoverLyricsEnabled)
+            if UIDevice.current.userInterfaceIdiom == .phone {
+                toggle("灵动岛长按播控",
+                       detail: "长按灵动岛区域展开悬浮播控（封面、歌词、进度与切歌）；播放页打开时不触发",
+                       isOn: $settings.dynamicIslandPullDownEnabled)
+            }
+        } header: {
+            Text("锁屏、灵动岛与共存")
+        } footer: {
+            Text("智能切换播放默认开启且不与控制中心/灵动岛冲突：播放其他应用时自动让出，对方播完后自动恢复本应用的锁屏、控制中心与灵动岛显示。")
+        }
+    }
+
     private func toggle(_ title: LocalizedStringKey, detail: LocalizedStringKey, isOn: Binding<Bool>) -> some View {
         Toggle(isOn: isOn) {
             VStack(alignment: .leading, spacing: Theme.Spacing.tight) {
@@ -520,6 +584,43 @@ private struct AudioStudioSettingsSection: View {
         } footer: {
             Text("38 套音效预设与 10 段均衡器、空间声场、环境混响、设备声学优化，以及升降调、变速与 A-B 段落循环，均在「音效均衡器与专业调节」中设置。")
         }
+    }
+}
+
+private struct AudioStudioSettingsLink: View {
+    @ObservedObject private var studio = AudioStudioManager.shared
+
+    var body: some View {
+        SettingsPageLink(page: .audioStudio, title: "专业音效与升降调", systemImage: "slider.vertical.3") {
+            Text(studio.fxEnabled ? "已开启" : "原声直通")
+        }
+    }
+}
+
+private struct ChorusSettingsPage: View {
+    var body: some View {
+        SettingsPageForm { ChorusSettingsSection() }
+            .settingsPageTitle("高潮速听连播")
+    }
+}
+
+private struct RoamingSettingsPage: View {
+    @StateObject private var presentation = GeneralSettingsPresentation()
+
+    var body: some View {
+        SettingsPageForm { AggregateRoamingSettingsSection(presentation: presentation) }
+            .modifier(GeneralSettingsPresenter(presentation: presentation))
+            .settingsPageTitle("跨平台聚合漫游")
+    }
+}
+
+private struct AudioStudioSettingsPage: View {
+    @StateObject private var presentation = GeneralSettingsPresentation()
+
+    var body: some View {
+        SettingsPageForm { AudioStudioSettingsSection(presentation: presentation) }
+            .modifier(GeneralSettingsPresenter(presentation: presentation))
+            .settingsPageTitle("专业音效与升降调")
     }
 }
 

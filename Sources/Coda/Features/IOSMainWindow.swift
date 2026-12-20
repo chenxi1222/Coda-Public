@@ -907,6 +907,11 @@ public struct IOSMainWindow: View {
             .modifier(FirstLaunchOnboarding())
             .modifier(PlayerChromeTopOverlay(toasts: toasts))
             .animation(.spring(duration: 0.3), value: toasts.current)
+            // Dynamic Island long-press HUD: window-level recognizer plus
+            // topmost overlay, gated by `dynamicIslandPullDownEnabled`.
+            .overlay {
+                DynamicIslandPullDownRoot()
+            }
     }
 
     /// The player loads its own artwork; the shared copy serves the ambient background.

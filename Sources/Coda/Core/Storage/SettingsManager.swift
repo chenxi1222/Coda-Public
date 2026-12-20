@@ -221,6 +221,23 @@ enum ChorusHighlightStyle: String, CaseIterable, Identifiable, Sendable {
     }
 }
 
+/// Where live synced lyrics are injected into Now Playing metadata
+/// (Lock Screen / Dynamic Island title or artist field). Name kept from the
+/// enhanced build, where the same mode also drove car Bluetooth lyrics.
+enum CarBluetoothLyricsMode: String, CaseIterable, Identifiable {
+    case title
+    case artist
+
+    var id: String { rawValue }
+
+    var displayName: String {
+        switch self {
+        case .title: return String(localized: "歌名栏（推荐，兼容多数车机）")
+        case .artist: return String(localized: "歌手栏（保留原歌名）")
+        }
+    }
+}
+
 @MainActor
 final class SettingsManager: ObservableObject {
     static let shared = SettingsManager()
@@ -258,8 +275,15 @@ final class SettingsManager: ObservableObject {
         static let motionCover = "settings.motionCover"
         static let keepNowPlayingAwake = "settings.keepNowPlayingAwake"
         static let mixWithOtherApps = "settings.mixWithOtherApps"
+        static let mixWithOtherAppsMigratedV2 = "settings.mixWithOtherAppsMigratedV2"
         static let shakeToRotate = "settings.shakeToRotate"
         #endif
+        static let lockScreenLyricOffset = "settings.lockScreenLyricOffset"
+        static let lockScreenLyricsEnabled = "settings.lockScreenLyricsEnabled"
+        static let lockScreenLyricsMode = "settings.lockScreenLyricsMode"
+        static let lockScreenCoverLyricsEnabled = "settings.lockScreenCoverLyricsEnabled"
+        static let lockScreenCoverLyricsMigratedV2 = "settings.lockScreenCoverLyricsMigratedV2"
+        static let dynamicIslandPullDownEnabled = "settings.dynamicIslandPullDownEnabled"
         static let desktopLyricsCentered = "settings.desktopLyricsCentered"
         static let wideCoverFlowEnabled = "settings.wideCoverFlowEnabled"
         static let mainWindowAmbientBackground = "settings.showMainWindowAmbientBackground"
@@ -541,8 +565,10 @@ final class SettingsManager: ObservableObject {
         didSet { RunLog.setting("播放页常亮", oldValue, keepNowPlayingAwake); UserDefaults.standard.set(keepNowPlayingAwake, forKey: Keys.keepNowPlayingAwake) }
     }
 
-    /// Play alongside other apps' audio. The system does not treat a mixable
-    /// app as the Now Playing app, so the lock screen and CarPlay lose the song.
+    /// Smart coexistence with other apps' audio: playback yields to other
+    /// apps and automatically reclaims the Lock Screen / Dynamic Island
+    /// controls (and resumes) once they finish. The primary session never
+    /// carries `.mixWithOthers`, which would strip those controls.
     @Published var mixWithOtherApps: Bool {
         didSet { RunLog.setting("与其他应用同时播放", oldValue, mixWithOtherApps); UserDefaults.standard.set(mixWithOtherApps, forKey: Keys.mixWithOtherApps) }
     }
@@ -559,6 +585,50 @@ final class SettingsManager: ObservableObject {
         didSet { RunLog.setting("摇一摇切换横竖屏", oldValue, shakeToRotate); UserDefaults.standard.set(shakeToRotate, forKey: Keys.shakeToRotate) }
     }
     #endif
+
+    // MARK: - 锁屏 / 灵动岛歌词与播控
+
+    /// Manual lock-screen lyric timing offset in seconds; nil = automatic
+    /// (+0.18s to compensate SpringBoard / Dynamic Island paint latency).
+    @Published var lockScreenLyricOffset: Double? {
+        didSet {
+            UserDefaults.standard.set(lockScreenLyricOffset, forKey: Keys.lockScreenLyricOffset)
+            NowPlayingManager.shared.refreshLockScreenLyricsState(immediate: true)
+        }
+    }
+
+    /// Show the current lyric line in the Lock Screen / Dynamic Island text
+    /// fields while playing. Defaults on for iOS, off elsewhere.
+    @Published var lockScreenLyricsEnabled: Bool {
+        didSet {
+            UserDefaults.standard.set(lockScreenLyricsEnabled, forKey: Keys.lockScreenLyricsEnabled)
+            NowPlayingManager.shared.refreshLockScreenLyricsState(immediate: true)
+        }
+    }
+
+    /// Which text field carries the lock-screen lyric line.
+    @Published var lockScreenLyricsMode: CarBluetoothLyricsMode {
+        didSet {
+            UserDefaults.standard.set(lockScreenLyricsMode.rawValue, forKey: Keys.lockScreenLyricsMode)
+            NowPlayingManager.shared.refreshLockScreenLyricsState(immediate: true)
+        }
+    }
+
+    /// Draw three lyric lines onto the lock-screen cover artwork. Independent
+    /// of the text-field lyrics and off by default: a static cover is pushed
+    /// once and never redrawn, so the Dynamic Island artwork cannot flicker.
+    @Published var lockScreenCoverLyricsEnabled: Bool {
+        didSet {
+            UserDefaults.standard.set(lockScreenCoverLyricsEnabled, forKey: Keys.lockScreenCoverLyricsEnabled)
+            NowPlayingManager.shared.refreshLockScreenLyricsState(immediate: true)
+        }
+    }
+
+    /// Long-pressing the Dynamic Island area expands the floating player HUD.
+    /// Defaults on for iOS, off elsewhere.
+    @Published var dynamicIslandPullDownEnabled: Bool {
+        didSet { UserDefaults.standard.set(dynamicIslandPullDownEnabled, forKey: Keys.dynamicIslandPullDownEnabled) }
+    }
 
     /// Lock the desktop-lyrics capsule to the horizontal centre of the screen
     /// instead of the free-drag position (#48).
@@ -742,10 +812,39 @@ final class SettingsManager: ObservableObject {
         Keys.legacyAutoMixKeys.forEach(defaults.removeObject(forKey:))
         #if os(iOS)
         keepNowPlayingAwake = defaults.bool(forKey: Keys.keepNowPlayingAwake)
-        mixWithOtherApps = defaults.bool(forKey: Keys.mixWithOtherApps)
+        // Smart coexistence defaults on; the V2 migration flips existing
+        // installs (where the old raw-mixing switch defaulted off) once.
+        if !defaults.bool(forKey: Keys.mixWithOtherAppsMigratedV2) {
+            defaults.set(true, forKey: Keys.mixWithOtherAppsMigratedV2)
+            defaults.set(true, forKey: Keys.mixWithOtherApps)
+            mixWithOtherApps = true
+        } else {
+            mixWithOtherApps = defaults.object(forKey: Keys.mixWithOtherApps) as? Bool ?? true
+        }
         motionCoverEnabled = defaults.bool(forKey: Keys.motionCover)
         shakeToRotate = defaults.bool(forKey: Keys.shakeToRotate)
         #endif
+        lockScreenLyricOffset = (defaults.object(forKey: Keys.lockScreenLyricOffset) as? Double)
+            .flatMap { $0.isFinite ? min(3, max(-2, $0)) : nil }
+        #if os(iOS)
+        lockScreenLyricsEnabled = defaults.object(forKey: Keys.lockScreenLyricsEnabled) as? Bool ?? true
+        // Cover lyrics default off (static cover, no Dynamic Island flicker);
+        // the V2 migration forces that default once on existing installs.
+        if !defaults.bool(forKey: Keys.lockScreenCoverLyricsMigratedV2) {
+            defaults.set(true, forKey: Keys.lockScreenCoverLyricsMigratedV2)
+            defaults.set(false, forKey: Keys.lockScreenCoverLyricsEnabled)
+            lockScreenCoverLyricsEnabled = false
+        } else {
+            lockScreenCoverLyricsEnabled = defaults.object(forKey: Keys.lockScreenCoverLyricsEnabled) as? Bool ?? false
+        }
+        dynamicIslandPullDownEnabled = defaults.object(forKey: Keys.dynamicIslandPullDownEnabled) as? Bool ?? true
+        #else
+        lockScreenLyricsEnabled = defaults.object(forKey: Keys.lockScreenLyricsEnabled) as? Bool ?? false
+        lockScreenCoverLyricsEnabled = defaults.object(forKey: Keys.lockScreenCoverLyricsEnabled) as? Bool ?? false
+        dynamicIslandPullDownEnabled = defaults.object(forKey: Keys.dynamicIslandPullDownEnabled) as? Bool ?? false
+        #endif
+        lockScreenLyricsMode = defaults.string(forKey: Keys.lockScreenLyricsMode)
+            .flatMap(CarBluetoothLyricsMode.init) ?? .artist
         syncLikeToAllSignedInPlatforms = defaults.object(forKey: Keys.syncLikeToAllSignedInPlatforms) as? Bool ?? false
         chorusPreviewModeEnabled = defaults.object(forKey: Keys.chorusPreviewModeEnabled) as? Bool ?? false
         let storedChorusDuration = defaults.object(forKey: Keys.chorusPreviewDurationSeconds) as? Int ?? 30
@@ -784,4 +883,131 @@ final class SettingsManager: ObservableObject {
 extension Notification.Name {
     static let codaLowPowerModeChanged = Notification.Name("coda.lowPowerModeChanged")
     static let codaEnhancedFeaturesChanged = Notification.Name("coda.enhancedFeaturesChanged")
+}
+
+/// Pure policy governing smart audio coexistence with third-party apps (Douyin, Bilibili,
+/// WeChat voice, Safari videos, games) while preserving Lock Screen, Control Center, and
+/// Dynamic Island playback controls.
+enum AudioInterruptionRecoveryPolicy {
+    static let maxImplicitAutoResumeSeconds: TimeInterval = 180
+    static let requiredSilentWatcherTicks: Int = 2
+
+    static func shouldReclaimNowPlaying(
+        smartCoexistence: Bool,
+        hasCurrentTrack: Bool,
+        otherAudioPlaying: Bool,
+        isAudioSessionInterrupted: Bool = false,
+        isAppActive: Bool = true,
+        hasVoiceMicRoute: Bool = false
+    ) -> Bool {
+        guard smartCoexistence,
+              hasCurrentTrack,
+              isAppActive,
+              !otherAudioPlaying,
+              !isAudioSessionInterrupted,
+              !hasVoiceMicRoute else { return false }
+        return true
+    }
+
+    static func shouldAutoResume(
+        smartCoexistence: Bool,
+        wasPlayingBeforeInterruption: Bool,
+        hasShouldResumeOption: Bool,
+        interruptionDuration: TimeInterval,
+        otherAudioPlaying: Bool
+    ) -> Bool {
+        guard wasPlayingBeforeInterruption, !otherAudioPlaying else { return false }
+        if hasShouldResumeOption { return true }
+        guard smartCoexistence else { return false }
+        return interruptionDuration >= 0 && interruptionDuration <= maxImplicitAutoResumeSeconds
+    }
+
+    /// Watcher fallback ONLY recovers when another app was genuinely observed outputting audio
+    /// (`sawOtherAudioActive == true`) and then stopped without sending `.ended`.
+    /// When `sawOtherAudioActive == false` (e.g. WeChat/QQ voice message recording, phone call,
+    /// Siri, dictation where `isOtherAudioPlaying` remains `false`), the watcher MUST stay silent
+    /// so Coda never hijacks or cuts off the user's microphone recording; recovery happens cleanly
+    /// upon `.interruptionNotification(.ended)`.
+    static func shouldTriggerWatcherRecovery(
+        consecutiveSilentTicks: Int,
+        otherAudioPlaying: Bool,
+        smartCoexistence: Bool,
+        sawOtherAudioActive: Bool = true,
+        isAudioSessionInterrupted: Bool = false
+    ) -> Bool {
+        guard smartCoexistence, sawOtherAudioActive, !otherAudioPlaying, !isAudioSessionInterrupted else {
+            return false
+        }
+        return consecutiveSilentTicks >= requiredSilentWatcherTicks
+    }
+}
+
+/// Pure policy preventing Coda from ever stealing or blocking iOS microphone sessions
+/// (WeChat/QQ voice messages, voice-to-text input, system keyboard dictation, phone calls, Siri)
+/// whether music is paused, idle, or playing in the background.
+enum AudioSessionActivationPolicy {
+    enum RouteChangeKind: Equatable {
+        case newDeviceAvailable
+        case oldDeviceUnavailable
+        case categoryChange
+        case override
+        case other
+    }
+
+    /// Reacting to `.categoryChange` or `.override` by calling `setCategory(.playback)` + `setActive(true)`
+    /// immediately hijacks WeChat/QQ/dictation `.playAndRecord` microphone sessions even when Coda is paused.
+    static func shouldReactivateOnRouteChange(
+        kind: RouteChangeKind,
+        isPlaying: Bool,
+        isInterrupted: Bool,
+        hasVoiceMicRoute: Bool
+    ) -> Bool {
+        guard kind == .newDeviceAvailable else { return false }
+        return isPlaying && !isInterrupted && !hasVoiceMicRoute
+    }
+
+    /// Deactivate the iOS audio session cleanly when entering background while not playing
+    /// (unless temporarily paused by headphone ear-detection waiting for automatic ear-in resume).
+    static func shouldDeactivateOnBackground(
+        isPlaying: Bool,
+        hasPendingHeadphoneAutoResume: Bool
+    ) -> Bool {
+        !isPlaying && !hasPendingHeadphoneAutoResume
+    }
+
+    /// Automatic car/Bluetooth metadata refreshes may only re-activate `AVAudioSession` while
+    /// actively playing and uninterrupted; user-initiated refreshes require foreground and no active mic route.
+    static func shouldActivateOnCarRefresh(
+        userInitiated: Bool,
+        isPlaying: Bool,
+        isInterrupted: Bool,
+        isAppActive: Bool,
+        hasVoiceMicRoute: Bool
+    ) -> Bool {
+        guard !isInterrupted, !hasVoiceMicRoute else { return false }
+        if userInitiated {
+            return isAppActive
+        }
+        return isPlaying
+    }
+
+    /// Guard interruption-end resumption against active secondary-audio silence hints or active voice-mic routes.
+    static func shouldResumeAfterInterruptionEnd(
+        smartCoexistence: Bool,
+        wasPlayingBeforeInterruption: Bool,
+        hasShouldResumeOption: Bool,
+        interruptionDuration: TimeInterval,
+        otherAudioPlaying: Bool,
+        secondaryAudioShouldBeSilenced: Bool,
+        hasVoiceMicRoute: Bool
+    ) -> Bool {
+        guard !secondaryAudioShouldBeSilenced, !hasVoiceMicRoute else { return false }
+        return AudioInterruptionRecoveryPolicy.shouldAutoResume(
+            smartCoexistence: smartCoexistence,
+            wasPlayingBeforeInterruption: wasPlayingBeforeInterruption,
+            hasShouldResumeOption: hasShouldResumeOption,
+            interruptionDuration: interruptionDuration,
+            otherAudioPlaying: otherAudioPlaying
+        )
+    }
 }
