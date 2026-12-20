@@ -331,8 +331,10 @@ struct SearchView: View {
     @ObservedObject private var mode = AggregateMode.shared
     @ObservedObject private var history = SearchHistoryStore.shared
     @EnvironmentObject private var account: AccountStore
+    @EnvironmentObject private var player: PlayerService
     @State private var searchText: String = ""
     @State private var searchKeywords: [String] = []
+    @State private var showSongRecognition = false
     @FocusState private var searchFocused: Bool
     @Binding private var focusRequested: Bool
     #if os(iOS)
@@ -375,6 +377,14 @@ struct SearchView: View {
                 guard !Task.isCancelled, keyword == searchText.trimmingCharacters(in: .whitespacesAndNewlines) else { return }
                 searchKeywords = Array(items.filter { $0 != keyword }.prefix(8))
             } catch { }
+        }
+        .sheet(isPresented: $showSongRecognition) {
+            SongRecognitionSheet { recognizedQuery in
+                searchText = recognizedQuery
+                history.record(recognizedQuery)
+                session.setQuery(recognizedQuery)
+            }
+            .environmentObject(player)
         }
     }
 
@@ -423,9 +433,29 @@ struct SearchView: View {
                 .buttonStyle(.pressable)
                 .accessibilityLabel("清除搜索")
             }
+            Button {
+                searchFocused = false
+                showSongRecognition = true
+            } label: {
+                HStack(spacing: 5) {
+                    Image(systemName: "waveform.badge.magnifyingglass")
+                        .font(.system(size: 14, weight: .semibold))
+                    if searchText.isEmpty && !phoneLayout.isEnabled {
+                        Text("听歌识曲")
+                            .font(Theme.Typography.caption.weight(.medium))
+                    }
+                }
+                .foregroundStyle(Theme.accent)
+                .padding(.horizontal, searchText.isEmpty && !phoneLayout.isEnabled ? 10 : 8)
+                .padding(.vertical, 6)
+                .background(Theme.accent.opacity(0.12), in: Capsule())
+            }
+            .buttonStyle(.plain)
+            .help("听歌识曲（麦克风、本机内录或音频/录屏文件）")
+            .accessibilityLabel("听歌识曲")
         }
         .padding(.leading, Theme.Spacing.component)
-        .padding(.trailing, searchText.isEmpty ? 16 : 4)
+        .padding(.trailing, 8)
         .frame(minHeight: 48)
         .background(.primary.opacity(0.06), in: RoundedRectangle(cornerRadius: 12))
         .accessibilityElement(children: .contain)

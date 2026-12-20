@@ -1720,6 +1720,7 @@ struct NowPlayingTrackMoreMenu: View {
     @EnvironmentObject private var account: AccountStore
     @ObservedObject private var mode = AggregateMode.shared
     @State private var showSimilarSongs = false
+    @State private var showSongRecognition = false
 
     #if os(macOS)
     @EnvironmentObject private var settings: SettingsManager
@@ -1730,6 +1731,10 @@ struct NowPlayingTrackMoreMenu: View {
         menu
             .sheet(isPresented: $showSimilarSongs) {
                 SimilarSongsSheet(seedTrack: track)
+                    .environmentObject(player)
+            }
+            .sheet(isPresented: $showSongRecognition) {
+                SongRecognitionSheet()
                     .environmentObject(player)
             }
     }
@@ -1828,6 +1833,14 @@ struct NowPlayingTrackMoreMenu: View {
         } label: {
             Label("查看相似音乐", systemImage: "sparkles")
         }
+        Button {
+            #if os(macOS)
+            showsMorePopover = false
+            #endif
+            showSongRecognition = true
+        } label: {
+            Label("听歌识曲", systemImage: "waveform.badge.magnifyingglass")
+        }
         if track.album.id != 0 {
             let album = track.album
             Button { onOpenDestination?(.album(album.id)) } label: {
@@ -1881,6 +1894,14 @@ struct NowPlayingTrackMoreMenu: View {
             showSimilarSongs = true
         } label: {
             Label("查看相似音乐", systemImage: "sparkles")
+        }
+        Button {
+            #if os(macOS)
+            showsMorePopover = false
+            #endif
+            showSongRecognition = true
+        } label: {
+            Label("听歌识曲", systemImage: "waveform.badge.magnifyingglass")
         }
         TrackDownloadActions(track: track, showsIcons: true)
     }

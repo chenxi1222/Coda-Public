@@ -168,6 +168,8 @@ cat > "$APP_BUNDLE/Contents/Info.plist" <<PLIST
     <key>LSApplicationCategoryType</key><string>public.app-category.music</string>
     <key>LSMinimumSystemVersion</key><string>15.0</string>
     <key>NSHumanReadableCopyright</key><string>© 2026 Coda contributors; based on Kumone © 2026 missuo</string>
+    <key>NSMicrophoneUsageDescription</key><string>Coda 需要使用麦克风进行听歌识曲。</string>
+    <key>NSAudioCaptureUsageDescription</key><string>Coda 需要录制系统音频以实现「听本机声音识曲」，无需外放即可识别电脑上任意应用播放的音乐。</string>
     <key>NSPrincipalClass</key><string>NSApplication</string>
     <key>NSHighResolutionCapable</key><true/>
     <key>NSAppTransportSecurity</key>
