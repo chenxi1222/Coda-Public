@@ -805,7 +805,7 @@ final class DownloadManager: ObservableObject {
             try? await persist()
             guard current(job) else { transport.acknowledge(receipt); return }
             do {
-                let tagMetadata = (checksCustomSource && SettingsManager.shared.embedAudioMetadataOnDownload)
+                let tagMetadata = checksCustomSource
                     ? await prepareTagMetadata(for: job.track, jobID: job.id)
                     : nil
                 try await store.importDownload(
@@ -1399,9 +1399,7 @@ final class DownloadManager: ObservableObject {
         try? await persist()
 
         do {
-            let tagMetadata = SettingsManager.shared.embedAudioMetadataOnDownload
-                ? await prepareTagMetadata(for: track, jobID: job.id)
-                : nil
+            let tagMetadata = await prepareTagMetadata(for: track, jobID: job.id)
             try await store.importDownload(
                 at: tempURL,
                 descriptor: descriptor,

@@ -440,7 +440,6 @@ final class SettingsManager: ObservableObject {
         static let shakeToRotate = "settings.shakeToRotate"
         #endif
         static let gaplessPlaybackEnabled = "settings.gaplessPlaybackEnabled"
-        static let embedAudioMetadataOnDownload = "settings.embedAudioMetadataOnDownload"
         static let motionCoverFallbackBreathingEnabled = "settings.motionCoverFallbackBreathingEnabled"
         static let motionCoverDataSaverEnabled = "settings.motionCoverDataSaverEnabled"
         static let desktopLyricsCentered = "settings.desktopLyricsCentered"
@@ -702,15 +701,6 @@ final class SettingsManager: ObservableObject {
             if gaplessPlaybackEnabled && automixEnabled {
                 automixEnabled = false
             }
-        }
-    }
-
-    /// Automatically writes song title, artist, album, track/disc numbers, and HD cover art
-    /// into downloaded MP3 / FLAC / M4A files.
-    @Published var embedAudioMetadataOnDownload: Bool {
-        didSet {
-            RunLog.setting("写入标签与封面", oldValue, embedAudioMetadataOnDownload)
-            UserDefaults.standard.set(embedAudioMetadataOnDownload, forKey: Keys.embedAudioMetadataOnDownload)
         }
     }
 
@@ -1212,7 +1202,6 @@ final class SettingsManager: ObservableObject {
         let storedAutomix = defaults.object(forKey: Keys.automix) as? Bool ?? false
         automixEnabled = storedAutomix
         gaplessPlaybackEnabled = (defaults.object(forKey: Keys.gaplessPlaybackEnabled) as? Bool ?? false) && !storedAutomix
-        embedAudioMetadataOnDownload = defaults.object(forKey: Keys.embedAudioMetadataOnDownload) as? Bool ?? true
         motionCoverFallbackBreathingEnabled = defaults.object(forKey: Keys.motionCoverFallbackBreathingEnabled) as? Bool ?? true
         let storedEnhanced = defaults.object(forKey: Keys.enhancedFeaturesEnabled) as? Bool ?? true
         enhancedFeaturesEnabled = storedEnhanced

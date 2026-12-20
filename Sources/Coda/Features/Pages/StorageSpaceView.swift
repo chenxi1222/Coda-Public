@@ -87,15 +87,6 @@ struct StorageSpaceSections: View {
                 .disabled(busy || model.clearableCacheBytes == 0)
                 .accessibilityIdentifier("storageClearAllCaches")
 
-                Toggle(isOn: $settings.embedAudioMetadataOnDownload) {
-                    VStack(alignment: .leading, spacing: Theme.Spacing.tight) {
-                        Label("写入标签与封面", systemImage: "tag.fill")
-                        Text("保存 MP3 / FLAC / M4A 时自动写入歌名、歌手、专辑、曲目号与专辑封面，导入其他播放器也能完美显示")
-                            .font(Theme.Typography.caption)
-                            .foregroundStyle(.secondary)
-                    }
-                }
-
                 Toggle(isOn: $settings.enableAudioCache) {
                     Label("歌曲缓存", systemImage: "slider.horizontal.3")
                 }
