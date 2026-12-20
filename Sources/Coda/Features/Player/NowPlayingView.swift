@@ -2081,7 +2081,7 @@ struct NowPlayingTrackMoreMenu: View {
         Divider()
         SleepTimerMenu(player: player)
         #endif
-        if settings.enhancedFeaturesEnabled {
+        if SettingsManager.shared.enhancedFeaturesEnabled {
         Divider()
         Button {
             activeSheet = .similarSongs
@@ -2168,7 +2168,7 @@ struct NowPlayingTrackMoreMenu: View {
             lyricsTimingControls
         }
 
-        if settings.enhancedFeaturesEnabled {
+        if SettingsManager.shared.enhancedFeaturesEnabled {
         Divider()
         Button {
             #if os(macOS)
