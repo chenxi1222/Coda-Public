@@ -1651,7 +1651,7 @@ private struct NowPlayingTrackInfoRow: View {
         textAlignment: TextAlignment
     ) -> some View {
         let spacing = usesPortraitHeaderSizing ? 2 : Theme.Spacing.tight
-        Group {
+        return Group {
             if let track = player.currentTrack {
                 // Overflowing title/artist lines loop in sync at the marquee
                 // cadence (120Hz on ProMotion); short lines stay static.
