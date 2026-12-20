@@ -1590,6 +1590,7 @@ struct NowPlayingTrackMoreMenu: View {
     var onOpenDestination: ((Destination) -> Void)? = nil
     @EnvironmentObject private var account: AccountStore
     @ObservedObject private var mode = AggregateMode.shared
+    @State private var showSimilarSongs = false
 
     #if os(macOS)
     @EnvironmentObject private var settings: SettingsManager
@@ -1598,6 +1599,10 @@ struct NowPlayingTrackMoreMenu: View {
 
     var body: some View {
         menu
+            .sheet(isPresented: $showSimilarSongs) {
+                SimilarSongsSheet(seedTrack: track)
+                    .environmentObject(player)
+            }
     }
 
     @ViewBuilder
@@ -1689,6 +1694,11 @@ struct NowPlayingTrackMoreMenu: View {
         SleepTimerMenu(player: player)
         #endif
         Divider()
+        Button {
+            showSimilarSongs = true
+        } label: {
+            Label("查看相似音乐", systemImage: "sparkles")
+        }
         if track.album.id != 0 {
             let album = track.album
             Button { onOpenDestination?(.album(album.id)) } label: {
@@ -1735,6 +1745,14 @@ struct NowPlayingTrackMoreMenu: View {
         }
 
         Divider()
+        Button {
+            #if os(macOS)
+            showsMorePopover = false
+            #endif
+            showSimilarSongs = true
+        } label: {
+            Label("查看相似音乐", systemImage: "sparkles")
+        }
         TrackDownloadActions(track: track, showsIcons: true)
     }
 

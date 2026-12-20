@@ -329,6 +329,7 @@ struct SearchView: View {
     private var phoneLayout = PhonePageLayout()
     @StateObject private var session: SearchSession
     @ObservedObject private var mode = AggregateMode.shared
+    @ObservedObject private var history = SearchHistoryStore.shared
     @EnvironmentObject private var account: AccountStore
     @State private var searchText: String = ""
     @State private var searchKeywords: [String] = []
@@ -347,6 +348,8 @@ struct SearchView: View {
     var body: some View {
         searchPage
         .onSubmit(of: .search) {
+            let trimmed = searchText.trimmingCharacters(in: .whitespacesAndNewlines)
+            if !trimmed.isEmpty { history.record(trimmed) }
             session.setQuery(searchText)
             #if os(iOS)
             if UIDevice.current.userInterfaceIdiom == .pad, iPadChrome == .legacy {
@@ -467,6 +470,9 @@ struct SearchView: View {
                         .aboveHorizontalScroller()
                 }
                 #endif
+                if searchText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty, !history.entries.isEmpty {
+                    searchHistorySection
+                }
                 if MusicProviderContext.shared.current.supports(.searchSuggestions) {
                     keywordChips
                         .accessibilityElement(children: .contain)
@@ -530,8 +536,72 @@ struct SearchView: View {
     /// session can otherwise keep its own text and swallow the chip tap.
     private func applyKeyword(_ keyword: String) {
         searchFocused = false
+        history.record(keyword)
         searchText = keyword
         session.setQuery(keyword)
+    }
+
+
+    private var searchHistorySection: some View {
+        VStack(alignment: .leading, spacing: Theme.Spacing.small) {
+            HStack {
+                Label("搜索历史", systemImage: "clock.arrow.circlepath")
+                    .font(Theme.Typography.secondary.weight(.semibold))
+                    .foregroundStyle(.secondary)
+                Spacer()
+                Button("清空") {
+                    withAnimation(AppAnimation.quick) { history.clearAll() }
+                }
+                .buttonStyle(.plain)
+                .font(Theme.Typography.caption)
+                .foregroundStyle(.secondary)
+                .accessibilityIdentifier("clearSearchHistoryButton")
+            }
+            .padding(.horizontal, Theme.Layout.contentInset)
+
+            ScenePreservingScrollView(.horizontal, showsIndicators: false) {
+                HStack(spacing: 10) {
+                    ForEach(history.entries) { entry in
+                        HStack(spacing: 4) {
+                            Button {
+                                applyKeyword(entry.query)
+                            } label: {
+                                Text(entry.query)
+                                    .font(Theme.Typography.secondary)
+                                    .lineLimit(1)
+                                    .padding(.leading, 12)
+                                    .padding(.vertical, 7)
+                            }
+                            .buttonStyle(.plain)
+
+                            Button {
+                                withAnimation(AppAnimation.quick) { history.remove(entry.query) }
+                            } label: {
+                                Image(systemName: "xmark")
+                                    .font(.system(size: 10, weight: .semibold))
+                                    .foregroundStyle(.secondary)
+                                    .frame(width: 24, height: 28)
+                                    .contentShape(Rectangle())
+                            }
+                            .buttonStyle(.plain)
+                            .padding(.trailing, 4)
+                            .accessibilityLabel("删除历史 \(entry.query)")
+                        }
+                        .background(.primary.opacity(0.06), in: Capsule())
+                        .contextMenu {
+                            Button(role: .destructive) {
+                                history.remove(entry.query)
+                            } label: {
+                                Label("删除此记录", systemImage: "trash")
+                            }
+                        }
+                    }
+                }
+                .padding(.horizontal, Theme.Layout.contentInset)
+            }
+        }
+        .accessibilityElement(children: .contain)
+        .accessibilityIdentifier("searchHistorySection")
     }
 
     private var scopePicker: some View {

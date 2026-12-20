@@ -162,8 +162,19 @@ struct QueuePanel: View {
 
     var body: some View {
         let upcoming = player.upcomingTracks
+        ScrollViewReader { proxy in
         VStack(spacing: 0) {
-            header(upcomingCount: upcoming.count)
+            header(upcomingCount: upcoming.count, locate: {
+                if let current = player.currentTrack {
+                    TrackLocateCoordinator.shared.pulse(trackID: current.id)
+                    Task { @MainActor in
+                        await Task.yield()
+                        withAnimation(.easeInOut(duration: 0.3)) {
+                            proxy.scrollTo("queue-current-track", anchor: .top)
+                        }
+                    }
+                }
+            })
             Divider().opacity(0.3)
             if let current = player.currentTrack {
                 ScrollView(showsIndicators: false) {
@@ -172,6 +183,8 @@ struct QueuePanel: View {
                             .padding(.bottom, Theme.Spacing.small)
                         sectionLabel("正在播放")
                         QueueRow(track: current, isCurrent: true)
+                            .id("queue-current-track")
+                            .overlay { TrackLocateHighlightOverlay(trackID: current.id) }
 
                         if !upcoming.isEmpty {
                             sectionLabel("即将播放")
@@ -203,9 +216,10 @@ struct QueuePanel: View {
             RoundedRectangle(cornerRadius: Theme.Radius.panel, style: .continuous)
                 .strokeBorder(.primary.opacity(0.06), lineWidth: 0.5)
         )
+        }
     }
 
-    private func header(upcomingCount: Int) -> some View {
+    private func header(upcomingCount: Int, locate: @escaping () -> Void) -> some View {
         HStack {
             Text("播放队列")
                 .font(Theme.Typography.cardTitle)
@@ -213,6 +227,19 @@ struct QueuePanel: View {
                 .font(Theme.Typography.caption)
                 .foregroundStyle(.tertiary)
             Spacer()
+            if player.currentTrack != nil {
+                Button {
+                    locate()
+                } label: {
+                    Image(systemName: "scope")
+                        .font(.system(size: 11, weight: .semibold))
+                        .foregroundStyle(Theme.accent)
+                        .frame(width: 22, height: 22)
+                        .background(Theme.accent.opacity(0.12), in: Circle())
+                }
+                .buttonStyle(.pressable)
+                .accessibilityLabel("定位到当前播放的歌曲")
+            }
             Button {
                 player.activePanel = nil
             } label: {

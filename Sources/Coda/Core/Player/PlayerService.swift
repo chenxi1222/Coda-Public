@@ -690,6 +690,29 @@ final class PlayerService: ObservableObject {
         }
     }
 
+    /// Batch-add tracks to the play-next list, skipping the current track
+    /// and duplicates. Returns how many were actually appended.
+    @discardableResult
+    func addTracksToPlayNext(_ tracks: [Track]) -> Int {
+        let currentID = currentTrack?.id
+        var existingIDs = Set(playNextList.map(\.id))
+        var appended: [Track] = []
+        appended.reserveCapacity(tracks.count)
+        for track in tracks {
+            if track.id == currentID { continue }
+            guard existingIDs.insert(track.id).inserted else { continue }
+            appended.append(track)
+        }
+        guard !appended.isEmpty else { return 0 }
+        playNextList.append(contentsOf: appended)
+        if currentTrack == nil {
+            advanceToNext(userInitiated: true)
+        } else {
+            ToastCenter.shared.show(String(localized: "已将 \(appended.count) 首歌曲加入待播放列表"))
+        }
+        return appended.count
+    }
+
     func togglePlayPause() {
         RunLog.info(.playback, isPlaying ? "点击暂停" : "点击播放 \(currentTrack.map(PlaybackDiagnostics.name) ?? "（无歌曲）")")
         if isLoadingQishuiFeed || fmLoadID != nil {

@@ -813,6 +813,7 @@ private struct AppleMusicLyricRow: View, Equatable {
     let seek: () -> Void
 
     @EnvironmentObject private var settings: SettingsManager
+    @ObservedObject private var lyricFonts = LyricFontLibrary.shared
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @Environment(\.colorSchemeContrast) private var contrast
     @ObservedObject private var blurGate = LyricBlurGate.shared
@@ -851,7 +852,7 @@ private struct AppleMusicLyricRow: View, Equatable {
         // Match iOS Callout and Title 3 at the default text size.
         let size: CGFloat = showsRomanization ? 16 : 20
         #endif
-        return .system(size: size, weight: .bold)
+        return lyricFonts.font(size: size, weight: .bold)
     }
 
     private var annotationColor: Color {

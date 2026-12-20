@@ -21,7 +21,7 @@ enum RecommendationContext {
 
 /// Song rows need playback identity and indicator state, never the playback clock.
 @MainActor
-private final class TrackRowPlaybackState: ObservableObject {
+final class TrackRowPlaybackState: ObservableObject {
     struct Snapshot: Equatable {
         var trackID: Int?
         var isPlaying: Bool
@@ -286,6 +286,7 @@ struct TrackRow: View {
         }
         #endif
         .contextMenu { contextMenuItems }
+        .overlay { TrackLocateHighlightOverlay(trackID: track.id) }
         .onChange(of: track.id) { _ in
             hoveredTrackID = nil
             #if os(iOS)
