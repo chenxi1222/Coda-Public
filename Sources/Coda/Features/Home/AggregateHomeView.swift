@@ -19,7 +19,7 @@ struct AggregateHomeView: View {
         case more = "更多"
         var id: String { rawValue }
 
-        func includes(_ section: AggregateSection) -> Bool {
+        fileprivate func includes(_ section: AggregateSection) -> Bool {
             switch self {
             case .featured:
                 return true

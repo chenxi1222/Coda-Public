@@ -1,4 +1,5 @@
 import AVFoundation
+import CoreMedia
 import CryptoKit
 import Foundation
 
@@ -38,5 +39,81 @@ enum OfflineAudioValidator {
                 throw OfflineAudioError.invalidAudio
             }
         } catch { throw OfflineAudioError.invalidAudio }
+    }
+
+    /// Decoded duration of a complete audio file, or nil when it cannot be
+    /// decoded. Used by cache-to-local conversion to verify the cached file
+    /// before it becomes a download.
+    static func decodedDuration(at url: URL) -> TimeInterval? {
+        if let duration = decodeDurationWithAVAudioFile(url: url), duration.isFinite, duration > 0 {
+            return duration
+        }
+        if let duration = decodeDurationWithAssetReader(url: url), duration.isFinite, duration > 0 {
+            return duration
+        }
+        return nil
+    }
+
+    private static func decodeDurationWithAVAudioFile(url: URL) -> TimeInterval? {
+        guard let audio = try? AVAudioFile(forReading: url),
+              audio.processingFormat.sampleRate > 0,
+              let buffer = AVAudioPCMBuffer(pcmFormat: audio.processingFormat, frameCapacity: 16_384) else {
+            return nil
+        }
+        let maxFrames = Int64(audio.processingFormat.sampleRate * 4 * 3600)
+        var frames: Int64 = 0
+        while frames < maxFrames {
+            do {
+                try audio.read(into: buffer)
+            } catch {
+                break
+            }
+            if buffer.frameLength == 0 { break }
+            frames += Int64(buffer.frameLength)
+        }
+        guard frames > 0 else { return nil }
+        return Double(frames) / audio.processingFormat.sampleRate
+    }
+
+    private static func decodeDurationWithAssetReader(url: URL) -> TimeInterval? {
+        let asset = AVURLAsset(url: url)
+        guard let track = asset.tracks(withMediaType: .audio).first,
+              let reader = try? AVAssetReader(asset: asset) else {
+            return nil
+        }
+        let outputSettings: [String: Any] = [
+            AVFormatIDKey: kAudioFormatLinearPCM,
+            AVLinearPCMBitDepthKey: 16,
+            AVLinearPCMIsFloatKey: false,
+            AVLinearPCMIsBigEndianKey: false,
+            AVLinearPCMIsNonInterleaved: false
+        ]
+        let output = AVAssetReaderTrackOutput(track: track, outputSettings: outputSettings)
+        output.alwaysCopiesSampleData = false
+        guard reader.canAdd(output) else { return nil }
+        reader.add(output)
+        guard reader.startReading() else { return nil }
+
+        var totalSeconds: TimeInterval = 0
+        var sampleCount = 0
+        while reader.status == .reading {
+            guard let sampleBuffer = output.copyNextSampleBuffer() else { break }
+            sampleCount += 1
+            let bufferDuration = CMSampleBufferGetDuration(sampleBuffer)
+            if bufferDuration.isValid, bufferDuration.isNumeric {
+                let seconds = CMTimeGetSeconds(bufferDuration)
+                if seconds.isFinite && seconds > 0 {
+                    totalSeconds += seconds
+                }
+            }
+            CMSampleBufferInvalidate(sampleBuffer)
+        }
+        guard sampleCount > 0 else { return nil }
+        if totalSeconds > 0 {
+            return totalSeconds
+        }
+        guard reader.status == .completed else { return nil }
+        let assetSeconds = CMTimeGetSeconds(asset.duration)
+        return assetSeconds.isFinite && assetSeconds > 0 ? assetSeconds : nil
     }
 }

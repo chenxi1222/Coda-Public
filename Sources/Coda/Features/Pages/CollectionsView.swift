@@ -334,6 +334,10 @@ struct LibrarySectionView: View {
     @State private var isLoading = true
     private var phoneLayout = PhonePageLayout()
 
+    init(section: LibrarySection) {
+        self.section = section
+    }
+
     private var itemCount: Int {
         switch section {
         case .createdPlaylists, .subscribedPlaylists: return playlists.count
