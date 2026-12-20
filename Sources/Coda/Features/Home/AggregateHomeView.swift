@@ -7,6 +7,8 @@ struct AggregateHomeView: View {
     @ObservedObject private var mode = AggregateMode.shared
     @StateObject private var model = AggregateHomeModel.shared
     @ObservedObject private var accounts = MusicAccountManager.shared
+    @EnvironmentObject private var player: PlayerService
+    @State private var showRoamingConfig = false
 
     private var providerKey: String {
         mode.browsingProviders.map { "\($0.rawValue):\(mode.userID(of: $0) ?? "")" }.joined(separator: "|")
@@ -33,7 +35,7 @@ struct AggregateHomeView: View {
                             .equatable()
                             .pageSection(kind: "home-featured", estimatedHeight: 380)
                             .pageHeaderTopPadding(8)
-                        AggregateRoamingBannerCard()
+                        AggregateRoamingBannerCard(showConfigSheet: $showRoamingConfig)
                             .padding(.horizontal, phoneLayout.contentInset)
                             .pageSection(kind: "home-aggregate-roaming", estimatedHeight: 72)
                             .aboveHorizontalScroller()
@@ -52,6 +54,10 @@ struct AggregateHomeView: View {
             .appTabRootTitleLift(pageTopPadding: phoneLayout.contentInset - 8)
             .padding(.bottom, phoneLayout.contentInset - 8)
             .frame(maxWidth: .infinity, alignment: .leading)
+        }
+        .sheet(isPresented: $showRoamingConfig) {
+            AggregateRoamingConfigSheet()
+                .environmentObject(player)
         }
         .environment(\.denseTrackRows, true)
         .background(Theme.LikedMusic.background(colorScheme))

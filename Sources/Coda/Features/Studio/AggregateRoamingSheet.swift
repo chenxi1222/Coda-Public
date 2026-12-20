@@ -9,7 +9,9 @@ struct AggregateRoamingBannerCard: View {
     @ObservedObject private var settings = SettingsManager.shared
     @EnvironmentObject private var player: PlayerService
 
-    @State private var showConfigSheet = false
+    /// Owned by the page root: a sheet hung off this card inside the lazy
+    /// stack flashes closed when the stack rebuilds/recycles the card.
+    @Binding var showConfigSheet: Bool
 
     private var busy: Bool { roaming.isLoading || roaming.isAppending }
 
@@ -153,10 +155,6 @@ struct AggregateRoamingBannerCard: View {
                 RoundedRectangle(cornerRadius: 16, style: .continuous)
                     .stroke(Color.primary.opacity(0.08), lineWidth: 0.75)
             )
-            .sheet(isPresented: $showConfigSheet) {
-                AggregateRoamingConfigSheet()
-                    .environmentObject(player)
-            }
         }
     }
 }

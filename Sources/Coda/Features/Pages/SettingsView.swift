@@ -191,8 +191,15 @@ private extension View {
 
 private struct GeneralSettingsPage: View {
     @EnvironmentObject private var settings: SettingsManager
+    @StateObject private var presentation = GeneralSettingsPresentation()
 
     var body: some View {
+        content
+            .modifier(GeneralSettingsPresenter(presentation: presentation))
+    }
+
+    @ViewBuilder
+    private var content: some View {
         #if os(macOS)
         SettingsPageForm {
             Section("外观") {
@@ -213,8 +220,8 @@ private struct GeneralSettingsPage: View {
                 Text("默认关闭；开启后每次点击红心会在后台自动尝试同步收藏到其他已登录的音乐平台（未登录平台静默跳过）")
             }
             ChorusSettingsSection()
-            AggregateRoamingSettingsSection()
-            AudioStudioSettingsSection()
+            AggregateRoamingSettingsSection(presentation: presentation)
+            AudioStudioSettingsSection(presentation: presentation)
         }
         .settingsPageTitle("外观")
         #else
@@ -230,8 +237,8 @@ private struct GeneralSettingsPage: View {
                 toggle("点喜欢同步收藏到所有已登录平台", detail: "默认关闭；开启后每次点击红心会在后台自动尝试同步收藏到其他已登录的音乐平台（未登录平台静默跳过）", isOn: $settings.syncLikeToAllSignedInPlatforms)
             }
             ChorusSettingsSection()
-            AggregateRoamingSettingsSection()
-            AudioStudioSettingsSection()
+            AggregateRoamingSettingsSection(presentation: presentation)
+            AudioStudioSettingsSection(presentation: presentation)
             if UIDevice.current.userInterfaceIdiom == .phone {
                 Section {
                     toggle("动态封面", detail: "用歌名、歌手与专辑名在 Apple Music 网页匹配动态封面，在播放页大封面中全屏显示", isOn: $settings.motionCoverEnabled)
@@ -268,6 +275,43 @@ private struct GeneralSettingsPage: View {
         .accessibilityHint(detail)
     }
     #endif
+}
+
+
+/// Sheet presenter for the general settings page, attached outside the `Form`.
+/// A `.sheet` hung off a Form `Section` is dropped/flashes closed when iOS
+/// rebuilds the section, so roaming/audio/quick-hub sheets all present from
+/// this single stable ancestor instead (same pattern as the enhanced build).
+@MainActor
+private final class GeneralSettingsPresentation: ObservableObject {
+    enum Sheet: String, Identifiable {
+        case roamingConfig
+        case audioStudio
+        case quickHub
+
+        var id: String { rawValue }
+    }
+
+    @Published var activeSheet: Sheet?
+}
+
+private struct GeneralSettingsPresenter: ViewModifier {
+    @ObservedObject var presentation: GeneralSettingsPresentation
+    @EnvironmentObject private var player: PlayerService
+
+    func body(content: Content) -> some View {
+        content
+            .sheet(item: $presentation.activeSheet) { sheet in
+                switch sheet {
+                case .roamingConfig:
+                    AggregateRoamingConfigSheet().environmentObject(player)
+                case .audioStudio:
+                    AudioStudioSheet().environmentObject(player)
+                case .quickHub:
+                    StudioQuickHubSheet().environmentObject(player)
+                }
+            }
+    }
 }
 
 /// 高潮定位与速听连播设置（移植自增强版，文案与默认值一致）。
@@ -380,9 +424,8 @@ private struct ChorusSettingsSection: View {
 /// 跨平台聚合漫游 2.0 设置（移植自增强版，文案与默认值一致）。
 private struct AggregateRoamingSettingsSection: View {
     @EnvironmentObject private var settings: SettingsManager
-    @EnvironmentObject private var player: PlayerService
     @ObservedObject private var roaming = AggregateRoamingService.shared
-    @State private var showRoamingConfig = false
+    @ObservedObject var presentation: GeneralSettingsPresentation
 
     var body: some View {
         Section {
@@ -398,7 +441,7 @@ private struct AggregateRoamingSettingsSection: View {
 
             if settings.aggregateRoamingEnabled {
                 Button {
-                    showRoamingConfig = true
+                    presentation.activeSheet = .roamingConfig
                 } label: {
                     HStack {
                         Label("配置漫游平台与模式", systemImage: "dot.radiowaves.left.and.right")
@@ -419,18 +462,13 @@ private struct AggregateRoamingSettingsSection: View {
         } header: {
             Text("跨平台聚合漫游")
         }
-        .sheet(isPresented: $showRoamingConfig) {
-            AggregateRoamingConfigSheet().environmentObject(player)
-        }
     }
 }
 
 /// 专业音效与升降调设置（移植自增强版，文案与摘要一致；AI 分轨 / K 歌属后续批次）。
 private struct AudioStudioSettingsSection: View {
-    @EnvironmentObject private var player: PlayerService
     @ObservedObject private var studio = AudioStudioManager.shared
-    @State private var showAudioStudio = false
-    @State private var showQuickHub = false
+    @ObservedObject var presentation: GeneralSettingsPresentation
 
     var body: some View {
         Section {
@@ -445,7 +483,7 @@ private struct AudioStudioSettingsSection: View {
             .tint(Theme.accent)
 
             Button {
-                showAudioStudio = true
+                presentation.activeSheet = .audioStudio
             } label: {
                 HStack {
                     Label("音效均衡器与专业调节", systemImage: "slider.horizontal.3")
@@ -463,7 +501,7 @@ private struct AudioStudioSettingsSection: View {
             .buttonStyle(.plain)
 
             Button {
-                showQuickHub = true
+                presentation.activeSheet = .quickHub
             } label: {
                 HStack {
                     Label("快捷插件面板", systemImage: "puzzlepiece.extension.fill")
@@ -483,12 +521,6 @@ private struct AudioStudioSettingsSection: View {
             Label("专业音效与升降调", systemImage: "slider.vertical.3")
         } footer: {
             Text("38 套音效预设与 10 段均衡器、空间声场、环境混响、设备声学优化，以及升降调、变速与 A-B 段落循环，均在「音效均衡器与专业调节」中设置。")
-        }
-        .sheet(isPresented: $showAudioStudio) {
-            AudioStudioSheet().environmentObject(player)
-        }
-        .sheet(isPresented: $showQuickHub) {
-            StudioQuickHubSheet().environmentObject(player)
         }
     }
 }

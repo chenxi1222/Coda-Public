@@ -1719,10 +1719,19 @@ struct NowPlayingTrackMoreMenu: View {
     var onOpenDestination: ((Destination) -> Void)? = nil
     @EnvironmentObject private var account: AccountStore
     @ObservedObject private var mode = AggregateMode.shared
-    @State private var showSimilarSongs = false
-    @State private var showSongRecognition = false
-    @State private var showAudioStudio = false
-    @State private var showQuickHub = false
+    @State private var activeSheet: MoreMenuSheet?
+
+    /// One presentation slot for every menu destination: several chained
+    /// `.sheet(isPresented:)` modifiers on the same view compete, and the
+    /// later ones flash open then immediately close.
+    private enum MoreMenuSheet: String, Identifiable {
+        case similarSongs
+        case songRecognition
+        case audioStudio
+        case quickHub
+
+        var id: String { rawValue }
+    }
 
     #if os(macOS)
     @EnvironmentObject private var settings: SettingsManager
@@ -1731,21 +1740,21 @@ struct NowPlayingTrackMoreMenu: View {
 
     var body: some View {
         menu
-            .sheet(isPresented: $showSimilarSongs) {
-                SimilarSongsSheet(seedTrack: track)
-                    .environmentObject(player)
-            }
-            .sheet(isPresented: $showSongRecognition) {
-                SongRecognitionSheet()
-                    .environmentObject(player)
-            }
-            .sheet(isPresented: $showAudioStudio) {
-                AudioStudioSheet(initialTab: .effects)
-                    .environmentObject(player)
-            }
-            .sheet(isPresented: $showQuickHub) {
-                StudioQuickHubSheet()
-                    .environmentObject(player)
+            .sheet(item: $activeSheet) { sheet in
+                switch sheet {
+                case .similarSongs:
+                    SimilarSongsSheet(seedTrack: track)
+                        .environmentObject(player)
+                case .songRecognition:
+                    SongRecognitionSheet()
+                        .environmentObject(player)
+                case .audioStudio:
+                    AudioStudioSheet(initialTab: .effects)
+                        .environmentObject(player)
+                case .quickHub:
+                    StudioQuickHubSheet()
+                        .environmentObject(player)
+                }
             }
     }
 
@@ -1839,7 +1848,7 @@ struct NowPlayingTrackMoreMenu: View {
         #endif
         Divider()
         Button {
-            showSimilarSongs = true
+            activeSheet = .similarSongs
         } label: {
             Label("查看相似音乐", systemImage: "sparkles")
         }
@@ -1847,7 +1856,7 @@ struct NowPlayingTrackMoreMenu: View {
             #if os(macOS)
             showsMorePopover = false
             #endif
-            showSongRecognition = true
+            activeSheet = .songRecognition
         } label: {
             Label("听歌识曲", systemImage: "waveform.badge.magnifyingglass")
         }
@@ -1855,7 +1864,7 @@ struct NowPlayingTrackMoreMenu: View {
             #if os(macOS)
             showsMorePopover = false
             #endif
-            showAudioStudio = true
+            activeSheet = .audioStudio
         } label: {
             Label("专业音效与均衡器", systemImage: "slider.vertical.3")
         }
@@ -1863,7 +1872,7 @@ struct NowPlayingTrackMoreMenu: View {
             #if os(macOS)
             showsMorePopover = false
             #endif
-            showQuickHub = true
+            activeSheet = .quickHub
         } label: {
             Label("快捷插件面板", systemImage: "puzzlepiece.extension.fill")
         }
@@ -1917,7 +1926,7 @@ struct NowPlayingTrackMoreMenu: View {
             #if os(macOS)
             showsMorePopover = false
             #endif
-            showSimilarSongs = true
+            activeSheet = .similarSongs
         } label: {
             Label("查看相似音乐", systemImage: "sparkles")
         }
@@ -1925,7 +1934,7 @@ struct NowPlayingTrackMoreMenu: View {
             #if os(macOS)
             showsMorePopover = false
             #endif
-            showSongRecognition = true
+            activeSheet = .songRecognition
         } label: {
             Label("听歌识曲", systemImage: "waveform.badge.magnifyingglass")
         }
@@ -1933,7 +1942,7 @@ struct NowPlayingTrackMoreMenu: View {
             #if os(macOS)
             showsMorePopover = false
             #endif
-            showAudioStudio = true
+            activeSheet = .audioStudio
         } label: {
             Label("专业音效与均衡器", systemImage: "slider.vertical.3")
         }
@@ -1941,7 +1950,7 @@ struct NowPlayingTrackMoreMenu: View {
             #if os(macOS)
             showsMorePopover = false
             #endif
-            showQuickHub = true
+            activeSheet = .quickHub
         } label: {
             Label("快捷插件面板", systemImage: "puzzlepiece.extension.fill")
         }
