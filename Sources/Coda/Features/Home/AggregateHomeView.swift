@@ -666,6 +666,10 @@ struct AggregatePageView: View {
     private var phoneLayout = PhonePageLayout()
     @ObservedObject private var model = AggregateHomeModel.shared
 
+    init(page: AggregatePage) {
+        self.page = page
+    }
+
     private var home: AggregateProviderHome? { model.home(of: page.provider) }
 
     private var songs: [Track]? {
