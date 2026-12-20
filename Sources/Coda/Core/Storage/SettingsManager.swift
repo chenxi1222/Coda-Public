@@ -202,6 +202,25 @@ enum PlaybackQualityLevel: String, CaseIterable, Identifiable, Sendable {
     }
 }
 
+/// Visual style of the chorus highlight overlay on the Now Playing progress scrubber.
+enum ChorusHighlightStyle: String, CaseIterable, Identifiable, Sendable {
+    case classicRed
+    case subtleGray
+    case startMarkerOnly
+    case hidden
+
+    var id: String { rawValue }
+
+    var title: String {
+        switch self {
+        case .classicRed: return "经典红（高亮区间 + 起跳点）"
+        case .subtleGray: return "低调灰白（半透明区间 + 白点）"
+        case .startMarkerOnly: return "仅起跳点（极简小白点）"
+        case .hidden: return "隐藏高潮进度标记"
+        }
+    }
+}
+
 @MainActor
 final class SettingsManager: ObservableObject {
     static let shared = SettingsManager()
@@ -249,6 +268,10 @@ final class SettingsManager: ObservableObject {
         static let audioCacheSizeMB = "settings.audioCacheSizeMB"
         static let audioCacheAutomatic = "settings.audioCacheAutomatic"
         static let syncLikeToAllSignedInPlatforms = "settings.syncLikeToAllSignedInPlatforms"
+        static let chorusPreviewModeEnabled = "settings.chorusPreviewModeEnabled"
+        static let chorusPreviewDurationSeconds = "settings.chorusPreviewDurationSeconds"
+        static let chorusPreviewScope = "settings.chorusPreviewScope"
+        static let chorusHighlightStyle = "settings.chorusHighlightStyle"
     }
 
     /// The tier the current network asks for. Set by the network's slider;
@@ -486,6 +509,52 @@ final class SettingsManager: ObservableObject {
         didSet { RunLog.setting("点喜欢同步到所有已登录平台", oldValue, syncLikeToAllSignedInPlatforms); UserDefaults.standard.set(syncLikeToAllSignedInPlatforms, forKey: Keys.syncLikeToAllSignedInPlatforms) }
     }
 
+    // MARK: - 音乐高潮速听连播模式
+
+    nonisolated static let chorusPreviewDurationRange = 10...180
+    nonisolated static let chorusPreviewDurationPresets = [15, 30, 45, 60, 90]
+
+    nonisolated static func normalizedChorusPreviewDurationSeconds(_ value: Int) -> Int {
+        min(max(value, chorusPreviewDurationRange.lowerBound), chorusPreviewDurationRange.upperBound)
+    }
+
+    /// When enabled, tracks automatically jump straight to their chorus / climax and auto-advance
+    /// to the next song's chorus once `chorusPreviewDurationSeconds` elapses.
+    @Published var chorusPreviewModeEnabled: Bool {
+        didSet {
+            RunLog.setting("高潮速听连播模式", oldValue, chorusPreviewModeEnabled)
+            UserDefaults.standard.set(chorusPreviewModeEnabled, forKey: Keys.chorusPreviewModeEnabled)
+        }
+    }
+
+    /// Custom duration (in seconds, 10...180) to listen to each song's chorus before auto-skipping.
+    @Published var chorusPreviewDurationSeconds: Int {
+        didSet {
+            let clamped = Self.normalizedChorusPreviewDurationSeconds(chorusPreviewDurationSeconds)
+            if clamped != chorusPreviewDurationSeconds {
+                chorusPreviewDurationSeconds = clamped
+                return
+            }
+            RunLog.setting("高潮速听时长（秒）", oldValue, chorusPreviewDurationSeconds)
+            UserDefaults.standard.set(chorusPreviewDurationSeconds, forKey: Keys.chorusPreviewDurationSeconds)
+        }
+    }
+
+    /// Scope raw value: `"all"` (everywhere) or `"recommendationsOnly"` (Recommendations / Explore / FM).
+    @Published var chorusPreviewScopeRaw: String {
+        didSet {
+            RunLog.setting("高潮速听生效范围", oldValue, chorusPreviewScopeRaw)
+            UserDefaults.standard.set(chorusPreviewScopeRaw, forKey: Keys.chorusPreviewScope)
+        }
+    }
+
+    /// Progress bar chorus highlight visual style.
+    @Published var chorusHighlightStyle: ChorusHighlightStyle {
+        didSet {
+            UserDefaults.standard.set(chorusHighlightStyle.rawValue, forKey: Keys.chorusHighlightStyle)
+        }
+    }
+
     /// Whether Mac and iPad wide windows present supported library/song pages in Cover Flow.
     /// Defaults to true and persists across launches; iPhone landscape always shows Cover Flow.
     @Published var wideCoverFlowEnabled: Bool {
@@ -561,6 +630,11 @@ final class SettingsManager: ObservableObject {
         shakeToRotate = defaults.bool(forKey: Keys.shakeToRotate)
         #endif
         syncLikeToAllSignedInPlatforms = defaults.object(forKey: Keys.syncLikeToAllSignedInPlatforms) as? Bool ?? false
+        chorusPreviewModeEnabled = defaults.object(forKey: Keys.chorusPreviewModeEnabled) as? Bool ?? false
+        let storedChorusDuration = defaults.object(forKey: Keys.chorusPreviewDurationSeconds) as? Int ?? 30
+        chorusPreviewDurationSeconds = Self.normalizedChorusPreviewDurationSeconds(storedChorusDuration)
+        chorusPreviewScopeRaw = defaults.string(forKey: Keys.chorusPreviewScope) ?? "all"
+        chorusHighlightStyle = defaults.string(forKey: Keys.chorusHighlightStyle).flatMap(ChorusHighlightStyle.init) ?? .classicRed
         desktopLyricsCentered = defaults.object(forKey: Keys.desktopLyricsCentered) as? Bool ?? false
         wideCoverFlowEnabled = defaults.object(forKey: Keys.wideCoverFlowEnabled) as? Bool ?? true
         defaults.set(false, forKey: Keys.mainWindowAmbientBackground)

@@ -878,6 +878,7 @@ struct NowPlayingView: View {
                 .layoutPriority(-1)
             Spacer(minLength: 12)
             HStack(spacing: Theme.Spacing.small) {
+                ChorusJumpButton()
                 iPadPanelButton("text.bubble", label: "歌曲评论", selected: iPadPanel == .comments && playlistTrack == nil) {
                     if let track = player.currentTrack, iPadComments?.trackID != track.id {
                         iPadComments = SongCommentsStore(track: track)
@@ -1137,6 +1138,7 @@ struct NowPlayingView: View {
 
     private func playbackPanelButtons(singleColumn: Bool = false) -> some View {
         HStack(spacing: Theme.Spacing.small) {
+                ChorusJumpButton()
                 iPadPanelButton("text.bubble", label: "歌曲评论", selected: iPadPanel == .comments && playlistTrack == nil) {
                     if let track = player.currentTrack, iPadComments?.trackID != track.id {
                         iPadComments = SongCommentsStore(track: track)
@@ -2041,6 +2043,7 @@ struct NowPlayingScrubber: View {
     var alignsWithTrackSummary = false
     @EnvironmentObject private var player: PlayerService
     @ObservedObject private var clock = PlayerService.shared.clock
+    @ObservedObject private var chorusLocator = ChorusLocatorService.shared
     @ObservedObject private var windowVisibility = MainWindowVisibility.shared
     @Environment(\.scenePhase) private var scenePhase
 
@@ -2118,7 +2121,10 @@ struct NowPlayingScrubber: View {
     }
 
     private func scrubber(fraction: Double, elapsed: TimeInterval, size: CGSize) -> some View {
-        VStack(spacing: 5) {
+        let chorusRange = chorusLocator
+            .segment(for: player.currentTrack?.id)?
+            .fractionRange(duration: player.duration)
+        return VStack(spacing: 5) {
             PlayerSlider(fraction: fraction, fillColor: tint,
                          trackColor: tint.opacity(NowPlayingSliderStyle.trackOpacity),
                          trackHeight: trackHeight, onChanged: { value in
@@ -2146,6 +2152,39 @@ struct NowPlayingScrubber: View {
                 cancelScrubbing()
                 cancelledDuringGesture = false
             })
+            .overlay {
+                let chorusStyle = SettingsManager.shared.chorusHighlightStyle
+                if let chorusRange, chorusStyle != .hidden {
+                    GeometryReader { barGeo in
+                        let w = max(1, barGeo.size.width)
+                        let startX = w * chorusRange.lowerBound
+                        let spanW = max(6, w * (chorusRange.upperBound - chorusRange.lowerBound))
+                        let midY = barGeo.size.height * 0.5
+                        let spanColor: Color = chorusStyle == .classicRed
+                            ? Theme.accent.opacity(0.65)
+                            : Color.white.opacity(0.36)
+                        let dotStroke: Color = chorusStyle == .classicRed
+                            ? Theme.accent
+                            : Color.white.opacity(0.8)
+                        ZStack(alignment: .topLeading) {
+                            if chorusStyle != .startMarkerOnly {
+                                Capsule()
+                                    .fill(spanColor)
+                                    .frame(width: spanW, height: max(3, trackHeight))
+                                    .position(x: startX + spanW * 0.5, y: midY)
+                            }
+
+                            Circle()
+                                .fill(Color.white)
+                                .frame(width: max(6.5, trackHeight + 2), height: max(6.5, trackHeight + 2))
+                                .overlay(Circle().stroke(dotStroke, lineWidth: 1.5))
+                                .shadow(color: dotStroke.opacity(0.75), radius: 3)
+                                .position(x: startX, y: midY)
+                        }
+                    }
+                    .allowsHitTesting(false)
+                }
+            }
             .frame(height: 24)
             // The dock title is centered 9.5pt above the summary's midpoint.
             .offset(y: alignsWithTrackSummary ? -(16 + 3) / 2 : 0)
@@ -2199,6 +2238,72 @@ struct NowPlayingScrubber: View {
     }
 
 
+}
+
+/// One-tap Chorus / Climax jump button + live Chorus Preview countdown matching the
+/// native toolbar chrome. On iOS, short-tapping jumps to the chorus and long-pressing
+/// opens the native dropdown menu list; on macOS, clicking jumps to the chorus and
+/// right-clicking opens the same context menu.
+private struct ChorusJumpButton: View {
+    @EnvironmentObject private var player: PlayerService
+    @ObservedObject private var chorusLocator = ChorusLocatorService.shared
+    @ObservedObject private var settings = SettingsManager.shared
+
+    var body: some View {
+        let chorus = chorusLocator.segment(for: player.currentTrack?.id)
+        let inChorus = chorus?.contains(player.livePlaybackTime) ?? false
+        let previewActive = chorusLocator.isPreviewCountdownActive
+        let previewOn = settings.chorusPreviewModeEnabled
+        let enabled = player.currentTrack != nil && player.duration > 10
+
+        let flameLabel = HStack(spacing: 4) {
+            Image(systemName: "flame.fill")
+                .font(.system(size: previewActive ? 13 : 16, weight: .semibold))
+            if previewActive, let rem = chorusLocator.previewRemainingSeconds {
+                Text("\(rem)s")
+                    .font(.caption2.weight(.bold).monospacedDigit())
+            }
+        }
+        .fixedSize(horizontal: true, vertical: false)
+        .foregroundStyle((inChorus || previewActive) ? .white : (previewOn ? Theme.accent : .white.opacity(enabled ? 0.82 : 0.35)))
+        .padding(.horizontal, previewActive ? 8 : 0)
+        .frame(minWidth: 34, minHeight: 34)
+        .background(
+            (inChorus || previewActive) ? Theme.accent.opacity(0.88) : (previewOn ? Theme.accent.opacity(0.22) : Color.clear),
+            in: RoundedRectangle(cornerRadius: 8, style: .continuous)
+        )
+        .contentShape(RoundedRectangle(cornerRadius: 8, style: .continuous))
+
+        return Group {
+            #if os(iOS)
+            Menu {
+                ChorusQuickMenuItems(player: player)
+            } label: {
+                flameLabel
+            } primaryAction: {
+                chorusLocator.jumpToChorus(in: player)
+            }
+            .menuOrder(.fixed)
+            #else
+            Button {
+                chorusLocator.jumpToChorus(in: player)
+            } label: {
+                flameLabel
+            }
+            .buttonStyle(.pressable)
+            .contextMenu {
+                ChorusQuickMenuItems(player: player)
+            }
+            #endif
+        }
+        .disabled(!enabled)
+        .help(
+            previewActive
+                ? "高潮速听连播中（点击重跳高潮，右键/长按可切完整版或调时长）"
+                : (chorus.map { "一键直达高潮 \($0.formattedStart)（\($0.source.rawValue)，右键/长按开高潮连播）" } ?? "一键直达音乐高潮")
+        )
+        .accessibilityLabel(chorus.map { "一键直达高潮 \($0.formattedStart)，长按打开高潮速听菜单" } ?? "一键直达音乐高潮，长按打开高潮速听菜单")
+    }
 }
 
 // MARK: - Mini lyrics (compact now-playing)

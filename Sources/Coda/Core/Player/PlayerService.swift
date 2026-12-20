@@ -245,6 +245,8 @@ final class PlayerService: ObservableObject {
     }
 
     @Published private(set) var isFMMode = false
+    /// Whether the active queue originated from Recommendations / Daily / FM / Explore / Radar.
+    @Published private(set) var isRecommendationPlayback = false
     /// The QQ listening mode FM is playing; nil is the regular FM feed.
     @Published private(set) var qqFMSceneID: String?
     @Published private(set) var fmUpcoming: [Track] = []
@@ -625,6 +627,7 @@ final class PlayerService: ObservableObject {
         tracks.forEach { PlatformCatalogStore.shared.restore($0) }
         if let context { recordRecent(context) }
         isFMMode = false
+        isRecommendationPlayback = Self.inferRecommendationSource(source: source, context: context)
         queue = tracks
         self.source = source
         playNextList.removeAll()
@@ -764,6 +767,30 @@ final class PlayerService: ObservableObject {
         advanceToNext(userInitiated: true)
     }
 
+    /// Auto-advances to the next track when a Chorus Preview snippet completes.
+    func advanceFromChorusPreview() {
+        guard isPlaying else { return }
+        if sleepTimer.consumeEndOfCurrentTrack() {
+            pause()
+            return
+        }
+        RunLog.info(.playback, "高潮速听片段播完，自动切下一首（当前 \(currentTrack?.id ?? 0)）")
+        advanceToNext(userInitiated: false)
+    }
+
+    func markRecommendationPlayback(_ active: Bool) {
+        isRecommendationPlayback = active
+    }
+
+    private static func inferRecommendationSource(source: PlaySource, context: PlayContext?) -> Bool {
+        if case .daily = source { return true }
+        if case .qishuiFeed = source { return true }
+        if let kind = context?.kind, kind == .daily || kind == .fm || kind == .heartbeat {
+            return true
+        }
+        return false
+    }
+
     func previous() {
         RunLog.info(.playback, "上一首（当前 \(currentTrack?.id ?? 0)）")
         guard let idx = PlaybackAdvancePlan.previousIndex(
@@ -827,6 +854,7 @@ final class PlayerService: ObservableObject {
         localHistory.discontinuity()
         for reporter in platformReporters { reporter.willSeek(position: engine.currentPlaybackTime ?? progress) }
         let target = min(max(0, seconds), duration > 0 ? duration : max(0, seconds))
+        ChorusLocatorService.shared.onUserManualSeek(to: target)
         zzTrace("seek target=\(target) item=\(engine.itemID != nil) state=\(engine.state) progress=\(progress)")
         progress = target
         guard let itemID = engine.itemID else {
@@ -1439,6 +1467,7 @@ final class PlayerService: ObservableObject {
         qishuiFeedDrained = false
         recordRecent(.fm)
         isFMMode = true
+        isRecommendationPlayback = true
         shuffleEnabled = false
         repeatMode = .off
         queue = []
@@ -1634,6 +1663,7 @@ final class PlayerService: ObservableObject {
             consecutiveFailures = 0
         }
 
+        ChorusLocatorService.shared.onTrackWillStart(track: track)
         NowPlayingManager.shared.updateMetadata(for: track, duration: track.duration)
         persistState()
 
@@ -2043,6 +2073,7 @@ final class PlayerService: ObservableObject {
             updateLyricsCursor(at: progress)
             lyricsCursor.seekRevision &+= 1
             if isPlaying { scrobbleStartIfNeeded() }
+            ChorusLocatorService.shared.onAudioReady(track: track, duration: duration, resumeAt: initialPosition, in: self)
             zzTrace("install loaded t=\(String(describing: engine.currentPlaybackTime)) progress=\(progress)")
         }
         return loaded ? .loaded : .failed
@@ -2634,6 +2665,7 @@ final class PlayerService: ObservableObject {
         updateLyricsCursor(at: progress)
         lyricsCursor.seekRevision &+= 1
         if isPlaying { scrobbleStartIfNeeded() }
+        ChorusLocatorService.shared.onAudioReady(track: track, duration: duration, resumeAt: 0, in: self)
         persistState()
         Task { await loadLyrics(for: track, generation: generation) }
         scheduleUpdatePrefetch()

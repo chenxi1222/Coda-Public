@@ -212,6 +212,7 @@ private struct GeneralSettingsPage: View {
             } footer: {
                 Text("默认关闭；开启后每次点击红心会在后台自动尝试同步收藏到其他已登录的音乐平台（未登录平台静默跳过）")
             }
+            ChorusSettingsSection()
         }
         .settingsPageTitle("外观")
         #else
@@ -226,6 +227,7 @@ private struct GeneralSettingsPage: View {
                 }
                 toggle("点喜欢同步收藏到所有已登录平台", detail: "默认关闭；开启后每次点击红心会在后台自动尝试同步收藏到其他已登录的音乐平台（未登录平台静默跳过）", isOn: $settings.syncLikeToAllSignedInPlatforms)
             }
+            ChorusSettingsSection()
             if UIDevice.current.userInterfaceIdiom == .phone {
                 Section {
                     toggle("动态封面", detail: "用歌名、歌手与专辑名在 Apple Music 网页匹配动态封面，在播放页大封面中全屏显示", isOn: $settings.motionCoverEnabled)
@@ -262,6 +264,113 @@ private struct GeneralSettingsPage: View {
         .accessibilityHint(detail)
     }
     #endif
+}
+
+/// 高潮定位与速听连播设置（移植自增强版，文案与默认值一致）。
+private struct ChorusSettingsSection: View {
+    @EnvironmentObject private var settings: SettingsManager
+
+    var body: some View {
+        let scopeBinding = Binding<ChorusPreviewScope>(
+            get: { ChorusPreviewScope(rawValue: settings.chorusPreviewScopeRaw) ?? .all },
+            set: { settings.chorusPreviewScopeRaw = $0.rawValue }
+        )
+        let durationDoubleBinding = Binding<Double>(
+            get: { Double(settings.chorusPreviewDurationSeconds) },
+            set: { settings.chorusPreviewDurationSeconds = Int($0.rounded()) }
+        )
+
+        return Section {
+            Toggle(isOn: $settings.chorusPreviewModeEnabled) {
+                VStack(alignment: .leading, spacing: 3) {
+                    Text("开启高潮速听连播模式")
+                    Text("切歌或听推荐时直接跳到歌曲高潮段落，播满设定时长后自动切到下一首歌的高潮继续播放")
+                        .font(Theme.Typography.caption)
+                        .foregroundStyle(.secondary)
+                }
+            }
+            .tint(Theme.accent)
+
+            Picker("生效范围", selection: scopeBinding) {
+                ForEach(ChorusPreviewScope.allCases) { scope in
+                    Text(scope.title).tag(scope)
+                }
+            }
+
+            VStack(alignment: .leading, spacing: 10) {
+                HStack {
+                    Text("自定义高潮播放时长")
+                    Spacer()
+                    Text("\(settings.chorusPreviewDurationSeconds) 秒")
+                        .font(.subheadline.weight(.semibold).monospacedDigit())
+                        .foregroundStyle(Theme.accent)
+                }
+
+                HStack(spacing: 8) {
+                    ForEach(SettingsManager.chorusPreviewDurationPresets, id: \.self) { sec in
+                        let selected = settings.chorusPreviewDurationSeconds == sec
+                        Button {
+                            settings.chorusPreviewDurationSeconds = sec
+                        } label: {
+                            Text(sec == 60 ? "1 分钟" : "\(sec) 秒")
+                                .font(.caption.weight(.semibold).monospacedDigit())
+                                .foregroundStyle(selected ? .white : .primary)
+                                .frame(maxWidth: .infinity)
+                                .padding(.vertical, 7)
+                                .background(
+                                    selected ? Theme.accent : Color.primary.opacity(0.08),
+                                    in: RoundedRectangle(cornerRadius: 9, style: .continuous)
+                                )
+                        }
+                        .buttonStyle(.plain)
+                    }
+                }
+
+                HStack(spacing: 12) {
+                    Text("10s")
+                        .font(.caption2.monospacedDigit())
+                        .foregroundStyle(.secondary)
+                    Slider(value: durationDoubleBinding, in: 10...180, step: 5)
+                        .tint(Theme.accent)
+                    Text("180s")
+                        .font(.caption2.monospacedDigit())
+                        .foregroundStyle(.secondary)
+                }
+
+                Stepper(
+                    "微调时长（每次 ±5 秒）",
+                    value: $settings.chorusPreviewDurationSeconds,
+                    in: SettingsManager.chorusPreviewDurationRange,
+                    step: 5
+                )
+                .font(Theme.Typography.caption)
+            }
+            .padding(.vertical, 2)
+
+            Picker("高潮区间进度条样式", selection: $settings.chorusHighlightStyle) {
+                ForEach(ChorusHighlightStyle.allCases) { style in
+                    Text(style.title).tag(style)
+                }
+            }
+
+            VStack(alignment: .leading, spacing: 6) {
+                Label("播放页「🔥 火苗」快捷手势说明", systemImage: "hand.tap.fill")
+                    .font(.subheadline.weight(.semibold))
+                    .foregroundStyle(Theme.accent)
+                VStack(alignment: .leading, spacing: 4) {
+                    Text("• 轻点 🔥 火苗：一键直达当前歌曲高潮段落")
+                    Text("• 手机长按 / 电脑右键 🔥 火苗：直接弹出快捷列表，可一键开关「高潮速听连播」、切换「本首听完整版」，或快速切换 15 秒 / 30 秒 / 45 秒 / 1 分钟 / 90 秒连播时长")
+                }
+                .font(Theme.Typography.caption)
+                .foregroundStyle(.secondary)
+            }
+            .padding(.vertical, 4)
+        } header: {
+            Label("音乐高潮速听连播", systemImage: "flame.fill")
+        } footer: {
+            Text("\(scopeBinding.wrappedValue.subtitle)。速听中途如果听中某首歌，把进度条拖离高潮段或长按/右键 🔥 火苗点「本首听完整版」即可安心听完这首，切下一首自动恢复高潮速听。")
+        }
+    }
 }
 
 private struct AutoMixSettingsPage: View {
