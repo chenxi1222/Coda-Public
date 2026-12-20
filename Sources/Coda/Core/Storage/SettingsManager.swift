@@ -709,7 +709,7 @@ final class SettingsManager: ObservableObject {
     /// into downloaded MP3 / FLAC / M4A files.
     @Published var embedAudioMetadataOnDownload: Bool {
         didSet {
-            RunLog.setting("下载自动写入标签与封面", oldValue, embedAudioMetadataOnDownload)
+            RunLog.setting("写入标签与封面", oldValue, embedAudioMetadataOnDownload)
             UserDefaults.standard.set(embedAudioMetadataOnDownload, forKey: Keys.embedAudioMetadataOnDownload)
         }
     }

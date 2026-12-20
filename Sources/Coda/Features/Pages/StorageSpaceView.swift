@@ -89,8 +89,8 @@ struct StorageSpaceSections: View {
 
                 Toggle(isOn: $settings.embedAudioMetadataOnDownload) {
                     VStack(alignment: .leading, spacing: Theme.Spacing.tight) {
-                        Label("下载自动写入标签与高清封面", systemImage: "tag.fill")
-                        Text("保存 MP3 / FLAC / M4A 时自动写入歌名、歌手、专辑、曲目号与高清专辑封面，导入其他播放器也能完美显示")
+                        Label("写入标签与封面", systemImage: "tag.fill")
+                        Text("保存 MP3 / FLAC / M4A 时自动写入歌名、歌手、专辑、曲目号与专辑封面，导入其他播放器也能完美显示")
                             .font(Theme.Typography.caption)
                             .foregroundStyle(.secondary)
                     }
