@@ -21,7 +21,6 @@ struct LyricText: View {
     var coreTextLayout = false
 
     @EnvironmentObject private var settings: SettingsManager
-    @ObservedObject private var lyricFonts = LyricFontLibrary.shared
 
     var body: some View {
         if settings.lyricsAnnotation == .furigana, let furigana = line.furigana {
@@ -91,7 +90,7 @@ struct LyricText: View {
             .accessibilityRepresentation { Text(line.text.isEmpty ? "♪" : line.text) }
         } else {
             Text(line.text.isEmpty ? "♪" : line.text)
-                .font(lyricFonts.font(size: size, weight: weight, rounded: rounded))
+                .font(.system(size: size, weight: weight, design: rounded ? .rounded : .default))
                 .foregroundStyle(color)
         }
     }
