@@ -40,6 +40,8 @@ struct MusicAccountsSection: View {
     @State private var dragging: String?
     /// The card's index when the current drag began.
     @State private var dragStart: Int?
+    /// 账号管理折叠状态，持久化与音乐库分区收起展开一致；默认展开保持现状。
+    @AppStorage("settings.accountsCollapsed") private var isCollapsed = false
 
     /// One card plus the gap below it: how far a drag moves a card one place.
     private static let rowStep: CGFloat = 70
@@ -48,7 +50,7 @@ struct MusicAccountsSection: View {
         cardsSection
         // The actions get their own grouped block, so it has rounded corners on
         // every side instead of starting flush under the last card.
-        if !isReordering || manager.isSwitching { actionsSection }
+        if !isCollapsed && (!isReordering || manager.isSwitching) { actionsSection }
     }
 
     /// Cards fill the row's width so their edges line up with the action rows below.
@@ -62,38 +64,58 @@ struct MusicAccountsSection: View {
 
     private var cardsSection: some View {
         Section {
-            // One row per card, so each card has its own menu and reorder grip.
-            ForEach(AccountCardEntry.all) { entry in
-                card(entry)
-                    .listRowInsets(Self.cardInsets)
-                    .listRowBackground(Color.clear)
-                    .listRowSeparator(.hidden)
-                    .moveDisabled(!canMoveCards)
-                    .deleteDisabled(true)
-                    .disabled(manager.isSwitching)
+            if !isCollapsed {
+                // One row per card, so each card has its own menu and reorder grip.
+                ForEach(AccountCardEntry.all) { entry in
+                    card(entry)
+                        .listRowInsets(Self.cardInsets)
+                        .listRowBackground(Color.clear)
+                        .listRowSeparator(.hidden)
+                        .moveDisabled(!canMoveCards)
+                        .deleteDisabled(true)
+                        .disabled(manager.isSwitching)
+                }
+                #if os(iOS)
+                .onMove { offsets, destination in
+                    var entries = AccountCardEntry.all
+                    entries.move(fromOffsets: offsets, toOffset: destination)
+                    aggregate.setOrder(Self.platformOrder(of: entries))
+                    Task { await aggregate.adoptBase() }
+                }
+                #endif
             }
-            #if os(iOS)
-            .onMove { offsets, destination in
-                var entries = AccountCardEntry.all
-                entries.move(fromOffsets: offsets, toOffset: destination)
-                aggregate.setOrder(Self.platformOrder(of: entries))
-                Task { await aggregate.adoptBase() }
-            }
-            #endif
         } header: {
             HStack {
-                Text("账号管理")
+                Button {
+                    withAnimation(.easeInOut(duration: 0.2)) { isCollapsed.toggle() }
+                } label: {
+                    HStack(spacing: 6) {
+                        Text("账号管理")
+                        if isCollapsed {
+                            Text("已登录 \(manager.accounts.count) 个")
+                                .foregroundStyle(.secondary)
+                        }
+                        Image(systemName: isCollapsed ? "chevron.down" : "chevron.up")
+                            .font(.caption.weight(.semibold))
+                    }
+                    .contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
+                .textCase(nil)
+                .accessibilityLabel(isCollapsed ? "展开账号管理" : "收起账号管理")
                 Spacer()
                 #if os(macOS)
-                Button(isReordering ? "完成" : "排序") { setReordering(!isReordering) }
-                    .font(Theme.Typography.caption.weight(.semibold))
-                    .textCase(nil)
-                    .buttonStyle(.borderless)
-                    .accessibilityIdentifier("musicAccountsReorder")
+                if !isCollapsed {
+                    Button(isReordering ? "完成" : "排序") { setReordering(!isReordering) }
+                        .font(Theme.Typography.caption.weight(.semibold))
+                        .textCase(nil)
+                        .buttonStyle(.borderless)
+                        .accessibilityIdentifier("musicAccountsReorder")
+                }
                 #endif
             }
         } footer: {
-            if isReordering { Text("拖动调整平台顺序，同一平台的账号一起移动。") }
+            if !isCollapsed && isReordering { Text("拖动调整平台顺序，同一平台的账号一起移动。") }
         }
         .task(id: "\(manager.currentID ?? "guest")|\(manager.accounts.map { "\($0.id):\($0.credentials.hashValue)" }.sorted().joined(separator: "|"))") {
             do { try manager.rememberCurrent() } catch { presentation.errorMessage = error.localizedDescription }
