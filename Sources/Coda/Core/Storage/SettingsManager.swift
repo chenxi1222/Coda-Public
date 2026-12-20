@@ -468,6 +468,7 @@ final class SettingsManager: ObservableObject {
         static let aggregateRoamingWeights = "settings.aggregateRoamingWeights"
         static let aggregateRoamingTasteBoostEnabled = "settings.aggregateRoamingTasteBoostEnabled"
         static let lowPowerMode = "settings.lowPowerMode"
+        static let embedAudioMetadataOnDownload = "settings.embedAudioMetadataOnDownload"
         static let enhancedFeaturesEnabled = "settings.enhancedFeaturesEnabled"
         static let enhancedEasterEggUnlocked = "settings.enhancedEasterEggUnlocked"
         static let autoResumeOnHeadphonesReconnect = "settings.autoResumeOnHeadphonesReconnect"
@@ -794,6 +795,14 @@ final class SettingsManager: ObservableObject {
         didSet {
             RunLog.setting("显示本机本地音乐扫描", oldValue, localAudioLibraryEnabled)
             UserDefaults.standard.set(localAudioLibraryEnabled, forKey: Keys.localAudioLibraryEnabled)
+        }
+    }
+
+    /// Embed title/artist/album/cover tags into downloaded files. Default ON.
+    @Published var embedAudioMetadataOnDownload: Bool {
+        didSet {
+            RunLog.setting("写入标签与封面", oldValue, embedAudioMetadataOnDownload)
+            UserDefaults.standard.set(embedAudioMetadataOnDownload, forKey: Keys.embedAudioMetadataOnDownload)
         }
     }
 
@@ -1208,6 +1217,7 @@ final class SettingsManager: ObservableObject {
         enhancedEasterEggUnlocked = defaults.object(forKey: Keys.enhancedEasterEggUnlocked) as? Bool ?? storedEnhanced
         localAudioLibraryEnabled = defaults.object(forKey: Keys.localAudioLibraryEnabled) as? Bool ?? false
         lowPowerMode = defaults.object(forKey: Keys.lowPowerMode) as? Bool ?? false
+        embedAudioMetadataOnDownload = defaults.object(forKey: Keys.embedAudioMetadataOnDownload) as? Bool ?? true
         titleMarqueeEnabled = defaults.object(forKey: Keys.titleMarqueeEnabled) as? Bool ?? true
         Keys.legacyAutoMixKeys.forEach(defaults.removeObject(forKey:))
         #if os(iOS)

@@ -869,6 +869,9 @@ private struct ExperimentalFeaturesSettingsSection: View {
                        detail: "开启后蜂窝网络或低数据模式下不再下载新的动态封面，只播放已缓存的；Wi-Fi 下照常加载",
                        isOn: $settings.motionCoverDataSaverEnabled)
             }
+            DetailedToggleRow("写入标签与封面",
+                   detail: "下载完成时把歌名、歌手、专辑与封面写入音频文件标签",
+                   isOn: $settings.embedAudioMetadataOnDownload)
             DetailedToggleRow("轻量省电模式",
                    detail: "开启后旁路实时音效 DSP 以省电，专业音效暂不生效；关闭后恢复常规音效配置",
                    isOn: $settings.lowPowerMode)
