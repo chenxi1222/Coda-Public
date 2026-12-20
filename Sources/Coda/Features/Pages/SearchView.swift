@@ -330,6 +330,7 @@ struct SearchView: View {
     @StateObject private var session: SearchSession
     @ObservedObject private var mode = AggregateMode.shared
     @ObservedObject private var history = SearchHistoryStore.shared
+    @ObservedObject private var settings = SettingsManager.shared
     @EnvironmentObject private var account: AccountStore
     @EnvironmentObject private var player: PlayerService
     @State private var searchText: String = ""
@@ -433,6 +434,7 @@ struct SearchView: View {
                 .buttonStyle(.pressable)
                 .accessibilityLabel("清除搜索")
             }
+            if settings.enhancedFeaturesEnabled {
             Button {
                 searchFocused = false
                 showSongRecognition = true
@@ -453,6 +455,7 @@ struct SearchView: View {
             .buttonStyle(.plain)
             .help("听歌识曲（麦克风、本机内录或音频/录屏文件）")
             .accessibilityLabel("听歌识曲")
+            }
         }
         .padding(.leading, Theme.Spacing.component)
         .padding(.trailing, 8)

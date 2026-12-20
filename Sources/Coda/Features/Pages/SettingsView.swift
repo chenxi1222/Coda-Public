@@ -252,7 +252,10 @@ private struct GeneralSettingsPage: View {
             } footer: {
                 Text("默认关闭；开启后每次点击红心会在后台自动尝试同步收藏到其他已登录的音乐平台（未登录平台静默跳过）")
             }
-            enhancedFeatureLinks
+            if settings.enhancedFeaturesEnabled {
+                enhancedFeatureLinks
+            }
+            pureVanillaSection
         }
         .settingsPageTitle("外观")
         #else
@@ -266,8 +269,14 @@ private struct GeneralSettingsPage: View {
                 }
                 toggle("点喜欢同步收藏到所有已登录平台", detail: "默认关闭；开启后每次点击红心会在后台自动尝试同步收藏到其他已登录的音乐平台（未登录平台静默跳过）", isOn: $settings.syncLikeToAllSignedInPlatforms)
             }
-            lockScreenCoexistenceSection
-            enhancedFeatureLinks
+            if settings.enhancedFeaturesEnabled {
+                lockScreenCoexistenceSection
+                if UIDevice.current.userInterfaceIdiom == .phone {
+                    bottomBarSection
+                }
+                enhancedFeatureLinks
+            }
+            pureVanillaSection
             if UIDevice.current.userInterfaceIdiom == .phone {
                 Section {
                     toggle("动态封面", detail: "用歌名、歌手与专辑名在 Apple Music 网页匹配动态封面，在播放页大封面中全屏显示", isOn: $settings.motionCoverEnabled)
@@ -290,7 +299,72 @@ private struct GeneralSettingsPage: View {
         }
     }
 
+    /// Pure Vanilla Mode switch. Turning it off hides every enhanced
+    /// surface; recovery is the 3-tap version easter egg in 关于 (the
+    /// toggle there appears once unlocked).
+    @ViewBuilder
+    private var pureVanillaSection: some View {
+        if settings.enhancedFeaturesEnabled || settings.enhancedEasterEggUnlocked {
+        Section {
+            Toggle(isOn: Binding(
+                get: { !settings.enhancedFeaturesEnabled },
+                set: { pure in
+                    if pure {
+                        settings.enterPureVanillaMode()
+                    } else {
+                        settings.enableEnhancedFeaturesFromEasterEgg()
+                    }
+                }
+            )) {
+                VStack(alignment: .leading, spacing: Theme.Spacing.tight) {
+                    Text("纯净原版模式")
+                    Text(settings.enhancedFeaturesEnabled
+                         ? "一键隐藏全部增强功能（专业音效、高潮速听、聚合漫游、收缩底栏、锁屏歌词等）并停用音效 DSP，回到原版极致省电；恢复方法：在「关于」页连点 3 次版本号"
+                         : "当前为纯净原版模式，增强功能已全部隐藏；在「关于」页连点 3 次版本号即可恢复")
+                        .font(Theme.Typography.caption)
+                        .foregroundStyle(.secondary)
+                }
+            }
+        } header: {
+            Text("纯净原版")
+        }
+        }
+    }
+
     #if os(iOS)
+    /// iPhone portrait bottom navigation style picker (enhanced only).
+    private var bottomBarSection: some View {
+        Section {
+            Picker("底部导航栏样式", selection: $settings.iosBottomBarStyle) {
+                ForEach(IOSBottomBarStyle.allCases) { style in
+                    Text(style.title).tag(style)
+                }
+            }
+            Text(settings.iosBottomBarStyle.summary)
+                .font(Theme.Typography.caption)
+                .foregroundStyle(.secondary)
+            if settings.iosBottomBarStyle == .appleMusicCollapsible || settings.iosBottomBarStyle == .safariCompact {
+                toggle("底栏随页面滚动自动收缩",
+                       detail: settings.iosBottomBarStyle == .safariCompact
+                           ? "向下浏览页面时 Safari 极简胶囊平滑收窄贴底，向上轻滑或点按即展开恢复"
+                           : "向下浏览页面时底栏丝滑收缩为单行悬浮胶囊（iOS 26 采用系统原生液态玻璃动态收缩），向上轻滑或点按即展开恢复",
+                       isOn: $settings.safariBarScrollCollapseEnabled)
+                if settings.iosBottomBarStyle == .appleMusicCollapsible {
+                    if #unavailable(iOS 26.0) {
+                        toggle("底栏显示独立「搜索」标签",
+                               detail: "默认关闭仅显示「推荐 / 探索」避免重复；开启后底栏胶囊内恢复三标签",
+                               isOn: $settings.appleMusicBarShowSearchTab)
+                    }
+                }
+            }
+            toggle("底栏播控实时显示同步歌词",
+                   detail: "默认关闭；开启后在底栏迷你播放条中实时显示当前同步歌词",
+                   isOn: $settings.appleMusicBarLiveLyricsEnabled)
+        } header: {
+            Text("底部栏与手势")
+        }
+    }
+
     /// Lock Screen / Dynamic Island lyrics, cover lyrics, and the
     /// long-press HUD. No sheet is presented from this section.
     private var lockScreenCoexistenceSection: some View {

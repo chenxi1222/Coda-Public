@@ -317,7 +317,7 @@ final class NowPlayingManager {
             baseArtist: baseTrackArtist,
             baseAlbum: baseTrackAlbum,
             lyricLine: lyricContext?.current,
-            lockScreenEnabled: settings.lockScreenLyricsEnabled,
+            lockScreenEnabled: (settings.enhancedFeaturesEnabled && settings.lockScreenLyricsEnabled),
             lockScreenMode: settings.lockScreenLyricsMode,
             isPlaying: isPlaying
         )
@@ -392,8 +392,8 @@ final class NowPlayingManager {
 
         let settings = SettingsManager.shared
         let needsLiveLyric = playing && (
-            settings.lockScreenLyricsEnabled
-            || (settings.lockScreenCoverLyricsEnabled && !settings.lowPowerMode)
+            (settings.enhancedFeaturesEnabled && settings.lockScreenLyricsEnabled)
+            || ((settings.enhancedFeaturesEnabled && settings.lockScreenCoverLyricsEnabled) && !settings.lowPowerMode)
         )
         guard needsLiveLyric, let player, let lines = player.lyrics?.lines,
               !lines.isEmpty else { return nil }
@@ -448,7 +448,7 @@ final class NowPlayingManager {
             baseArtist: baseTrackArtist,
             baseAlbum: baseTrackAlbum,
             lyricLine: lyricContext?.current,
-            lockScreenEnabled: settings.lockScreenLyricsEnabled,
+            lockScreenEnabled: (settings.enhancedFeaturesEnabled && settings.lockScreenLyricsEnabled),
             lockScreenMode: settings.lockScreenLyricsMode,
             isPlaying: isPlaying
         )
@@ -493,7 +493,7 @@ final class NowPlayingManager {
     private func updateLockScreenCoverLyricsIfNeeded(context: LiveLyricContext?, isPlaying: Bool) {
         guard let baseImage = baseArtworkImage, let trackKey = baseTrackKey else { return }
         let settings = SettingsManager.shared
-        let shouldDraw = settings.lockScreenCoverLyricsEnabled
+        let shouldDraw = (settings.enhancedFeaturesEnabled && settings.lockScreenCoverLyricsEnabled)
             && !settings.lowPowerMode && isPlaying && context != nil
 
         guard shouldDraw, let context else {
@@ -622,7 +622,7 @@ final class NowPlayingManager {
         // the features off restores the base fields from the settings
         // didSet, so no per-tick work is needed while both are off.
         let settings = SettingsManager.shared
-        if settings.lockScreenLyricsEnabled || settings.lockScreenCoverLyricsEnabled {
+        if (settings.enhancedFeaturesEnabled && settings.lockScreenLyricsEnabled) || (settings.enhancedFeaturesEnabled && settings.lockScreenCoverLyricsEnabled) {
             refreshLockScreenLyricsState(immediate: true)
         }
         MPNowPlayingInfoCenter.default().nowPlayingInfo = info

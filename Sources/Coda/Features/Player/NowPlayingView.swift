@@ -2031,6 +2031,7 @@ struct NowPlayingTrackMoreMenu: View {
         Divider()
         SleepTimerMenu(player: player)
         #endif
+        if settings.enhancedFeaturesEnabled {
         Divider()
         Button {
             activeSheet = .similarSongs
@@ -2060,6 +2061,7 @@ struct NowPlayingTrackMoreMenu: View {
             activeSheet = .quickHub
         } label: {
             Label("快捷插件面板", systemImage: "puzzlepiece.extension.fill")
+        }
         }
         if track.album.id != 0 {
             let album = track.album
@@ -2106,6 +2108,7 @@ struct NowPlayingTrackMoreMenu: View {
             lyricsTimingControls
         }
 
+        if settings.enhancedFeaturesEnabled {
         Divider()
         Button {
             #if os(macOS)
@@ -2138,6 +2141,7 @@ struct NowPlayingTrackMoreMenu: View {
             activeSheet = .quickHub
         } label: {
             Label("快捷插件面板", systemImage: "puzzlepiece.extension.fill")
+        }
         }
         TrackDownloadActions(track: track, showsIcons: true)
     }
@@ -2410,7 +2414,7 @@ struct NowPlayingScrubber: View {
                 cancelledDuringGesture = false
             })
             .overlay {
-                let chorusStyle = SettingsManager.shared.chorusHighlightStyle
+                let chorusStyle = SettingsManager.shared.enhancedFeaturesEnabled ? SettingsManager.shared.chorusHighlightStyle : .hidden
                 if let chorusRange, chorusStyle != .hidden {
                     GeometryReader { barGeo in
                         let w = max(1, barGeo.size.width)

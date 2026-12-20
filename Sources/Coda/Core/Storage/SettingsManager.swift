@@ -238,6 +238,57 @@ enum CarBluetoothLyricsMode: String, CaseIterable, Identifiable {
     }
 }
 
+/// Three polished portrait bottom bar styles on iPhone (Settings › 通用).
+enum IOSBottomBarStyle: String, CaseIterable, Identifiable, Sendable {
+    case native
+    case appleMusicCollapsible
+    case safariCompact
+
+    var id: String { rawValue }
+
+    var title: String {
+        switch self {
+        case .native: return "系统原生底栏"
+        case .appleMusicCollapsible: return "Apple Music 滚动收缩底栏"
+        case .safariCompact: return "Safari 极简胶囊底栏"
+        }
+    }
+
+    var summary: String {
+        switch self {
+        case .native:
+            return "经典苹果原生底部导航与悬浮播放条（始终展开不收缩）"
+        case .appleMusicCollapsible:
+            return "向下滑动页面时底部导航自动收成单行液态玻璃形态（iOS 26 采用系统原生滚动收缩），上滑或轻触自动展开"
+        case .safariCompact:
+            return "左右圆形玻璃按钮（推荐 / 音乐库）+ 中央可滑动迷你播控胶囊（左右滑切歌、上滑进探索、下滑收缩）"
+        }
+    }
+}
+
+/// Pure hysteresis state machine deciding whether the 3-tap version easter egg
+/// in Settings › 关于 unlocks or restores Enhanced Studio Mode.
+struct VanillaModeEasterEggTracker {
+    static let requiredTaps = 3
+    static let windowSeconds: TimeInterval = 2.5
+
+    private(set) var tapTimestamps: [Date] = []
+
+    mutating func registerTap(at now: Date = Date()) -> Bool {
+        tapTimestamps = tapTimestamps.filter { now.timeIntervalSince($0) <= Self.windowSeconds }
+        tapTimestamps.append(now)
+        if tapTimestamps.count >= Self.requiredTaps {
+            tapTimestamps.removeAll()
+            return true
+        }
+        return false
+    }
+
+    mutating func reset() {
+        tapTimestamps.removeAll()
+    }
+}
+
 @MainActor
 final class SettingsManager: ObservableObject {
     static let shared = SettingsManager()
@@ -307,6 +358,12 @@ final class SettingsManager: ObservableObject {
         static let enhancedEasterEggUnlocked = "settings.enhancedEasterEggUnlocked"
         static let autoResumeOnHeadphonesReconnect = "settings.autoResumeOnHeadphonesReconnect"
         static let playerActionBarItems = "settings.playerActionBarItems"
+        static let iosBottomBarStyle = "settings.iosBottomBarStyle"
+        static let safariCompactBottomBar = "settings.safariCompactBottomBar"
+        static let safariBarScrollCollapseEnabled = "settings.safariBarScrollCollapseEnabled"
+        static let appleMusicBarShowSearchTab = "settings.appleMusicBarShowSearchTab"
+        static let appleMusicBarLiveLyricsEnabled = "settings.appleMusicBarLiveLyricsEnabled"
+        static let titleMarqueeEnabled = "settings.titleMarqueeEnabled"
     }
 
     /// The tier the current network asks for. Set by the network's slider;
@@ -523,6 +580,7 @@ final class SettingsManager: ObservableObject {
             RunLog.setting("增强版功能模式", oldValue, enhancedFeaturesEnabled)
             UserDefaults.standard.set(enhancedFeaturesEnabled, forKey: Keys.enhancedFeaturesEnabled)
             AudioStudioManager.shared.broadcast()
+            NowPlayingManager.shared.refreshLockScreenLyricsState(immediate: true)
             NotificationCenter.default.post(name: .codaEnhancedFeaturesChanged, object: enhancedFeaturesEnabled)
         }
     }
@@ -548,6 +606,69 @@ final class SettingsManager: ObservableObject {
     func enableEnhancedFeaturesFromEasterEgg() {
         enhancedEasterEggUnlocked = true
         enhancedFeaturesEnabled = true
+    }
+
+    // MARK: - iPhone 底部栏样式
+
+    /// Portrait iPhone bottom navigation style: Native, Apple Music
+    /// Collapsible, or Safari Compact. Default `.native` (stock), matching
+    /// the enhanced build; only takes effect while enhanced features are on.
+    @Published var iosBottomBarStyle: IOSBottomBarStyle {
+        didSet {
+            RunLog.setting("iPhone 底部栏样式", oldValue.rawValue, iosBottomBarStyle.rawValue)
+            UserDefaults.standard.set(iosBottomBarStyle.rawValue, forKey: Keys.iosBottomBarStyle)
+            let isCompactOrCollapsible = (iosBottomBarStyle != .native)
+            if safariCompactBottomBar != isCompactOrCollapsible {
+                safariCompactBottomBar = isCompactOrCollapsible
+            }
+        }
+    }
+
+    /// When true, portrait iPhone uses a compact/collapsible bottom bar
+    /// (Safari or Apple Music). Kept synced with `iosBottomBarStyle` for
+    /// backwards compatibility with the enhanced build's stored value.
+    @Published var safariCompactBottomBar: Bool {
+        didSet {
+            UserDefaults.standard.set(safariCompactBottomBar, forKey: Keys.safariCompactBottomBar)
+            if safariCompactBottomBar && iosBottomBarStyle == .native {
+                iosBottomBarStyle = .safariCompact
+            } else if !safariCompactBottomBar && iosBottomBarStyle != .native {
+                iosBottomBarStyle = .native
+            }
+        }
+    }
+
+    /// Shrinks the compact/collapsible bottom bar when scrolling down and
+    /// expands it when scrolling up. Default ON, as in the enhanced build.
+    @Published var safariBarScrollCollapseEnabled: Bool {
+        didSet {
+            RunLog.setting("底栏滚动自动收缩", oldValue, safariBarScrollCollapseEnabled)
+            UserDefaults.standard.set(safariBarScrollCollapseEnabled, forKey: Keys.safariBarScrollCollapseEnabled)
+        }
+    }
+
+    /// Shows the third "搜索" tab inside the Apple Music collapsible bottom
+    /// bar (default OFF so 推荐/探索 don't duplicate Search).
+    @Published var appleMusicBarShowSearchTab: Bool {
+        didSet {
+            UserDefaults.standard.set(appleMusicBarShowSearchTab, forKey: Keys.appleMusicBarShowSearchTab)
+        }
+    }
+
+    /// Displays the real-time synced lyric line inside the bottom-bar
+    /// mini-player (default OFF).
+    @Published var appleMusicBarLiveLyricsEnabled: Bool {
+        didSet {
+            UserDefaults.standard.set(appleMusicBarLiveLyricsEnabled, forKey: Keys.appleMusicBarLiveLyricsEnabled)
+        }
+    }
+
+    /// Smoothly scrolls overflowing track titles in the bottom bar instead
+    /// of static ellipsis truncation. Default ON, as in the enhanced build.
+    @Published var titleMarqueeEnabled: Bool {
+        didSet {
+            UserDefaults.standard.set(titleMarqueeEnabled, forKey: Keys.titleMarqueeEnabled)
+        }
     }
 
     /// Automatically resumes playback when AirPods / Bluetooth / wired headphones are
@@ -837,6 +958,24 @@ final class SettingsManager: ObservableObject {
         enhancedFeaturesEnabled = storedEnhanced
         enhancedEasterEggUnlocked = defaults.object(forKey: Keys.enhancedEasterEggUnlocked) as? Bool ?? storedEnhanced
         lowPowerMode = defaults.object(forKey: Keys.lowPowerMode) as? Bool ?? false
+        let storedSafariBar = defaults.object(forKey: Keys.safariCompactBottomBar) as? Bool ?? false
+        safariCompactBottomBar = storedSafariBar
+        if let rawStyle = defaults.string(forKey: Keys.iosBottomBarStyle) {
+            if let parsedStyle = IOSBottomBarStyle(rawValue: rawStyle) {
+                iosBottomBarStyle = parsedStyle
+            } else if rawStyle == "heartbeatExpandable" {
+                iosBottomBarStyle = .appleMusicCollapsible
+                defaults.set(IOSBottomBarStyle.appleMusicCollapsible.rawValue, forKey: Keys.iosBottomBarStyle)
+            } else {
+                iosBottomBarStyle = .native
+            }
+        } else {
+            iosBottomBarStyle = storedSafariBar ? .safariCompact : .native
+        }
+        safariBarScrollCollapseEnabled = defaults.object(forKey: Keys.safariBarScrollCollapseEnabled) as? Bool ?? true
+        appleMusicBarShowSearchTab = defaults.object(forKey: Keys.appleMusicBarShowSearchTab) as? Bool ?? false
+        appleMusicBarLiveLyricsEnabled = defaults.object(forKey: Keys.appleMusicBarLiveLyricsEnabled) as? Bool ?? false
+        titleMarqueeEnabled = defaults.object(forKey: Keys.titleMarqueeEnabled) as? Bool ?? true
         Keys.legacyAutoMixKeys.forEach(defaults.removeObject(forKey:))
         #if os(iOS)
         keepNowPlayingAwake = defaults.bool(forKey: Keys.keepNowPlayingAwake)
