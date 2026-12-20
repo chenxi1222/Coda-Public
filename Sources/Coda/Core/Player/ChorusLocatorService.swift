@@ -137,19 +137,23 @@ final class ChorusLocatorService: ObservableObject {
             && previewScope.matches(isRecommendationPlayback: player.isRecommendationPlayback)
     }
 
-    func startObservingIfNeeded() {
+    func startObservingIfNeeded(player: PlayerService) {
         guard !isStarted else { return }
         isStarted = true
-        let player = PlayerService.shared
+        // NOTE: never read PlayerService.shared here. The only caller is
+        // PlayerService.init, where that singleton's swift_once is still in
+        // flight; re-entering it deadlocks and the launch watchdog kills us.
         let settings = SettingsManager.shared
 
         player.$currentTrack
+            .dropFirst()
             .sink { [weak self] track in
                 self?.scheduleResolve(track: track, lyrics: player.lyrics, duration: Self.effectiveDuration(track: track, playerDuration: player.duration))
             }
             .store(in: &cancellables)
 
         player.$lyrics
+            .dropFirst()
             .sink { [weak self] lyrics in
                 guard let self, let track = player.currentTrack else { return }
                 // Upgrade estimated fallback with lyric-detected chorus once lyrics arrive,
@@ -160,6 +164,7 @@ final class ChorusLocatorService: ObservableObject {
             .store(in: &cancellables)
 
         player.$duration
+            .dropFirst()
             .removeDuplicates()
             .sink { [weak self] dur in
                 guard let self, let track = player.currentTrack, dur > 10 else { return }

@@ -140,7 +140,7 @@ final class AudioStudioManager: ObservableObject {
             persistAndBroadcast()
         }
     }
-    @Published var rememberPerTrackTuning: Bool = true { didSet { persistState() } }
+    @Published var rememberPerTrackTuning: Bool = true { didSet { guard !isBatchUpdating else { return }; persistState() } }
     @Published private(set) var customTuningPresets: [ProTuningPreset] = []
     @Published private(set) var currentTrackTheory: TrackTheoryInfo?
     @Published private(set) var isAnalyzingTheory: Bool = false

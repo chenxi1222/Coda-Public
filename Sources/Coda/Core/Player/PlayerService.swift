@@ -609,7 +609,7 @@ final class PlayerService: ObservableObject {
             Task { try? await AudioCache.shared.enforce(maximumSizeMB: await SettingsManager.shared.effectiveAudioCacheSizeMB()) }
         }
         restoreState()
-        ChorusLocatorService.shared.startObservingIfNeeded()
+        ChorusLocatorService.shared.startObservingIfNeeded(player: self)
         // Restoring a paused session does not call startPlaying. Its lyrics
         // still need to load before the player is opened for the first time.
         Task { await loadCurrentLyricsIfNeeded() }

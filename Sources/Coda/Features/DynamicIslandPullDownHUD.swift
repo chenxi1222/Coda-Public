@@ -160,7 +160,7 @@ struct DynamicIslandPullDownHost: UIViewRepresentable {
 /// horizontal swipe-to-skip, and upward swipe-to-collapse.
 struct DynamicIslandPullDownOverlay: View {
     @ObservedObject private var hud = DynamicIslandHUDController.shared
-    @EnvironmentObject private var player: PlayerService
+    @ObservedObject private var player = PlayerService.shared
     @ObservedObject private var settings = SettingsManager.shared
 
     @State private var isScrubbing = false
@@ -608,7 +608,7 @@ private struct IslandMiniWaveform: View {
 /// window does not re-render on presentation changes.
 struct DynamicIslandPullDownRoot: View {
     @ObservedObject private var hud = DynamicIslandHUDController.shared
-    @EnvironmentObject private var settings: SettingsManager
+    @ObservedObject private var settings = SettingsManager.shared
 
     private var isEnabled: Bool {
         settings.dynamicIslandPullDownEnabled
