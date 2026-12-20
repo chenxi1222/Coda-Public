@@ -112,7 +112,7 @@ jobs:
         run: |
           MARKETING_VERSION="$VERSION" BUILD_NUMBER="$BUILD_NUMBER" \
             ARCHES="arm64 x86_64" \
-            Scripts/build-app.sh release
+            bash Scripts/build-app.sh release
 
       - name: Codesign (Developer ID, hardened runtime)
         if: env.MAC_SIGNING == 'developer-id'
