@@ -1071,9 +1071,14 @@ final class SettingsManager: ObservableObject {
         }
     }
 
-    /// Cover transition style on song change (Heartbeat 1:1: 默认 / 水波纹 / 水波纹 2.0).
+    /// Cover transition style on song change. The settings UI only exposes
+    /// an on/off switch (on = 水波纹 `.ripple`, the default; off = `.normal`);
+    /// `.ripple2` is no longer selectable and is normalized to `.ripple`.
     @Published var coverTransitionStyle: CoverTransitionStyle {
         didSet {
+            if coverTransitionStyle == .ripple2 {
+                coverTransitionStyle = .ripple
+            }
             UserDefaults.standard.set(coverTransitionStyle.rawValue, forKey: Keys.coverTransitionStyle)
             UserDefaults.standard.set(coverTransitionStyle != .normal, forKey: Keys.coverRippleTransitionEnabled)
         }
@@ -1429,11 +1434,12 @@ final class SettingsManager: ObservableObject {
         chorusPreviewDurationSeconds = Self.normalizedChorusPreviewDurationSeconds(storedChorusDuration)
         chorusPreviewScopeRaw = defaults.string(forKey: Keys.chorusPreviewScope) ?? "all"
         chorusHighlightStyle = defaults.string(forKey: Keys.chorusHighlightStyle).flatMap(ChorusHighlightStyle.init) ?? .classicRed
+        // Default is the ripple transition; only an explicitly stored
+        // `.normal` (switch turned off) stays off. A stored `.ripple2`
+        // from the old three-way picker migrates to plain `.ripple`.
         if let rawTransition = defaults.string(forKey: Keys.coverTransitionStyle),
            let parsedTransition = CoverTransitionStyle(rawValue: rawTransition) {
-            coverTransitionStyle = parsedTransition
-        } else if defaults.bool(forKey: Keys.coverRippleTransitionEnabled) {
-            coverTransitionStyle = .ripple
+            coverTransitionStyle = parsedTransition == .ripple2 ? .ripple : parsedTransition
         } else {
             coverTransitionStyle = .ripple
         }

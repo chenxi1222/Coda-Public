@@ -365,41 +365,16 @@ private struct GeneralSettingsPage: View {
     }
 
     #if os(iOS)
-    /// 切歌封面水波纹过渡（增强版 1:1）。No sheet is presented from this section.
+    /// 切歌封面水波纹过渡：默认开启，只留一个开关（关 = 普通过渡）。
+    /// No sheet is presented from this section.
     private var coverTransitionSection: some View {
         Section {
-            Picker("切歌封面过渡", selection: $settings.coverTransitionStyle) {
-                ForEach(CoverTransitionStyle.allCases) { style in
-                    Text(style.title).tag(style)
-                }
-            }
-            if settings.coverTransitionStyle == .ripple {
-                Text("切歌时采用 Heartbeat 同款 Metal 水波纹扩散圆环过渡，新封面随水波纹一圈圈涟漪切入（省电模式自动跳过）。")
-                    .font(Theme.Typography.caption)
-                    .foregroundStyle(.secondary)
-            } else if settings.coverTransitionStyle == .ripple2 {
-                VStack(alignment: .leading, spacing: 6) {
-                    Text("波纹强度：\(Int(settings.ripple2Strength))")
-                        .font(Theme.Typography.caption)
-                    Slider(value: $settings.ripple2Strength, in: 5...60, step: 1)
-                    Text("波纹密度：\(Int(settings.ripple2Density))")
-                        .font(Theme.Typography.caption)
-                    Slider(value: $settings.ripple2Density, in: 5...45, step: 1)
-                    Text("扩散时长：\(String(format: "%.1fs", settings.ripple2Duration))")
-                        .font(Theme.Typography.caption)
-                    Slider(value: $settings.ripple2Duration, in: 0.6...4.0, step: 0.1)
-                    Text("边缘柔化：\(Int(settings.ripple2Softness))")
-                        .font(Theme.Typography.caption)
-                    Slider(value: $settings.ripple2Softness, in: 20...240, step: 5)
-                    Button("恢复水波纹默认参数") {
-                        settings.ripple2Strength = 25
-                        settings.ripple2Density = 20
-                        settings.ripple2Duration = 2.0
-                        settings.ripple2Softness = 100
-                    }
-                    .font(Theme.Typography.caption)
-                }
-            }
+            toggle("切歌封面水波纹过渡",
+                   detail: "切歌时新封面随水波纹一圈圈涟漪切入（省电模式自动跳过）；关闭后使用普通过渡",
+                   isOn: Binding(
+                       get: { settings.coverTransitionStyle != .normal },
+                       set: { settings.coverTransitionStyle = $0 ? .ripple : .normal }
+                   ))
         } header: {
             Text("播放页视觉与切歌过渡")
         }
