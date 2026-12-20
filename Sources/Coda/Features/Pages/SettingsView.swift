@@ -548,6 +548,7 @@ private struct CustomSourcesSettingsPage: View {
 private struct StorageSettingsPage: View {
     @StateObject private var model = StorageSpaceModel()
     @State private var pendingDeletion: StorageItem?
+    @State private var showsClearAllConfirmation = false
     @State private var automaticLimitMB: Int?
     @Environment(\.openDestination) private var openDestination
 
@@ -555,11 +556,14 @@ private struct StorageSettingsPage: View {
         SettingsPageForm {
             // On iPhone the sheet's openDestination closes settings first.
             StorageSpaceSections(model: model, pendingDeletion: $pendingDeletion,
+                                 showsClearAllConfirmation: $showsClearAllConfirmation,
                                  automaticLimitMB: automaticLimitMB) {
                 openDestination(.downloaded)
             }
         }
-        .storageSpaceHost(model: model, pendingDeletion: $pendingDeletion, automaticLimitMB: $automaticLimitMB)
+        .storageSpaceHost(model: model, pendingDeletion: $pendingDeletion,
+                          showsClearAllConfirmation: $showsClearAllConfirmation,
+                          automaticLimitMB: $automaticLimitMB)
         .settingsPageTitle("存储空间")
     }
 }

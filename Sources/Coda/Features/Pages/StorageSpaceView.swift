@@ -7,6 +7,7 @@ import SwiftUI
 struct StorageSpaceSections: View {
     @ObservedObject var model: StorageSpaceModel
     @Binding var pendingDeletion: StorageItem?
+    @Binding var showsClearAllConfirmation: Bool
     var automaticLimitMB: Int?
     let onManageDownloads: () -> Void
     @EnvironmentObject private var settings: SettingsManager
@@ -69,6 +70,22 @@ struct StorageSpaceSections: View {
                 ForEach(StorageItem.visible, id: \.self) { item in
                     itemRow(item)
                 }
+
+                Button(role: .destructive) { showsClearAllConfirmation = true } label: {
+                    HStack {
+                        Label("一键清除缓存", systemImage: "trash")
+                        Spacer()
+                        if model.isClearingAllCaches {
+                            ProgressView().controlSize(.small)
+                        } else {
+                            Text(model.snapshot == nil ? "—" : format(model.clearableCacheBytes))
+                                .foregroundStyle(.secondary).monospacedDigit()
+                        }
+                    }
+                    .contentShape(Rectangle())
+                }
+                .disabled(busy || model.clearableCacheBytes == 0)
+                .accessibilityIdentifier("storageClearAllCaches")
 
                 Toggle(isOn: $settings.enableAudioCache) {
                     Label("歌曲缓存", systemImage: "slider.horizontal.3")
@@ -192,6 +209,7 @@ struct StorageSpaceSections: View {
 private struct StorageSpaceHost: ViewModifier {
     @ObservedObject var model: StorageSpaceModel
     @Binding var pendingDeletion: StorageItem?
+    @Binding var showsClearAllConfirmation: Bool
     @Binding var automaticLimitMB: Int?
     @EnvironmentObject private var settings: SettingsManager
     @Environment(\.scenePhase) private var scenePhase
@@ -205,6 +223,13 @@ private struct StorageSpaceHost: ViewModifier {
                 Button("取消", role: .cancel) {}
             } message: { item in
                 Text(item.detail)
+            }
+            .confirmationDialog("一键清除缓存？", isPresented: $showsClearAllConfirmation,
+                                titleVisibility: .visible) {
+                Button("清除缓存", role: .destructive) { Task { await model.clearAllCaches() } }
+                Button("取消", role: .cancel) {}
+            } message: {
+                Text("将清除歌曲缓存、图片缓存、临时文件、网络缓存与音频分析等可重新获取的数据，不影响已下载歌曲、歌单、账号与设置。最近 10 分钟内写入的文件会暂时保留。")
             }
             .task(id: scenePhase) {
                 if scenePhase == .active, !model.isClearing {
@@ -224,8 +249,11 @@ private struct StorageSpaceHost: ViewModifier {
 
 extension View {
     func storageSpaceHost(model: StorageSpaceModel, pendingDeletion: Binding<StorageItem?>,
+                          showsClearAllConfirmation: Binding<Bool>,
                           automaticLimitMB: Binding<Int?>) -> some View {
-        modifier(StorageSpaceHost(model: model, pendingDeletion: pendingDeletion, automaticLimitMB: automaticLimitMB))
+        modifier(StorageSpaceHost(model: model, pendingDeletion: pendingDeletion,
+                                  showsClearAllConfirmation: showsClearAllConfirmation,
+                                  automaticLimitMB: automaticLimitMB))
     }
 }
 

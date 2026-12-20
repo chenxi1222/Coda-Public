@@ -52,6 +52,25 @@ final class StorageSpaceModel: ObservableObject {
     }
 
     @Published private(set) var clearingAppData: AppDataKind?
+    @Published private(set) var isClearingAllCaches = false
+
+    /// App-data kinds the one-tap clear covers: purely regenerable caches.
+    /// Playlist snapshots, downloads, account data and settings stay put.
+    static var oneClickCacheKinds: [AppDataKind] {
+        AppDataKind.visible.filter { [.temporary, .networkCache, .analysis, .diagnostics].contains($0) }
+    }
+
+    /// Bytes the one-tap clear would reclaim, per the latest snapshot.
+    var clearableCacheBytes: Int64 {
+        guard let snapshot else { return 0 }
+        let categories: Int64 = [StorageCategory.musicCache, .imageCache].reduce(0) {
+            $0 + (snapshot.unavailableCategories.contains($1) ? 0 : snapshot[$1])
+        }
+        let kinds = Self.oneClickCacheKinds.reduce(Int64(0)) {
+            $0 + (snapshot.unavailableCategories.contains(.appData) ? 0 : snapshot.appData[$1] ?? 0)
+        }
+        return categories + kinds
+    }
 
     /// Files written this recently may belong to a song that is playing or a
     /// download in flight, so clearing leaves them for the next time.
@@ -114,6 +133,53 @@ final class StorageSpaceModel: ObservableObject {
             if isDirectory.boolValue { empty(url) } else { delete(url) }
         }
         return failed
+    }
+
+    /// One-tap clear of every regenerable cache: song and image caches,
+    /// temporary files, network responses, audio analysis and diagnostics.
+    /// Downloads, playlist snapshots, account data and settings are untouched,
+    /// and recently written files are kept like the per-item clears keep them.
+    func clearAllCaches() async {
+        guard !isClearing, !isLoading else { return }
+        isClearing = true
+        isClearingAllCaches = true
+        message = nil
+        defer { isClearing = false; isClearingAllCaches = false }
+        let before = clearableCacheBytes
+        var failed = false
+        do { try await images.clear() } catch { failed = true }
+        MotionCoverStore.shared.clear()
+        do { try await AudioCache.shared.clear() } catch { failed = true }
+        URLCache.shared.removeAllCachedResponses()
+        let kinds = Self.oneClickCacheKinds
+        let locations = Self.appDataLocations.filter { kinds.contains($0.kind) }
+        let cutoff = Date().addingTimeInterval(-Self.inUseWindow)
+        let removeFailed = await Task.detached(priority: .userInitiated) {
+            var failed = Self.remove([ContentDecryption.qishuiDirectory], keepingModifiedAfter: cutoff)
+            for kind in kinds {
+                let urls = locations.filter { $0.kind == kind }.map(\.url)
+                if kind == .temporary {
+                    failed = Self.remove(urls, keepingModifiedAfter: cutoff,
+                                         sparing: [ContentDecryption.qishuiDirectory]) || failed
+                } else {
+                    failed = Self.remove(urls) || failed
+                }
+            }
+            return failed
+        }.value
+        failed = failed || removeFailed
+        await DownloadManager.shared.refreshCachedTracks()
+        await reload(clearMessage: false)
+        let freed = max(0, before - clearableCacheBytes)
+        if failed {
+            message = String(localized: "部分缓存未能清除")
+        } else if freed > 0 {
+            message = String(localized: "已清除缓存，释放 \(ByteCountFormatter.string(fromByteCount: freed, countStyle: .file))")
+        } else {
+            message = String(localized: "缓存已清除")
+        }
+        ToastCenter.shared.show(message ?? "")
+        RunLog.write(failed ? .warning : .info, .storage, message ?? "已清除缓存")
     }
 
     func reload(clearMessage: Bool = true) async {
