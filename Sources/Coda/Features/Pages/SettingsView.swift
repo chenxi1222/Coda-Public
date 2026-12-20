@@ -233,11 +233,15 @@ private struct GeneralSettingsPage: View {
                 Text(settings.bluetoothDrivingTriggerMode.shortTitle)
             }
             Toggle(isOn: $settings.localAudioLibraryEnabled) {
-                VStack(alignment: .leading, spacing: Theme.Spacing.tight) {
-                    Text("显示本地音乐（扫描本机音频文件）")
-                    Text("开启后在曲库页扫描 MP3/FLAC/M4A/WAV 与 .lrc 歌词；默认关闭")
-                        .font(Theme.Typography.caption)
-                        .foregroundStyle(.secondary)
+                Label {
+                    VStack(alignment: .leading, spacing: Theme.Spacing.tight) {
+                        Text("显示本地音乐（扫描本机音频文件）")
+                        Text("开启后在曲库页扫描 MP3/FLAC/M4A/WAV 与 .lrc 歌词；默认关闭")
+                            .font(Theme.Typography.caption)
+                            .foregroundStyle(.secondary)
+                    }
+                } icon: {
+                    Image(systemName: "externaldrive.fill")
                 }
             }
             Toggle(isOn: $settings.autoResumeOnHeadphonesReconnect) {
