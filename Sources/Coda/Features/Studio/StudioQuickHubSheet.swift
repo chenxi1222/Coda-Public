@@ -2,8 +2,8 @@ import SwiftUI
 
 /// Central presentation coordinator for Coda's Quick Plugin & Controls Hub.
 /// 移植自增强版（裁剪版）：仅聚合已移植功能（专业音效 / 升降调 / 聚合漫游 /
-/// 听歌识曲 / 音源优选 / 听歌报告 / 运行日志）；Folia 舞台与投屏、播放页功能栏
-/// 自定义、本地音乐、锁屏/车机歌词、K 歌、自定义定时、省电与音源仓库更新等
+/// 听歌识曲 / 音源优选 / 听歌报告 / 运行日志 / 播放页功能栏自定义）；Folia 舞台与投屏、
+/// 本地音乐、锁屏/车机歌词、K 歌、省电与音源仓库更新等
 /// 未移植项已剔除。增强版的双指长按宿主（TwoFingerLongPressHost）依赖主窗口
 /// 接线与 enhancedFeaturesEnabled 开关，本批未移植，入口走播放页更多菜单与设置。
 @MainActor
@@ -34,6 +34,7 @@ struct StudioQuickHubSheet: View {
         case stats
         case runLog
         case aggregateRoaming
+        case playerActionBar
 
         var id: String { rawValue }
     }
@@ -88,6 +89,9 @@ struct StudioQuickHubSheet: View {
                         }
                         quickTile("听歌报告", subtitle: "时长统计 / 海报", icon: "chart.bar.fill", tint: .indigo) {
                             activeModal = .stats
+                        }
+                        quickTile("播放页功能栏", subtitle: "已选 \(settings.playerActionBarItems.count) 项", icon: "square.grid.2x2", tint: .teal) {
+                            activeModal = .playerActionBar
                         }
                     }
                     .listRowInsets(EdgeInsets(top: 10, leading: 12, bottom: 10, trailing: 12))
@@ -164,6 +168,10 @@ struct StudioQuickHubSheet: View {
             case .aggregateRoaming:
                 AggregateRoamingConfigSheet()
                     .environmentObject(player)
+            case .playerActionBar:
+                NavigationStack {
+                    PlayerActionBarSettingsPage(showsDoneButton: true)
+                }
             }
         }
     }

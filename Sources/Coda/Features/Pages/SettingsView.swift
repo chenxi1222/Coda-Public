@@ -9,6 +9,7 @@ enum SettingsPage: Hashable {
     case chorus
     case roaming
     case audioStudio
+    case playerActionBar
     #if os(macOS)
     case shortcuts
     #endif
@@ -88,6 +89,7 @@ struct SettingsPageView: View {
         case .chorus: ChorusSettingsPage()
         case .roaming: RoamingSettingsPage()
         case .audioStudio: AudioStudioSettingsPage()
+        case .playerActionBar: PlayerActionBarSettingsPage()
         #if os(macOS)
         case .shortcuts: ShortcutSettingsView()
         #endif
@@ -214,6 +216,17 @@ private struct GeneralSettingsPage: View {
                 Text(settings.aggregateRoamingEnabled ? "已开启" : "已关闭")
             }
             AudioStudioSettingsLink()
+            SettingsPageLink(page: .playerActionBar, title: "播放页功能栏自定义", systemImage: "square.grid.2x2") {
+                Text("已选 \(settings.playerActionBarItems.count) 项")
+            }
+            Toggle(isOn: $settings.autoResumeOnHeadphonesReconnect) {
+                VStack(alignment: .leading, spacing: Theme.Spacing.tight) {
+                    Text("戴上耳机自动恢复播放")
+                    Text("摘下或断开耳机自动暂停，15 分钟内戴回自动续播")
+                        .font(Theme.Typography.caption)
+                        .foregroundStyle(.secondary)
+                }
+            }
         } header: {
             Text("增强功能")
         }
