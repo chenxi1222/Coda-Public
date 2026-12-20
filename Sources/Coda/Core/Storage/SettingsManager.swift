@@ -248,6 +248,7 @@ final class SettingsManager: ObservableObject {
         static let enableAudioCache = "settings.enableAudioCache"
         static let audioCacheSizeMB = "settings.audioCacheSizeMB"
         static let audioCacheAutomatic = "settings.audioCacheAutomatic"
+        static let syncLikeToAllSignedInPlatforms = "settings.syncLikeToAllSignedInPlatforms"
     }
 
     /// The tier the current network asks for. Set by the network's slider;
@@ -479,6 +480,12 @@ final class SettingsManager: ObservableObject {
         didSet { RunLog.setting("桌面歌词水平居中", oldValue, desktopLyricsCentered); UserDefaults.standard.set(desktopLyricsCentered, forKey: Keys.desktopLyricsCentered) }
     }
 
+    /// When liking a track, also mirror the favorite to the matched song on
+    /// every other signed-in platform (default off).
+    @Published var syncLikeToAllSignedInPlatforms: Bool {
+        didSet { RunLog.setting("点喜欢同步到所有已登录平台", oldValue, syncLikeToAllSignedInPlatforms); UserDefaults.standard.set(syncLikeToAllSignedInPlatforms, forKey: Keys.syncLikeToAllSignedInPlatforms) }
+    }
+
     /// Whether Mac and iPad wide windows present supported library/song pages in Cover Flow.
     /// Defaults to true and persists across launches; iPhone landscape always shows Cover Flow.
     @Published var wideCoverFlowEnabled: Bool {
@@ -553,6 +560,7 @@ final class SettingsManager: ObservableObject {
         motionCoverEnabled = defaults.bool(forKey: Keys.motionCover)
         shakeToRotate = defaults.bool(forKey: Keys.shakeToRotate)
         #endif
+        syncLikeToAllSignedInPlatforms = defaults.object(forKey: Keys.syncLikeToAllSignedInPlatforms) as? Bool ?? false
         desktopLyricsCentered = defaults.object(forKey: Keys.desktopLyricsCentered) as? Bool ?? false
         wideCoverFlowEnabled = defaults.object(forKey: Keys.wideCoverFlowEnabled) as? Bool ?? true
         defaults.set(false, forKey: Keys.mainWindowAmbientBackground)

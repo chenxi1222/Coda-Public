@@ -171,6 +171,8 @@ enum Destination: Hashable {
     case exploreCategory(String)
     case aggregate(AggregatePage)
     case platformPlaylists(MusicProvider)
+    case neteasePodcasts
+    case neteasePodcast(NeteasePodcastRadio)
 }
 
 extension Destination {
@@ -302,6 +304,10 @@ struct DestinationsModifier: ViewModifier {
             AggregatePageView(page: page)
         case .platformPlaylists(let provider):
             PlatformPlaylistsView(provider: provider)
+        case .neteasePodcasts:
+            NeteasePodcastsPageView()
+        case .neteasePodcast(let radio):
+            NeteasePodcastDetailView(radio: radio)
         }
     }
 }

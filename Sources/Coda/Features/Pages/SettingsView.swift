@@ -207,6 +207,11 @@ private struct GeneralSettingsPage: View {
             } footer: {
                 Text("在屏幕上悬浮显示当前歌词，可拖动调整位置")
             }
+            Section {
+                Toggle("点喜欢同步收藏到所有已登录平台", isOn: $settings.syncLikeToAllSignedInPlatforms)
+            } footer: {
+                Text("默认关闭；开启后每次点击红心会在后台自动尝试同步收藏到其他已登录的音乐平台（未登录平台静默跳过）")
+            }
         }
         .settingsPageTitle("外观")
         #else
@@ -219,6 +224,7 @@ private struct GeneralSettingsPage: View {
                 if UIDevice.current.userInterfaceIdiom == .phone {
                     toggle("摇一摇切换横竖屏", detail: "开启系统竖排方向锁定时也可切换", isOn: $settings.shakeToRotate)
                 }
+                toggle("点喜欢同步收藏到所有已登录平台", detail: "默认关闭；开启后每次点击红心会在后台自动尝试同步收藏到其他已登录的音乐平台（未登录平台静默跳过）", isOn: $settings.syncLikeToAllSignedInPlatforms)
             }
             if UIDevice.current.userInterfaceIdiom == .phone {
                 Section {

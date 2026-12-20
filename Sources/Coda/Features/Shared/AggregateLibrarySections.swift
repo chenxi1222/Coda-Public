@@ -91,6 +91,9 @@ struct PlatformPlaylistsView: View {
                     }
                     .padding(.horizontal, Theme.Layout.contentInset)
                 }
+                if provider == .netease && account.isLoggedIn(on: .netease) {
+                    NeteasePodcastLibraryShelf(inset: Theme.Layout.contentInset)
+                }
                 PlayerClearanceSpacer()
             }
             .padding(.top, Theme.Spacing.component)
@@ -133,6 +136,9 @@ struct AggregateLibrarySections: View {
 
     var body: some View {
         playlistSection
+        if layout == .merged && account.isLoggedIn(on: .netease) {
+            NeteasePodcastLibraryShelf(inset: inset)
+        }
         if !collections.albums.isEmpty { albumSection }
     }
 
@@ -250,6 +256,10 @@ struct AggregateLibrarySections: View {
                     .font(Theme.Typography.secondary)
                     .padding(.horizontal, inset)
                 }
+            }
+            if provider == .netease && account.isLoggedIn(on: .netease) {
+                NeteasePodcastLibraryShelf(inset: inset)
+                    .padding(.top, Theme.Spacing.small)
             }
         }
         .accessibilityElement(children: .contain)

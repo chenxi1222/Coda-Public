@@ -77,6 +77,13 @@ struct NowPlayingView: View {
     @Environment(\.accessibilityVoiceOverEnabled) private var playerVoiceOverEnabled
     #endif
     @State private var showLyricsOnMobile = false
+    // Ripple cover transition: the cover actually on screen, kept until the
+    // ripple reveal commits the new cover (iOS; stays nil on macOS).
+    @State private var displayedArtworkImage: PlatformImage?
+    @State private var displayedArtworkSourceKey: String?
+    @State private var displayedArtworkTrackID: Int?
+    @State private var activeRippleTransition: RippleCoverTransition?
+    @State private var ripplePendingCover: RipplePendingCover?
     private enum IPadPanel { case lyrics, queue, comments }
     @State private var iPadPanel: IPadPanel = .lyrics
     @State private var iPadComments: SongCommentsStore?
@@ -133,6 +140,36 @@ struct NowPlayingView: View {
         #if os(iOS)
         .task(id: currentArtworkURL) {
             await loadArtwork()
+        }
+        // Pre-warm the Metal ripple pipeline so the first song change is zero-hitch.
+        .task(id: reducePlayerMotion) {
+            guard !reducePlayerMotion else { return }
+            _ = await RippleCoverTransitionRenderer.prepared()
+        }
+        // Ripple transition lifecycle: keep the OLD cover underneath while the
+        // expanding water-ripple reveals the NEW cover; commit the NEW cover at
+        // `revealDuration` (0.45s); keep the overlay running for the full
+        // `rippleDuration` (2.0s), then clear and play any queued cover.
+        .task(id: activeRippleTransition?.id) {
+            guard let transition = activeRippleTransition else { return }
+            try? await Task.sleep(nanoseconds: UInt64(transition.tuning.revealDuration * 1_000_000_000))
+            guard !Task.isCancelled, activeRippleTransition?.id == transition.id else { return }
+            if player.currentTrack?.id == transition.toTrackID {
+                displayedArtworkImage = transition.toImage
+                displayedArtworkSourceKey = transition.sourceKey
+                displayedArtworkTrackID = transition.toTrackID
+            }
+            let remaining = transition.tuning.rippleDuration - transition.tuning.revealDuration
+            if remaining > 0 {
+                try? await Task.sleep(nanoseconds: UInt64(remaining * 1_000_000_000))
+                guard !Task.isCancelled, activeRippleTransition?.id == transition.id else { return }
+            }
+            activeRippleTransition = nil
+            if let pending = ripplePendingCover {
+                ripplePendingCover = nil
+                guard player.currentTrack?.id == pending.trackID else { return }
+                await adoptRippleArtwork(pending.image, sourceKey: pending.sourceKey, trackID: pending.trackID)
+            }
         }
         .task(id: player.currentTrack?.id) {
             await player.loadCurrentLyricsIfNeeded()
@@ -256,22 +293,82 @@ struct NowPlayingView: View {
 
     private func loadArtwork() async {
         loadedArtworkColors = .fallback
-        guard let urlString = player.currentTrack?.album.picUrl,
+        guard let track = player.currentTrack,
+              let urlString = track.album.picUrl,
               let url = currentArtworkURL else {
             loadedArtwork = CachedImageState()
+            displayedArtworkImage = nil
+            displayedArtworkSourceKey = nil
+            displayedArtworkTrackID = nil
             return
         }
+        let trackID = track.id
         loadedArtwork = CachedImageState(url: url)
         let image = await ImageCache.shared.image(for: url) { preview in
-            applyArtwork(preview, for: url, cacheKey: urlString)
+            applyArtwork(preview, for: url, cacheKey: urlString, trackID: trackID, triggerRipple: false)
         }
-        if let image { applyArtwork(image, for: url, cacheKey: urlString) }
+        if let image {
+            applyArtwork(image, for: url, cacheKey: urlString, trackID: trackID, triggerRipple: true)
+        }
     }
 
-    private func applyArtwork(_ image: PlatformImage, for url: URL, cacheKey: String) {
+    private func applyArtwork(
+        _ image: PlatformImage,
+        for url: URL,
+        cacheKey: String,
+        trackID: Int,
+        triggerRipple: Bool
+    ) {
         guard !Task.isCancelled, currentArtworkURL == url else { return }
         loadedArtwork.finish(image, for: url)
         loadedArtworkColors = ArtworkPalette.extract(from: image, cacheKey: cacheKey)
+        if !triggerRipple {
+            // Only populate the initial placeholder if no cover is on screen
+            // yet; never clobber the outgoing cover before the full image
+            // triggers the ripple transition.
+            if displayedArtworkImage == nil {
+                displayedArtworkImage = image
+                displayedArtworkSourceKey = cacheKey
+                displayedArtworkTrackID = trackID
+            }
+            return
+        }
+        Task { @MainActor in
+            await adoptRippleArtwork(image, sourceKey: cacheKey, trackID: trackID)
+        }
+    }
+
+    private func adoptRippleArtwork(_ image: PlatformImage, sourceKey: String?, trackID: Int) async {
+        // No cover-transition setting in Public: ripple is the default, gated
+        // only by Reduce Motion and system Low Power Mode.
+        guard !reducePlayerMotion,
+              !ProcessInfo.processInfo.isLowPowerModeEnabled else {
+            displayedArtworkImage = image
+            displayedArtworkSourceKey = sourceKey
+            displayedArtworkTrackID = trackID
+            return
+        }
+        let rendererAvailable = await RippleCoverTransitionRenderer.prepared().isAvailable
+        guard !Task.isCancelled else { return }
+        guard let current = displayedArtworkImage,
+              current !== image,
+              displayedArtworkSourceKey != sourceKey || displayedArtworkTrackID != trackID,
+              rendererAvailable else {
+            displayedArtworkImage = image
+            displayedArtworkSourceKey = sourceKey
+            displayedArtworkTrackID = trackID
+            return
+        }
+        if activeRippleTransition != nil {
+            ripplePendingCover = RipplePendingCover(image: image, sourceKey: sourceKey, trackID: trackID)
+            return
+        }
+        activeRippleTransition = RippleCoverTransition(
+            fromImage: current,
+            toImage: image,
+            sourceKey: sourceKey,
+            toTrackID: trackID
+        )
     }
     #endif
 
@@ -641,7 +738,12 @@ struct NowPlayingView: View {
             let pausedInset = expanded && !player.isPlaying ? frame.width * (1 - 0.74) / 2 : 0
             let displayedFrame = frame.insetBy(dx: pausedInset, dy: pausedInset)
             let motionReady = motionCover.isReady(for: player.currentTrack)
-            NowPlayingPortraitArtwork(image: artworkImage, isArtworkPage: expanded, isPlaying: player.isPlaying)
+            NowPlayingPortraitArtwork(
+                image: displayedArtworkImage ?? artworkImage,
+                isArtworkPage: expanded,
+                isPlaying: player.isPlaying,
+                rippleTransition: activeRippleTransition
+            )
                 .frame(width: displayedFrame.width, height: displayedFrame.height)
                 .position(x: displayedFrame.midX, y: displayedFrame.midY)
                 .animation(PortraitPageMotion.artwork(reduced: reducePlayerMotion), value: expanded)
@@ -1319,16 +1421,21 @@ struct NowPlayingView: View {
                         .font(.system(size: 48, weight: .light))
                         .foregroundStyle(.white.opacity(0.3))
                 )
-            if let artworkImage {
-                Image(platformImage: artworkImage)
+            if let shownImage = displayedArtworkImage ?? artworkImage {
+                Image(platformImage: shownImage)
                     .resizable()
                     .aspectRatio(contentMode: .fill)
                     .transition(.opacity)
             }
+            if let ripple = activeRippleTransition {
+                RippleCoverTransitionView(transition: ripple)
+                    .frame(width: size, height: size)
+                    .allowsHitTesting(false)
+            }
         }
         .modifier(PlayerArtworkFrame(size: size, style: .detail, cornerRadius: cornerRadius))
         .shadow(color: .black.opacity(0.45), radius: 36, y: 18)
-        .animation(.easeIn(duration: 0.25), value: artworkImage != nil)
+        .animation(.easeIn(duration: 0.25), value: (displayedArtworkImage ?? artworkImage) != nil)
         .scaleEffect(player.isPlaying ? 1 : 0.95)
         .animation(AppAnimation.bouncy, value: player.isPlaying)
     }
@@ -1543,20 +1650,40 @@ private struct NowPlayingTrackInfoRow: View {
         alignment: HorizontalAlignment,
         textAlignment: TextAlignment
     ) -> some View {
-        VStack(alignment: alignment, spacing: usesPortraitHeaderSizing ? 2 : Theme.Spacing.tight) {
-            HStack(spacing: 6) {
-                Text(player.currentTrack?.name ?? "")
-                    .font(titleFont)
-                    .foregroundStyle(.white)
-                    .lineLimit(1)
-            }
+        let spacing = usesPortraitHeaderSizing ? 2 : Theme.Spacing.tight
+        Group {
             if let track = player.currentTrack {
-                NowPlayingTrackDestinationLinks(
-                    track: track,
-                    font: subtitleFont,
-                    color: .white.opacity(0.62),
-                    onOpenDestination: onOpenDestination
-                )
+                // Overflowing title/artist lines loop in sync at the marquee
+                // cadence (120Hz on ProMotion); short lines stay static.
+                SyncedMarqueePair(
+                    resetKey: "\(track.provider.rawValue):\(track.id):\(track.name)",
+                    spacing: spacing,
+                    alignment: alignment,
+                    showsSecondary: true,
+                    pauseDuration: 1.6,
+                    speed: 32
+                ) {
+                    Text(track.name)
+                        .font(titleFont)
+                        .foregroundStyle(.white)
+                        .lineLimit(1)
+                } secondary: {
+                    NowPlayingTrackDestinationLinks(
+                        track: track,
+                        font: subtitleFont,
+                        color: .white.opacity(0.62),
+                        onOpenDestination: onOpenDestination
+                    )
+                }
+            } else {
+                VStack(alignment: alignment, spacing: spacing) {
+                    HStack(spacing: 6) {
+                        Text("")
+                            .font(titleFont)
+                            .foregroundStyle(.white)
+                            .lineLimit(1)
+                    }
+                }
             }
         }
         .multilineTextAlignment(textAlignment)
