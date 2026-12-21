@@ -334,6 +334,11 @@ final class NowPlayingManager {
             // Declare the session as audio so system surfaces treat it as a
             // complete now-playing app (best-effort hardening for #36/#40).
             MPNowPlayingInfoPropertyMediaType: MPNowPlayingInfoMediaType.audio.rawValue,
+            MPNowPlayingInfoPropertyIsLiveStream: false,
+            // Stable per-track identity so SpringBoard / MediaRemote bind the
+            // Lock Screen card, Dynamic Island and animated artwork to this
+            // item across metadata refreshes (#4/#25/#28).
+            MPNowPlayingInfoPropertyExternalContentIdentifier: trackKey,
         ]
         if sameTrack, let existingArt = previousInfo[MPMediaItemPropertyArtwork] {
             // Same track (force refresh / reclaim): keep the already-pushed
@@ -341,6 +346,17 @@ final class NowPlayingManager {
             // the Dynamic Island cover.
             info[MPMediaItemPropertyArtwork] = existingArt
         }
+        #if os(iOS)
+        if sameTrack, #available(iOS 26.0, *) {
+            // Same for the animated artwork: dropping it here (and returning
+            // early below) left the Lock Screen motion cover frozen on the
+            // still frame after every force refresh / reclaim (#28).
+            for key in [MPNowPlayingInfoProperty3x4AnimatedArtwork,
+                        MPNowPlayingInfoProperty1x1AnimatedArtwork] {
+                if let animated = previousInfo[key] { info[key] = animated }
+            }
+        }
+        #endif
         applyDisplayFields(resolveDisplayFields(isPlaying: rate > 0))
         MPNowPlayingInfoCenter.default().nowPlayingInfo = info
         MPNowPlayingInfoCenter.default().playbackState = rate > 0 ? .playing : .paused
@@ -577,29 +593,120 @@ final class NowPlayingManager {
             guard width > 0, height > 0 else { return }
 
             let isTall = height > width * 1.15
-            let key = isTall ? MPNowPlayingInfoProperty3x4AnimatedArtwork : MPNowPlayingInfoProperty1x1AnimatedArtwork
-            guard supportedKeys.contains(key) else { return }
+            // The Lock Screen fullscreen slot is 3:4. A square (1:1) motion
+            // cover published only under the 1x1 key left that slot on the
+            // frozen still frame (#28), so conform square/wide videos into a
+            // center-cropped 3:4 mp4 and publish under the 3x4 key whenever
+            // the system supports it; fall back to the original file/key
+            // when conforming fails or only 1x1 is supported.
+            var publishURL = videoURL
+            var key = isTall ? MPNowPlayingInfoProperty3x4AnimatedArtwork : MPNowPlayingInfoProperty1x1AnimatedArtwork
+            if !isTall, supportedKeys.contains(MPNowPlayingInfoProperty3x4AnimatedArtwork),
+               let conformed = await Self.conformedThreeByFourVideo(from: videoURL, asset: asset, track: videoTrack, displaySize: CGSize(width: width, height: height)),
+               !Task.isCancelled {
+                publishURL = conformed
+                key = MPNowPlayingInfoProperty3x4AnimatedArtwork
+            }
+            guard supportedKeys.contains(key), !Task.isCancelled else { return }
 
-            let generator = AVAssetImageGenerator(asset: asset)
+            let generator = AVAssetImageGenerator(asset: AVURLAsset(url: publishURL))
             generator.appliesPreferredTrackTransform = true
+            generator.requestedTimeToleranceBefore = .positiveInfinity
+            generator.requestedTimeToleranceAfter = .positiveInfinity
             let previewCGImage = try? await generator.image(at: .zero).image
             guard !Task.isCancelled else { return }
             let previewImage = previewCGImage.map { UIImage(cgImage: $0) }
 
-            let artworkID = "\(track.album.id)-\(videoURL.lastPathComponent)"
+            let publishedURL = publishURL
+            let artworkID = "\(track.album.id)-\(publishedURL.lastPathComponent)"
             let animatedArtwork = MPMediaItemAnimatedArtwork(
                 artworkID: artworkID,
                 previewImageRequestHandler: { _, completion in
                     completion(previewImage)
                 },
                 videoAssetFileURLRequestHandler: { _, completion in
-                    completion(FileManager.default.fileExists(atPath: videoURL.path) ? videoURL : nil)
+                    completion(FileManager.default.fileExists(atPath: publishedURL.path) ? publishedURL : nil)
                 }
             )
 
             guard let self, !Task.isCancelled, self.baseTrackKey == trackKey else { return }
             self.info[key] = animatedArtwork
             MPNowPlayingInfoCenter.default().nowPlayingInfo = self.info
+        }
+    }
+
+    /// Center-crops a square/wide motion cover into a cached 1080×1440 (3:4)
+    /// H.264 mp4 for the iOS 26 Lock Screen animated-artwork slot (#28).
+    /// Returns nil on any failure; the caller then publishes the original.
+    @available(iOS 26.0, *)
+    private static func conformedThreeByFourVideo(
+        from sourceURL: URL,
+        asset: AVURLAsset,
+        track: AVAssetTrack,
+        displaySize: CGSize
+    ) async -> URL? {
+        let fileManager = FileManager.default
+        guard let caches = fileManager.urls(for: .cachesDirectory, in: .userDomainMask).first else { return nil }
+        let directory = caches.appendingPathComponent("LockScreenMotionArtwork", isDirectory: true)
+        let size = (try? sourceURL.resourceValues(forKeys: [.fileSizeKey]).fileSize) ?? 0
+        let baseName = sourceURL.deletingPathExtension().lastPathComponent
+        let output = directory.appendingPathComponent("\(baseName)-\(size)-3x4.mp4")
+        if let existing = try? output.resourceValues(forKeys: [.fileSizeKey]).fileSize, existing > 0 {
+            return output
+        }
+        do {
+            try fileManager.createDirectory(at: directory, withIntermediateDirectories: true)
+            let duration = try await asset.load(.duration)
+            let naturalSize = try await track.load(.naturalSize)
+            let preferredTransform = try await track.load(.preferredTransform)
+            let transformedRect = CGRect(origin: .zero, size: naturalSize).applying(preferredTransform)
+            guard displaySize.width > 0, displaySize.height > 0, duration.isValid, duration.seconds > 0 else { return nil }
+
+            let composition = AVMutableComposition()
+            guard let compositionTrack = composition.addMutableTrack(
+                withMediaType: .video,
+                preferredTrackID: kCMPersistentTrackID_Invalid
+            ) else { return nil }
+            try compositionTrack.insertTimeRange(
+                CMTimeRange(start: .zero, duration: duration), of: track, at: .zero)
+
+            let targetSize = CGSize(width: 1_080, height: 1_440)
+            let scale = max(targetSize.width / displaySize.width, targetSize.height / displaySize.height)
+            let tx = (targetSize.width - displaySize.width * scale) / 2
+            let ty = (targetSize.height - displaySize.height * scale) / 2
+            let transform = preferredTransform
+                .concatenating(CGAffineTransform(translationX: -transformedRect.minX, y: -transformedRect.minY))
+                .concatenating(CGAffineTransform(scaleX: scale, y: scale))
+                .concatenating(CGAffineTransform(translationX: tx, y: ty))
+            let layerInstruction = AVMutableVideoCompositionLayerInstruction(assetTrack: compositionTrack)
+            layerInstruction.setTransform(transform, at: .zero)
+            let instruction = AVMutableVideoCompositionInstruction()
+            instruction.timeRange = CMTimeRange(start: .zero, duration: duration)
+            instruction.layerInstructions = [layerInstruction]
+            let videoComposition = AVMutableVideoComposition()
+            videoComposition.renderSize = targetSize
+            let nominalFPS = (try? await track.load(.nominalFrameRate)) ?? 30
+            let fps = max(24, min(60, Int32(nominalFPS.rounded())))
+            videoComposition.frameDuration = CMTime(value: 1, timescale: fps)
+            videoComposition.instructions = [instruction]
+
+            guard let exporter = AVAssetExportSession(
+                asset: composition, presetName: AVAssetExportPresetHighestQuality) else { return nil }
+            exporter.videoComposition = videoComposition
+            exporter.shouldOptimizeForNetworkUse = true
+            let partial = directory.appendingPathComponent("\(UUID().uuidString).partial.mp4")
+            defer { try? fileManager.removeItem(at: partial) }
+            try await exporter.export(to: partial, as: .mp4)
+            try Task.checkCancellation()
+            let exportedSize = (try? partial.resourceValues(forKeys: [.fileSizeKey]).fileSize) ?? 0
+            guard exportedSize > 0 else { return nil }
+            if fileManager.fileExists(atPath: output.path) {
+                try fileManager.removeItem(at: output)
+            }
+            try fileManager.moveItem(at: partial, to: output)
+            return output
+        } catch {
+            return nil
         }
     }
     #endif

@@ -58,6 +58,10 @@ generate_carplay_overlay() {
   # CarPlaySceneDelegate lives in the app target, so the delegate class name must be
   # module-qualified; $(PRODUCT_MODULE_NAME) is expanded by the Info.plist preprocessor
   # at build time.
+  # The base Info.plist already carries a single-scene UIApplicationSceneManifest
+  # (Lock Screen / Dynamic Island tap-to-foreground, #4/#25); drop it first so the
+  # Add commands below can install the multiple-scenes CarPlay manifest instead.
+  "$PLISTBUDDY" -c "Delete :UIApplicationSceneManifest" "$CARPLAY_INFOPLIST" >/dev/null 2>&1 || true
   "$PLISTBUDDY" \
     -c "Add :UISupportsCarPlay bool true" \
     -c "Add :UIApplicationSceneManifest dict" \

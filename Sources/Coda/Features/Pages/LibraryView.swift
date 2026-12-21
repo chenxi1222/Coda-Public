@@ -77,6 +77,8 @@ struct LibraryView: View {
                     .padding(.horizontal, phoneLayout.contentInset)
                     .padding(.top, Theme.Spacing.component)
                 LocalAudioLibrarySection()
+                LocalFavoritesLibrarySection()
+                    .padding(.horizontal, phoneLayout.contentInset)
                 if !aggregate.providers.isEmpty { AggregateLibrarySections() }
                 PlayerClearanceSpacer()
             }

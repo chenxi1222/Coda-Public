@@ -818,7 +818,7 @@ final class AggregateRoamingService: ObservableObject {
 
         // 2. Real ListeningLog events (completion ratio + repeat plays + early skips).
         let logTracks = ListeningLog.shared.tracks
-        let samples: [UserTasteProfile.ListeningSample] = ListeningLog.shared.events.suffix(600).compactMap { event in
+        var samples: [UserTasteProfile.ListeningSample] = ListeningLog.shared.events.suffix(600).compactMap { event in
             guard let track = logTracks[event.trackID] else { return nil }
             return UserTasteProfile.ListeningSample(
                 track: track,
@@ -827,6 +827,9 @@ final class AggregateRoamingService: ObservableObject {
                 playedAt: event.startedAt
             )
         }
+
+        // Imported Top 100 archives feed the taste profile (and Qishui played seeding below).
+        samples.append(contentsOf: ListeningHistoryImporter.shared.tasteBoostSamples())
 
         // Also seed `recentQishuiPlayed` from recent ListeningLog entries if still empty!
         if recentQishuiPlayed.isEmpty {
@@ -1065,6 +1068,11 @@ final class AggregateRoamingService: ObservableObject {
         // Prefer a liked song the user hasn't heard in the last 4 hours for fresher Heartbeat seeds.
         let freshLiked = likedIDs.filter { !taste.recentlyPlayedTrackIDs.contains($0) && !taste.blockedTrackIDs.contains($0) }
         if let pick = freshLiked.randomElement() { return pick }
+        // Also draw from imported platform Top 100 favorites on this provider.
+        let importedTop = ListeningHistoryImporter.shared.allTopSongs
+            .map(\.track)
+            .filter { $0.provider == provider && !taste.blockedTrackIDs.contains($0.id) }
+        if let pick = importedTop.prefix(30).randomElement()?.id { return pick }
         return likedIDs.randomElement()
     }
 
@@ -1072,7 +1080,15 @@ final class AggregateRoamingService: ObservableObject {
         var candidates: [Int] = []
         var seen = Set<Int>()
 
-        // High-completion tracks from ListeningLog on this provider first.
+        // 1. Imported platform Top 100 all-time favorites on this provider (highest historical taste signal).
+        let importedTopOnProvider = ListeningHistoryImporter.shared.allTopSongs
+            .map(\.track)
+            .filter { $0.provider == provider && !taste.blockedTrackIDs.contains($0.id) }
+        for track in importedTopOnProvider.prefix(10) where seen.insert(track.id).inserted {
+            candidates.append(track.id)
+        }
+
+        // 2. High-completion tracks from ListeningLog (local + imported recent plays) on this provider.
         let logTracks = ListeningLog.shared.tracks
         let completedOnProvider = ListeningLog.shared.events.reversed()
             .filter { $0.countsAsPlay }

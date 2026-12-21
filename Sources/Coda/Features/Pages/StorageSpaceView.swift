@@ -11,6 +11,8 @@ struct StorageSpaceSections: View {
     var automaticLimitMB: Int?
     let onManageDownloads: () -> Void
     @EnvironmentObject private var settings: SettingsManager
+    @State private var isExportingAudioCache = false
+    @State private var isExportingDownloads = false
 
     var body: some View {
         Group {
@@ -45,18 +47,35 @@ struct StorageSpaceSections: View {
                           systemImage: "internaldrive")
                 }
 
-                Button(action: onManageDownloads) {
-                    HStack {
-                        Label("已下载", systemImage: "arrow.down.circle")
-                        Spacer()
-                        Text(size(.downloads)).foregroundStyle(.secondary).monospacedDigit()
-                        DisclosureChevron()
+                HStack(spacing: Theme.Spacing.control) {
+                    Button(action: onManageDownloads) {
+                        HStack {
+                            Label("已下载", systemImage: "arrow.down.circle")
+                            Spacer()
+                            Text(size(.downloads)).foregroundStyle(.secondary).monospacedDigit()
+                            DisclosureChevron()
+                        }
+                        .foregroundStyle(.primary)
+                        .contentShape(Rectangle())
                     }
-                    .foregroundStyle(.primary)
-                    .contentShape(Rectangle())
+                    .buttonStyle(.plain)
+                    .accessibilityIdentifier("storageManageDownloads")
+                    if isExportingDownloads {
+                        ProgressView().controlSize(.small)
+                    } else {
+                        Button("导出") {
+                            isExportingDownloads = true
+                            Task {
+                                await CacheExportService.exportOfflineDownloadsInteractive()
+                                isExportingDownloads = false
+                            }
+                        }
+                        .buttonStyle(.borderless)
+                        .disabled(busy || (downloadsBytes ?? 0) == 0)
+                        .accessibilityLabel(Text("导出离线下载"))
+                        .accessibilityIdentifier("storageExportDownloads")
+                    }
                 }
-                .buttonStyle(.plain)
-                .accessibilityIdentifier("storageManageDownloads")
 
                 Picker(selection: $settings.downloadQuality) {
                     ForEach(DownloadQuality.allCases) { choice in
@@ -150,6 +169,10 @@ struct StorageSpaceSections: View {
         guard let snapshot = model.snapshot, !snapshot.unavailableCategories.contains(category) else { return "—" }
         return format(snapshot[category])
     }
+    private var downloadsBytes: Int64? {
+        guard let snapshot = model.snapshot, !snapshot.unavailableCategories.contains(.downloads) else { return nil }
+        return snapshot[.downloads]
+    }
     private func format(_ bytes: Int64) -> String { ByteCountFormatter.string(fromByteCount: bytes, countStyle: .file) }
     private func capacityText(_ capacity: DeviceStorageCapacity) -> some View {
         Text("已用 \(format(capacity.used))，共 \(format(capacity.total))")
@@ -190,6 +213,23 @@ struct StorageSpaceSections: View {
                 Image(systemName: item.icon)
             }
             if item.isDeletable {
+                if item == .cache(.musicCache) {
+                    if isExportingAudioCache {
+                        ProgressView().controlSize(.small)
+                    } else {
+                        Button("导出") {
+                            isExportingAudioCache = true
+                            Task {
+                                await CacheExportService.exportAudioCacheInteractive()
+                                isExportingAudioCache = false
+                            }
+                        }
+                        .buttonStyle(.borderless)
+                        .disabled(busy || (size ?? 0) == 0)
+                        .accessibilityLabel(Text("导出歌曲缓存"))
+                        .accessibilityIdentifier("storageExportAudioCache")
+                    }
+                }
                 if isClearing(item) {
                     ProgressView().controlSize(.small)
                 } else {

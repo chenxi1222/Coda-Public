@@ -23,6 +23,33 @@
          Shared.xcconfig in favour of this flat, correct declaration. -->
     <key>UILaunchScreen</key>
     <dict/>
+    <!-- Explicit scene manifest ensures SpringBoard / MediaRemote reliably foregrounds
+         Coda when tapping the Lock Screen Now Playing card or Dynamic Island on iOS 16–27
+         (including TrollStore and sideloaded installs, Issues #4 and #25).
+         The CarPlay overlay (make configure-carplay) replaces this with a
+         multiple-scenes manifest declaring the CarPlay template scene. -->
+    <key>UIApplicationSceneManifest</key>
+    <dict>
+        <key>UIApplicationSupportsMultipleScenes</key>
+        <false/>
+        <key>UISceneConfigurations</key>
+        <dict/>
+    </dict>
+    <!-- coda://nowplaying deep link: foreground activation from the Lock Screen /
+         Dynamic Island routes here and opens the player (see CodaIOSApp.onOpenURL). -->
+    <key>CFBundleURLTypes</key>
+    <array>
+        <dict>
+            <key>CFBundleTypeRole</key>
+            <string>Editor</string>
+            <key>CFBundleURLName</key>
+            <string>$(PRODUCT_BUNDLE_IDENTIFIER)</string>
+            <key>CFBundleURLSchemes</key>
+            <array>
+                <string>coda</string>
+            </array>
+        </dict>
+    </array>
     <key>UIBackgroundModes</key>
     <array>
         <string>audio</string>
@@ -71,8 +98,9 @@
     <string>$(CODA_DEVELOPER_NAME)</string>
     <!-- CarPlay is deliberately absent from this file. UISupportsCarPlay and the
          CPTemplateApplicationSceneSessionRoleApplication scene declaration are injected
-         into a generated copy of this plist by `make configure-carplay`, because the
-         CarPlay audio entitlement they depend on requires per-app approval from Apple.
+         into a generated copy of this plist by `make configure-carplay` (replacing the
+         single-scene manifest above), because the CarPlay audio entitlement they depend
+         on requires per-app approval from Apple.
          See Scripts/configure-ios.sh and the CarPlay section of the README. -->
 </dict>
 </plist>

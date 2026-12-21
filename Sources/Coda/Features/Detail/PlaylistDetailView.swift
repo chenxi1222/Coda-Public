@@ -54,6 +54,7 @@ struct PlaylistDetailView: View {
     // This page only sends playback commands; individual rows observe playback.
     private let player = PlayerService.shared
     @EnvironmentObject private var account: AccountStore
+    @ObservedObject private var localFavorites = LocalFavoritesStore.shared
     @Environment(\.horizontalSizeClass) private var horizontalSizeClass
     @Environment(\.colorScheme) private var colorScheme
     @State private var showFullDescription = false
@@ -372,9 +373,12 @@ struct PlaylistDetailView: View {
     }
 
     private func detailActions(_ detail: PlaylistDetail, horizontalPadding: CGFloat? = nil) -> some View {
-        PlaylistPrimaryActions(
-            isSaved: detail.subscribed || isOwnPlaylist,
-            canSave: canSubscribe(detail),
+        let canCloud = canSubscribe(detail)
+        let savedLocally = localFavorites.isSaved(kind: .playlist, id: detail.id)
+        let isSaved = detail.subscribed || isOwnPlaylist || savedLocally
+        return PlaylistPrimaryActions(
+            isSaved: isSaved,
+            canSave: canCloud || !isOwnPlaylist,
             canPlay: !playable.isEmpty,
             isSaving: isSubscribing,
             onToggleSaved: { toggleSubscribe(detail) },
@@ -382,6 +386,7 @@ struct PlaylistDetailView: View {
                 player.play(tracks: playable, source: detail.playSource,
                             context: .playlist(id: playlistID, name: detail.name))
             },
+            saveAccessibilityLabel: isSaved ? String(localized: "取消收藏歌单") : (canCloud ? String(localized: "收藏歌单") : String(localized: "本地收藏歌单")),
             horizontalPadding: horizontalPadding
         ) {
             playlistMoreMenu(detail)
@@ -470,19 +475,36 @@ struct PlaylistDetailView: View {
     }
 
     private func toggleSubscribe(_ detail: PlaylistDetail) {
-        guard !isSubscribing, canSubscribe(detail) else { return }
+        guard !isSubscribing else { return }
+        // A locally saved playlist toggles off locally first, even after login makes
+        // cloud subscribing available, so the star never gets stuck on.
+        if !canSubscribe(detail) || (!detail.subscribed && localFavorites.isSaved(kind: .playlist, id: detail.id)) {
+            guard !isOwnPlaylist else { return }
+            let nowSaved = localFavorites.toggle(
+                kind: .playlist,
+                id: detail.id,
+                provider: provider,
+                title: detail.name,
+                subtitle: detail.creator?.nickname ?? provider.name,
+                coverURL: detail.coverURL,
+                trackCount: detail.trackCount
+            )
+            ToastCenter.shared.show(nowSaved ? String(localized: "已本地收藏歌单（可在音乐库查看）") : String(localized: "已取消本地收藏"))
+            return
+        }
         let binding = MusicProviderContext.shared.authenticationKey
         let target = !detail.subscribed
         isSubscribing = true
+        model.detail?.subscribed = target
         Task {
             defer { isSubscribing = false }
             do {
                 try await MusicLibrary.subscribePlaylist(id: detail.id, subscribe: target)
                 guard binding == MusicProviderContext.shared.authenticationKey else { return }
-                model.detail?.subscribed = target
                 await account.refreshLibrary()
             } catch {
                 guard binding == MusicProviderContext.shared.authenticationKey else { return }
+                model.detail?.subscribed = !target
                 ToastCenter.shared.show(error.localizedDescription)
             }
         }

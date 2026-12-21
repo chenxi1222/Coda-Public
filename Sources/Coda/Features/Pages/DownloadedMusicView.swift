@@ -20,6 +20,7 @@ struct DownloadedMusicView: View {
     @State private var confirmRemoval = false
     @State private var pendingRemoval: Set<Int> = []
     @State private var isRemoving = false
+    @State private var isExportingSelection = false
 
     init(collectionID: String? = nil) {
         self.collectionID = collectionID
@@ -166,11 +167,26 @@ struct DownloadedMusicView: View {
             }
             .keyboardShortcut("a", modifiers: .command)
             .accessibilityIdentifier("select-all-downloads")
+            if isExportingSelection {
+                ProgressView().controlSize(.small)
+            } else {
+                Button("导出") {
+                    let exportIDs = selectedIDs.intersection(ids)
+                    isExportingSelection = true
+                    Task {
+                        await CacheExportService.exportOfflineDownloadsInteractive(trackIDs: exportIDs)
+                        isExportingSelection = false
+                    }
+                }
+                .disabled(selectedIDs.isEmpty)
+                .accessibilityLabel(Text("导出所选下载"))
+                .accessibilityIdentifier("export-selected-downloads")
+            }
             Button("移除下载", role: .destructive) {
                 pendingRemoval = selectedIDs.intersection(ids)
                 confirmRemoval = true
             }
-            .disabled(selectedIDs.isEmpty)
+            .disabled(selectedIDs.isEmpty || isExportingSelection)
             .accessibilityIdentifier("remove-selected-downloads")
             if !phoneLayout.isEnabled {
                 Button("完成") {

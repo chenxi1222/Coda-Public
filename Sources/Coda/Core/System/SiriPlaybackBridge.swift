@@ -23,6 +23,14 @@ public final class SiriPlaybackBridge {
 
     private init() {}
 
+    /// Lock Screen / Dynamic Island tap-to-return (coda://nowplaying deep link
+    /// and continued user activities): bring the player up when a track is loaded.
+    public func openNowPlayingIfActive() {
+        if PlayerService.shared.hasCurrentTrack {
+            PlayerService.shared.showNowPlaying = true
+        }
+    }
+
     public func playlists() async -> [SiriPlaylistRef] {
         await ensureReady()
         var seen = Set<Int>()

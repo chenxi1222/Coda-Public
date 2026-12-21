@@ -231,6 +231,11 @@ actor AudioCache {
         return Set(map.keys)
     }
 
+    /// Every complete cached copy, for the storage page's one-tap export.
+    func allCompletedEntries() throws -> [AudioCacheEntry] {
+        try completedEntries()
+    }
+
     func retain(_ entry: AudioCacheEntry) -> UUID {
         let leaseID = UUID()
         leases[leaseID] = entry.fileURL

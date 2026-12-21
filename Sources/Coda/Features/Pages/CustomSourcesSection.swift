@@ -12,6 +12,8 @@ final class CustomSourcesPresentation: ObservableObject {
         didSet { if let importError { RunLog.error(.source, "音源导入失败：\(importError)") } }
     }
     @Published var pendingDeletion: CustomSource?
+    @Published var showsTokenPrompt = false
+    @Published var tokenInput = ""
 
     /// Every file stays pickable (`.item`): scripts arrive with any extension
     /// or type the providing app gave them, and the store checks the content.
@@ -155,6 +157,21 @@ struct CustomSourcesSection: View {
                 presentation.showsLinkPrompt = true
             } label: {
                 actionLabel("在线导入", systemImage: "link.badge.plus")
+            }
+            .modifier(AccountActionStyle())
+            Button {
+                presentation.tokenInput = ""
+                presentation.showsTokenPrompt = true
+            } label: {
+                HStack {
+                    Label("GitHub 访问令牌（可选 · 解决 403）", systemImage: store.hasGitHubToken ? "key.fill" : "key")
+                    Spacer()
+                    Text(store.hasGitHubToken ? "已配置（5000 次/时）" : "未配置")
+                        .font(Theme.Typography.caption)
+                        .foregroundStyle(store.hasGitHubToken ? .green : .secondary)
+                }
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .contentShape(Rectangle())
             }
             .modifier(AccountActionStyle())
             if presentation.isImporting { ProgressView("正在导入音源…") }
@@ -370,6 +387,7 @@ struct CustomSourcesSection: View {
 
 struct CustomSourcesPresenter: ViewModifier {
     @ObservedObject var presentation: CustomSourcesPresentation
+    @ObservedObject private var store = CustomSourceStore.shared
 
     func body(content: Content) -> some View {
         content
@@ -388,6 +406,30 @@ struct CustomSourcesPresenter: ViewModifier {
                 Button("好", role: .cancel) { presentation.importError = nil }
             } message: {
                 Text(presentation.importError ?? "")
+            }
+            .alert("配置 GitHub Personal Access Token", isPresented: $presentation.showsTokenPrompt) {
+                SecureField("ghp_... 或 github_pat_...", text: $presentation.tokenInput)
+                    .autocorrectionDisabled()
+                Button("保存令牌") {
+                    let cleaned = presentation.tokenInput.trimmingCharacters(in: .whitespacesAndNewlines)
+                    if !cleaned.isEmpty {
+                        store.saveGitHubToken(cleaned)
+                        ToastCenter.shared.show(store.hasGitHubToken
+                            ? "已安全保存到本机钥匙串（限额 5000 次/时）"
+                            : "令牌保存失败，请重试")
+                    }
+                    presentation.tokenInput = ""
+                }
+                if store.hasGitHubToken {
+                    Button("清除已保存令牌", role: .destructive) {
+                        store.clearGitHubToken()
+                        presentation.tokenInput = ""
+                        ToastCenter.shared.show("已清除 GitHub 令牌")
+                    }
+                }
+                Button("取消", role: .cancel) { presentation.tokenInput = "" }
+            } message: {
+                Text("在线导入 GitHub 上的音源脚本时，匿名访问易触发每小时 60 次的 HTTP 403 限流。配置个人只读令牌（仅存系统钥匙串，绝不上传，也不会发给非 GitHub 链接）后可提升至 5000 次/时。")
             }
             .alert("删除音源？", isPresented: Binding(get: { presentation.pendingDeletion != nil },
                                                  set: { if !$0 { presentation.pendingDeletion = nil } }),

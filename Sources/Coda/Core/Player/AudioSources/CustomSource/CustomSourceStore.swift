@@ -1,5 +1,91 @@
 import Foundation
 import os.log
+import Security
+
+/// Minimal Keychain wrapper storing the user's optional GitHub Personal Access Token
+/// strictly in system Keychain (never written to UserDefaults, logs, or sync snapshots).
+/// Ported from the enhanced build's v1.5.0 token support; the local build has no
+/// repository-subscription module, so the token only authenticates the online
+/// import / re-download fetch in `CustomSourceStore.importOnline`.
+enum GitHubTokenKeychain {
+    private static var service: String { CodaIdentity.keychainService("github-token") }
+    private static let account = "pat"
+
+    /// Hosts the token may be sent to. Online import accepts arbitrary URLs, so
+    /// the Authorization header must never leak to a non-GitHub host.
+    private static let gitHubHosts: Set<String> = ["api.github.com", "raw.githubusercontent.com", "github.com"]
+
+    static func isGitHubURL(_ url: URL) -> Bool {
+        url.scheme?.lowercased() == "https"
+            && gitHubHosts.contains(url.host?.lowercased() ?? "")
+    }
+
+    /// Adds `Authorization: Bearer …` when a token is stored and the URL is a
+    /// GitHub host. Returns whether a token was applied.
+    @discardableResult
+    static func applyAuthorization(to request: inout URLRequest) -> Bool {
+        guard let url = request.url, isGitHubURL(url), let token = load() else { return false }
+        request.setValue("Bearer \(token)", forHTTPHeaderField: "Authorization")
+        if url.host?.lowercased() == "api.github.com" {
+            request.setValue("application/vnd.github+json", forHTTPHeaderField: "Accept")
+        }
+        return true
+    }
+
+    static func load() -> String? {
+        let query: [String: Any] = [
+            kSecClass as String: kSecClassGenericPassword,
+            kSecAttrService as String: service,
+            kSecAttrAccount as String: account,
+            kSecReturnData as String: true,
+            kSecMatchLimit as String: kSecMatchLimitOne,
+        ]
+        var result: AnyObject?
+        let status = SecItemCopyMatching(query as CFDictionary, &result)
+        guard status == errSecSuccess,
+              let data = result as? Data,
+              let token = String(data: data, encoding: .utf8)?.trimmingCharacters(in: .whitespacesAndNewlines),
+              !token.isEmpty else {
+            return nil
+        }
+        return token
+    }
+
+    @discardableResult
+    static func save(_ raw: String) -> Bool {
+        let trimmed = raw.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty else {
+            clear()
+            return false
+        }
+        let data = Data(trimmed.utf8)
+        let query: [String: Any] = [
+            kSecClass as String: kSecClassGenericPassword,
+            kSecAttrService as String: service,
+            kSecAttrAccount as String: account,
+        ]
+        let attributes: [String: Any] = [
+            kSecValueData as String: data,
+            kSecAttrAccessible as String: kSecAttrAccessibleAfterFirstUnlockThisDeviceOnly,
+        ]
+        var status = SecItemUpdate(query as CFDictionary, attributes as CFDictionary)
+        if status == errSecItemNotFound {
+            var item = query
+            for (k, v) in attributes { item[k] = v }
+            status = SecItemAdd(item as CFDictionary, nil)
+        }
+        return status == errSecSuccess
+    }
+
+    static func clear() {
+        let query: [String: Any] = [
+            kSecClass as String: kSecClassGenericPassword,
+            kSecAttrService as String: service,
+            kSecAttrAccount as String: account,
+        ]
+        SecItemDelete(query as CFDictionary)
+    }
+}
 
 /// One imported LX Music custom-source script.
 struct CustomSource: Codable, Identifiable, Hashable, Sendable {
@@ -47,6 +133,7 @@ final class CustomSourceStore: ObservableObject {
 
     enum ImportError: LocalizedError {
         case empty, tooLarge, notScript, invalidURL, download(Int)
+        case rateLimited(statusCode: Int, hasToken: Bool, resetHeader: String?)
 
         var errorDescription: String? {
             switch self {
@@ -55,6 +142,8 @@ final class CustomSourceStore: ObservableObject {
             case .notScript: return String(localized: "不是有效的音源脚本")
             case .invalidURL: return String(localized: "请输入 http 或 https 链接")
             case .download(let status): return String(localized: "下载失败（HTTP \(status)）")
+            case .rateLimited(let status, let hasToken, let resetHeader):
+                return CustomSourceStore.rateLimitMessage(statusCode: status, resetHeader: resetHeader, hasToken: hasToken)
             }
         }
     }
@@ -63,6 +152,7 @@ final class CustomSourceStore: ObservableObject {
     private static let log = Logger(subsystem: "wow.caicai.coda", category: "custom-source")
 
     @Published private(set) var sources: [CustomSource] = []
+    @Published private(set) var hasGitHubToken: Bool = GitHubTokenKeychain.load() != nil
     @Published private(set) var statuses: [String: Status] = [:]
     @Published private(set) var updateNotices: [String: LXScriptRuntime.UpdateNotice] = [:]
 
@@ -90,6 +180,32 @@ final class CustomSourceStore: ObservableObject {
 
     var enabledSources: [CustomSource] { sources.filter(\.isEnabled) }
     var hasEnabledSources: Bool { sources.contains(where: \.isEnabled) }
+
+    // MARK: - GitHub Token
+
+    func saveGitHubToken(_ token: String) {
+        GitHubTokenKeychain.save(token)
+        hasGitHubToken = GitHubTokenKeychain.load() != nil
+    }
+
+    func clearGitHubToken() {
+        GitHubTokenKeychain.clear()
+        hasGitHubToken = false
+    }
+
+    nonisolated static func rateLimitMessage(statusCode: Int, resetHeader: String?, hasToken: Bool) -> String {
+        var resetNote = ""
+        if let raw = resetHeader?.trimmingCharacters(in: .whitespacesAndNewlines),
+           let epoch = TimeInterval(raw), epoch > 0 {
+            let resetDate = Date(timeIntervalSince1970: epoch)
+            let minutes = max(1, Int(ceil(resetDate.timeIntervalSinceNow / 60)))
+            resetNote = "（约 \(minutes) 分钟后恢复）"
+        }
+        if hasToken {
+            return "GitHub API 限流（HTTP \(statusCode)）\(resetNote)，请检查令牌权限或稍后重试"
+        }
+        return "GitHub 匿名请求已达每小时上限（HTTP \(statusCode)）\(resetNote)，可在下方配置 GitHub Token 提升至 5000 次/时"
+    }
 
     // MARK: - Import
 
@@ -145,8 +261,17 @@ final class CustomSourceStore: ObservableObject {
               ["http", "https"].contains(url.scheme?.lowercased() ?? "") else { throw ImportError.invalidURL }
         var request = URLRequest(url: url, timeoutInterval: 20)
         request.setValue("Mozilla/5.0", forHTTPHeaderField: "User-Agent")
+        // GitHub-hosted scripts (api.github.com / raw.githubusercontent.com /
+        // github.com) get the stored token so anonymous 403 rate limits do not
+        // block the import; other hosts never see it.
+        let hasToken = GitHubTokenKeychain.applyAuthorization(to: &request)
         let (data, response) = try await URLSession.shared.data(for: request)
         if let http = response as? HTTPURLResponse, !(200..<300).contains(http.statusCode) {
+            if url.host?.lowercased() == "api.github.com", http.statusCode == 403 || http.statusCode == 429 {
+                throw ImportError.rateLimited(
+                    statusCode: http.statusCode, hasToken: hasToken,
+                    resetHeader: http.value(forHTTPHeaderField: "X-RateLimit-Reset"))
+            }
             throw ImportError.download(http.statusCode)
         }
         return try await importScript(data, fileName: url.lastPathComponent, sourceURL: url.absoluteString)

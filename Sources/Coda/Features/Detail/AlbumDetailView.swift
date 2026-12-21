@@ -27,6 +27,7 @@ struct AlbumDetailView: View {
 
     private let player = PlayerService.shared
     @EnvironmentObject private var account: AccountStore
+    @ObservedObject private var localFavorites = LocalFavoritesStore.shared
     @Environment(\.horizontalSizeClass) private var horizontalSizeClass
     @Environment(\.colorScheme) private var colorScheme
     @Environment(\.replaceDestination) private var replaceDestination
@@ -290,15 +291,17 @@ struct AlbumDetailView: View {
             }(),
             showsInlineSearch: !usesPlaylistStyle
         ) {
+            let canCloudSave = provider.supports(.collectionAlbums) && account.isLoggedIn(on: provider)
+            let isSavedState = isSubscribed || localFavorites.isSaved(kind: .album, id: albumID)
             PlaylistPrimaryActions(
-                isSaved: isSubscribed, canSave: provider.supports(.collectionAlbums) && account.isLoggedIn(on: provider) && !isLoading,
+                isSaved: isSavedState, canSave: !isLoading,
                 canPlay: !displayedTracks.isEmpty, isSaving: isSubscribing,
                 onToggleSaved: toggleSubscribe,
                 onPlayAll: {
                     player.play(tracks: displayedTracks, source: .album(albumID),
                                 context: .album(id: albumID, name: album.name))
                 },
-                saveAccessibilityLabel: isSubscribed ? String(localized: "取消收藏专辑") : String(localized: "收藏专辑"),
+                saveAccessibilityLabel: isSavedState ? String(localized: "取消收藏专辑") : (canCloudSave ? String(localized: "收藏专辑") : String(localized: "本地收藏专辑")),
                 saveAccessibilityIdentifier: "albumSubscribe"
             ) {
                 Menu {
@@ -363,20 +366,38 @@ struct AlbumDetailView: View {
 
     private func toggleSubscribe() {
         guard !isSubscribing else { return }
+        let canCloudSave = provider.supports(.collectionAlbums) && account.isLoggedIn(on: provider)
+        // A locally saved album toggles off locally first, even after login makes
+        // cloud saving available, so the star never gets stuck on.
+        if !canCloudSave || (!isSubscribed && localFavorites.isSaved(kind: .album, id: albumID)) {
+            guard let album else { return }
+            let nowSaved = localFavorites.toggle(
+                kind: .album,
+                id: albumID,
+                provider: provider,
+                title: album.name,
+                subtitle: album.artist?.name ?? provider.name,
+                coverURL: album.picUrl,
+                trackCount: tracks.count
+            )
+            ToastCenter.shared.show(nowSaved ? String(localized: "已本地收藏专辑（可在音乐库查看）") : String(localized: "已取消本地收藏"))
+            return
+        }
         refreshGate.invalidate()
         isSubscribing = true
         let binding = MusicProviderContext.shared.authenticationKey
         let target = !isSubscribed
+        isSubscribed = target
         Task {
             defer { isSubscribing = false }
             do {
                 try await MusicLibrary.subscribeAlbum(id: albumID, subscribe: target)
                 guard binding == MusicProviderContext.shared.authenticationKey else { return }
-                isSubscribed = target
                 ToastCenter.shared.show(isSubscribed ? String(localized: "已收藏专辑") : String(localized: "已取消收藏"))
                 await refreshCollection(force: true)
             } catch {
                 guard binding == MusicProviderContext.shared.authenticationKey else { return }
+                isSubscribed = !target
                 ToastCenter.shared.show(error.localizedDescription)
             }
         }
