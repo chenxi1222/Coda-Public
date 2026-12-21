@@ -598,6 +598,8 @@ final class PlayerService: ObservableObject {
     /// Cleared immediately on any explicit user pause so we never fight manual controls.
     private var pausedByHeadphoneRemovalAt: Date?
     private var headphoneAutoResumeTask: Task<Void, Never>?
+    private var hasTriggeredLaunchAutoPlay = false
+    private var launchAutoPlayTask: Task<Void, Never>?
 
     #if os(macOS)
     private var lastMacOutputWasHeadphones = false
@@ -1628,7 +1630,10 @@ final class PlayerService: ObservableObject {
                 } else {
                     pinnedSource = external?.pin.map { PinnedPlaybackSource(trackID: track.id, pin: $0) }
                 }
-                if choice != nil { ToastCenter.shared.show(PlaybackSourceChoice.switchedMessage(external: external, served: actual)) }
+                if let choice {
+                    TrackSourcePreferenceStore.shared.remember(track: track, choice: choice, servedQuality: actual)
+                    ToastCenter.shared.show(PlaybackSourceChoice.switchedMessage(external: external, served: actual))
+                }
                 if let actual, !alwaysHighest, actual != quality {
                     ToastCenter.shared.show("当前可播放音质为\(actual.displayName)")
                 }
@@ -3685,6 +3690,7 @@ final class PlayerService: ObservableObject {
                 Task { @MainActor in
                     await PlatformCatalogStore.shared.prepareCatalog()
                     savedQueue.forEach { PlatformCatalogStore.shared.restore($0) }
+                    self.scheduleAutoPlayOnLaunchIfNeeded()
                 }
             } catch { ToastCenter.shared.show(error.localizedDescription) }
             return
@@ -3701,6 +3707,66 @@ final class PlayerService: ObservableObject {
             currentTrack = activeQueue[idx]
             duration = activeQueue[idx].duration
             NowPlayingManager.shared.updateMetadata(for: activeQueue[idx], duration: duration)
+            scheduleAutoPlayOnLaunchIfNeeded()
+        }
+    }
+
+    /// Pure decision helper so launch auto-play policy can be unit-tested cleanly.
+    nonisolated static func shouldAutoPlayOnLaunch(
+        enhancedFeaturesEnabled: Bool,
+        autoPlayOnLaunchEnabled: Bool,
+        hasRestoredTrack: Bool,
+        alreadyPlaying: Bool,
+        isRunningTests: Bool,
+        voiceMicOrInterrupted: Bool
+    ) -> Bool {
+        enhancedFeaturesEnabled
+            && autoPlayOnLaunchEnabled
+            && hasRestoredTrack
+            && !alreadyPlaying
+            && !isRunningTests
+            && !voiceMicOrInterrupted
+    }
+
+    /// Cold-launch auto-resume (default OFF): after the saved session is
+    /// restored, resume the last track at its saved progress. Strictly
+    /// yields to calls and WeChat/QQ voice (mic route / interruption /
+    /// secondary-audio hint), re-checked after a short settle delay.
+    private func scheduleAutoPlayOnLaunchIfNeeded() {
+        guard !hasTriggeredLaunchAutoPlay else { return }
+        hasTriggeredLaunchAutoPlay = true
+        let runningTests = ProcessInfo.processInfo.environment["XCTestConfigurationFilePath"] != nil
+        guard Self.shouldAutoPlayOnLaunch(
+            enhancedFeaturesEnabled: SettingsManager.shared.enhancedFeaturesEnabled,
+            autoPlayOnLaunchEnabled: SettingsManager.shared.autoPlayOnLaunchEnabled,
+            hasRestoredTrack: currentTrack != nil,
+            alreadyPlaying: isPlaying,
+            isRunningTests: runningTests,
+            voiceMicOrInterrupted: false
+        ) else { return }
+
+        launchAutoPlayTask?.cancel()
+        launchAutoPlayTask = Task { @MainActor [weak self] in
+            try? await Task.sleep(for: .milliseconds(400))
+            guard !Task.isCancelled, let self else { return }
+            #if os(iOS)
+            let session = AVAudioSession.sharedInstance()
+            let blocked = self.isAudioSessionInterrupted
+                || session.secondaryAudioShouldBeSilencedHint
+                || Self.isIOSRouteUsingVoiceMicrophone()
+            #else
+            let blocked = false
+            #endif
+            guard Self.shouldAutoPlayOnLaunch(
+                enhancedFeaturesEnabled: SettingsManager.shared.enhancedFeaturesEnabled,
+                autoPlayOnLaunchEnabled: SettingsManager.shared.autoPlayOnLaunchEnabled,
+                hasRestoredTrack: self.currentTrack != nil,
+                alreadyPlaying: self.isPlaying,
+                isRunningTests: runningTests,
+                voiceMicOrInterrupted: blocked
+            ) else { return }
+            RunLog.info(.playback, "启动自动续播触发：\(self.currentTrack.map(PlaybackDiagnostics.name) ?? "") at=\(Int(self.progress))s")
+            self.resumePlaybackReliably(reason: "launch-auto-play")
         }
     }
 

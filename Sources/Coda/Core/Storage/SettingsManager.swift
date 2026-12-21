@@ -468,10 +468,12 @@ final class SettingsManager: ObservableObject {
         static let aggregateRoamingWeights = "settings.aggregateRoamingWeights"
         static let aggregateRoamingTasteBoostEnabled = "settings.aggregateRoamingTasteBoostEnabled"
         static let lowPowerMode = "settings.lowPowerMode"
+        static let preferHighestQualityOverSpeed = "settings.preferHighestQualityOverSpeed"
         static let embedAudioMetadataOnDownload = "settings.embedAudioMetadataOnDownload"
         static let enhancedFeaturesEnabled = "settings.enhancedFeaturesEnabled"
         static let enhancedEasterEggUnlocked = "settings.enhancedEasterEggUnlocked"
         static let autoResumeOnHeadphonesReconnect = "settings.autoResumeOnHeadphonesReconnect"
+        static let autoPlayOnLaunchEnabled = "settings.autoPlayOnLaunchEnabled"
         static let playerActionBarItems = "settings.playerActionBarItems"
         static let titleMarqueeEnabled = "settings.titleMarqueeEnabled"
         static let bluetoothDrivingTriggerMode = "settings.bluetoothDrivingTriggerMode"
@@ -771,6 +773,14 @@ final class SettingsManager: ObservableObject {
         }
     }
 
+    /// Automatically resumes playing the last saved track & timestamp when opening the app (default OFF).
+    @Published var autoPlayOnLaunchEnabled: Bool {
+        didSet {
+            RunLog.setting("打开应用自动继续播放", oldValue, autoPlayOnLaunchEnabled)
+            UserDefaults.standard.set(autoPlayOnLaunchEnabled, forKey: Keys.autoPlayOnLaunchEnabled)
+        }
+    }
+
     /// Customizable ordered list of quick-action icons shown in the Now Playing utility bar.
     @Published var playerActionBarItems: [PlayerActionBarItem] {
         didSet {
@@ -803,6 +813,14 @@ final class SettingsManager: ObservableObject {
         didSet {
             RunLog.setting("写入标签与封面", oldValue, embedAudioMetadataOnDownload)
             UserDefaults.standard.set(embedAudioMetadataOnDownload, forKey: Keys.embedAudioMetadataOnDownload)
+        }
+    }
+
+    /// Waits for custom/high-tier sources when auto-resolving lossless/Hi-Res/Master tracks instead of settling for fast low-bitrate official streams (default ON; Issue #29).
+    @Published var preferHighestQualityOverSpeed: Bool {
+        didSet {
+            RunLog.setting("最高音质优先多源比对", oldValue, preferHighestQualityOverSpeed)
+            UserDefaults.standard.set(preferHighestQualityOverSpeed, forKey: Keys.preferHighestQualityOverSpeed)
         }
     }
 
@@ -1217,6 +1235,7 @@ final class SettingsManager: ObservableObject {
         enhancedEasterEggUnlocked = defaults.object(forKey: Keys.enhancedEasterEggUnlocked) as? Bool ?? storedEnhanced
         localAudioLibraryEnabled = defaults.object(forKey: Keys.localAudioLibraryEnabled) as? Bool ?? false
         lowPowerMode = defaults.object(forKey: Keys.lowPowerMode) as? Bool ?? false
+        preferHighestQualityOverSpeed = defaults.object(forKey: Keys.preferHighestQualityOverSpeed) as? Bool ?? true
         embedAudioMetadataOnDownload = defaults.object(forKey: Keys.embedAudioMetadataOnDownload) as? Bool ?? true
         titleMarqueeEnabled = defaults.object(forKey: Keys.titleMarqueeEnabled) as? Bool ?? true
         Keys.legacyAutoMixKeys.forEach(defaults.removeObject(forKey:))
@@ -1282,6 +1301,7 @@ final class SettingsManager: ObservableObject {
         }
         aggregateRoamingTasteBoostEnabled = defaults.object(forKey: Keys.aggregateRoamingTasteBoostEnabled) as? Bool ?? true
         autoResumeOnHeadphonesReconnect = defaults.object(forKey: Keys.autoResumeOnHeadphonesReconnect) as? Bool ?? true
+        autoPlayOnLaunchEnabled = defaults.object(forKey: Keys.autoPlayOnLaunchEnabled) as? Bool ?? false
         if let rawActionItems = defaults.stringArray(forKey: Keys.playerActionBarItems) {
             playerActionBarItems = PlayerActionBarItem.decoded(from: rawActionItems)
         } else {

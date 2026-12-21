@@ -1,3 +1,4 @@
+import AVFoundation
 import Combine
 import Foundation
 import SwiftUI
@@ -10,6 +11,7 @@ struct ChorusSegment: Equatable, Sendable {
     enum Source: String, Sendable {
         case official = "官方副歌"
         case lyrics = "歌词识别"
+        case audioEnergy = "声学高潮"
         case estimated = "智能高潮"
     }
 
@@ -84,7 +86,8 @@ struct ChorusPreviewWindow: Equatable, Sendable {
 /// Resolution priority (runs once per track change, cached in memory):
 /// 1. Official millisecond chorus timestamps (`interface.music.163.com/api/song/chorus`) for NetEase tracks.
 /// 2. Instant offline lyric hook/chorus repetition detector (works across QQ, Kugou, Qishui, Spotify, NetEase, etc.).
-/// 3. Golden-section climax fallback (~32% of duration, snapped to nearest lyric line when available).
+/// 3. Acoustic RMS energy peak analysis (1-second windows) on cached/local audio when lyrics give no chorus.
+/// 4. Golden-section climax fallback (~32% of duration, snapped to nearest lyric line when available).
 @MainActor
 final class ChorusLocatorService: ObservableObject {
     static let shared = ChorusLocatorService()
@@ -395,6 +398,7 @@ final class ChorusLocatorService: ObservableObject {
                     if Task.isCancelled { return }
                     if track.provider == .netease, self.cache[trackID]?.source == .official { break }
                     if track.provider != .netease, self.cache[trackID]?.source == .lyrics { break }
+                    if self.cache[trackID]?.source == .audioEnergy { break }
                     try? await Task.sleep(nanoseconds: 40_000_000)
                 }
             }
@@ -429,7 +433,7 @@ final class ChorusLocatorService: ObservableObject {
 
     private func resolvedBestSegment(for track: Track, duration: TimeInterval, lyrics: ParsedLyrics?) -> ChorusSegment {
         if let existing = segment(for: track.id),
-           existing.source == .official || existing.source == .lyrics {
+           existing.source == .official || existing.source == .lyrics || existing.source == .audioEnergy {
             return existing
         }
         if let fromLyrics = Self.detectFromLyrics(trackID: track.id, lyrics: lyrics, duration: duration, trackTitle: track.name) {
@@ -529,28 +533,65 @@ final class ChorusLocatorService: ObservableObject {
         }
 
         // Instant hit if we already have an official or lyric-verified entry cached.
+        // A cached acoustic result also counts, except on NetEase where the
+        // official timestamps may still upgrade it below.
         if let cached = cache[track.id],
-           cached.source == .official || (cached.source == .lyrics && track.provider != .netease) {
+           cached.source == .official
+            || ((cached.source == .lyrics || cached.source == .audioEnergy) && track.provider != .netease) {
             currentSegment = cached
             return
         }
 
         // Immediate offline lyric or golden-section estimate so UI marker appears without waiting on network.
-        let instant = Self.detectFromLyrics(trackID: track.id, lyrics: lyrics, duration: duration, trackTitle: track.name)
+        // Never downgrade a cached acoustic result back to the estimate.
+        let lyricMatch = Self.detectFromLyrics(trackID: track.id, lyrics: lyrics, duration: duration, trackTitle: track.name)
+        let instant = lyricMatch
             ?? Self.estimatedFallback(trackID: track.id, lyrics: lyrics, duration: duration)
-        store(instant)
-        currentSegment = instant
+        if cache[track.id]?.source == .audioEnergy, instant.source == .estimated {
+            currentSegment = cache[track.id]
+        } else {
+            store(instant)
+            currentSegment = instant
+        }
 
-        // For NetEase tracks, asynchronously upgrade to exact official millisecond chorus timestamps.
-        guard track.provider == .netease, track.id > 0 else { return }
         let trackID = track.id
+        let trackProvider = track.provider
+        let hadLyricMatch = lyricMatch != nil
+        let snapshotLyrics = lyrics
         resolveTask = Task { [weak self] in
-            guard let official = await Self.fetchOfficialNeteaseChorus(songID: trackID, duration: duration),
-                  !Task.isCancelled else { return }
-            await MainActor.run { [weak self] in
-                guard let self, PlayerService.shared.currentTrack?.id == trackID else { return }
-                self.store(official)
-                self.currentSegment = official
+            // 1. For NetEase tracks, asynchronously upgrade to exact official
+            //    millisecond chorus timestamps.
+            if trackProvider == .netease, trackID > 0,
+               let official = await Self.fetchOfficialNeteaseChorus(songID: trackID, duration: duration),
+               !Task.isCancelled {
+                await MainActor.run { [weak self] in
+                    guard let self, PlayerService.shared.currentTrack?.id == trackID else { return }
+                    self.store(official)
+                    self.currentSegment = official
+                }
+                return
+            }
+            guard !Task.isCancelled else { return }
+
+            // 2. No official chorus and no structural lyric repetition: analyze
+            //    real acoustic RMS energy on the cached copy if one exists.
+            if !hadLyricMatch,
+               let cachedEntry = try? await AudioCache.shared.fallbackEntry(for: trackID),
+               !Task.isCancelled,
+               let acoustic = await Self.detectFromAudioEnergy(
+                   fileURL: cachedEntry.fileURL,
+                   trackID: trackID,
+                   duration: duration,
+                   lyrics: snapshotLyrics
+               ),
+               !Task.isCancelled {
+                await MainActor.run { [weak self] in
+                    guard let self, PlayerService.shared.currentTrack?.id == trackID else { return }
+                    if self.cache[trackID]?.source != .official && self.cache[trackID]?.source != .lyrics {
+                        self.store(acoustic)
+                        self.currentSegment = acoustic
+                    }
+                }
             }
         }
     }
@@ -692,7 +733,129 @@ final class ChorusLocatorService: ObservableObject {
         return ChorusSegment(trackID: trackID, startTime: startTime, endTime: clampedEnd, source: .lyrics)
     }
 
-    // MARK: - Layer 3: Smart Golden-Section Climax Fallback
+    // MARK: - Layer 3: Real Acoustic RMS Energy + Pre-Chorus Contrast Analyzer
+
+    /// Analyzes 1-second RMS loudness windows from a local/cached audio file and finds the strongest
+    /// sustained climax block in the 18%–64% window (high sustained energy + sharpest swell over
+    /// the preceding 8s pre-chorus). Pure helper `bestChorusSecond(fromEnergyCurve:duration:)` is unit-tested.
+    nonisolated static func detectFromAudioEnergy(
+        fileURL: URL,
+        trackID: Int,
+        duration: TimeInterval,
+        lyrics: ParsedLyrics?
+    ) async -> ChorusSegment? {
+        guard duration > 30, FileManager.default.fileExists(atPath: fileURL.path) else { return nil }
+        let energies = await Task.detached(priority: .utility) { () -> [Double] in
+            Self.computeOneSecondRMSEnergy(at: fileURL)
+        }.value
+        guard let bestStart = bestChorusSecond(fromEnergyCurve: energies, duration: duration) else { return nil }
+        var snappedStart = bestStart
+        if let lines = lyrics?.lines, !lines.isEmpty {
+            let valid = lines.filter { $0.time.isFinite && $0.time >= 12 && $0.time < duration - 12 && !isCreditLine($0.text) }
+            if let nearest = valid.min(by: { abs($0.time - bestStart) < abs($1.time - bestStart) }),
+               abs(nearest.time - bestStart) <= 4.0 {
+                snappedStart = nearest.time
+            }
+        }
+        let endTime = min(duration - 2.0, snappedStart + 34.0)
+        return ChorusSegment(trackID: trackID, startTime: snappedStart, endTime: max(snappedStart + 14.0, endTime), source: .audioEnergy)
+    }
+
+    nonisolated static func bestChorusSecond(fromEnergyCurve energies: [Double], duration: TimeInterval) -> TimeInterval? {
+        let totalSecs = energies.count
+        guard totalSecs >= 35 else { return nil }
+        let blockLen = 20
+        let preLen = 8
+        let minStart = max(preLen, Int((Double(totalSecs) * 0.18).rounded()))
+        let maxStart = min(totalSecs - blockLen - 4, Int((Double(totalSecs) * 0.64).rounded()))
+        guard maxStart > minStart else { return nil }
+
+        let peakEnergy = energies.max() ?? 0
+        guard peakEnergy > 0.001 else { return nil }
+        let norm = energies.map { $0 / peakEnergy }
+
+        // Prefix sums for O(1) window means
+        var prefix = [0.0]
+        prefix.reserveCapacity(totalSecs + 1)
+        for v in norm { prefix.append(prefix.last! + v) }
+        func mean(_ lo: Int, _ hi: Int) -> Double {
+            guard hi > lo else { return 0 }
+            return (prefix[hi] - prefix[lo]) / Double(hi - lo)
+        }
+
+        var bestScore = -Double.infinity
+        var bestSec: Int?
+        for s in minStart...maxStart {
+            let sustained = mean(s, s + blockLen)
+            let pre = mean(max(0, s - preLen), s)
+            let swell = max(0, sustained - pre)
+            let score = sustained * 0.62 + swell * 0.38
+            if score > bestScore {
+                bestScore = score
+                bestSec = s
+            }
+        }
+        return bestSec.map(TimeInterval.init)
+    }
+
+    private nonisolated static func computeOneSecondRMSEnergy(at url: URL) -> [Double] {
+        let asset = AVURLAsset(url: url)
+        guard let reader = try? AVAssetReader(asset: asset) else { return [] }
+        let semaphore = DispatchSemaphore(value: 0)
+        var track: AVAssetTrack?
+        Task {
+            track = try? await asset.loadTracks(withMediaType: .audio).first
+            semaphore.signal()
+        }
+        semaphore.wait()
+        guard let audioTrack = track else { return [] }
+
+        let sampleRate = 8_000
+        let outputSettings: [String: Any] = [
+            AVFormatIDKey: kAudioFormatLinearPCM,
+            AVSampleRateKey: sampleRate,
+            AVNumberOfChannelsKey: 1,
+            AVLinearPCMBitDepthKey: 32,
+            AVLinearPCMIsFloatKey: true,
+            AVLinearPCMIsBigEndianKey: false,
+            AVLinearPCMIsNonInterleaved: false,
+        ]
+        let output = AVAssetReaderTrackOutput(track: audioTrack, outputSettings: outputSettings)
+        output.alwaysCopiesSampleData = false
+        guard reader.canAdd(output) else { return [] }
+        reader.add(output)
+        guard reader.startReading() else { return [] }
+
+        var energies: [Double] = []
+        var accumSq = 0.0
+        var accumCount = 0
+        while reader.status == .reading, let sampleBuffer = output.copyNextSampleBuffer() {
+            guard let block = CMSampleBufferGetDataBuffer(sampleBuffer) else { continue }
+            var length = 0
+            var dataPtr: UnsafeMutablePointer<Int8>?
+            let status = CMBlockBufferGetDataPointer(block, atOffset: 0, lengthAtOffsetOut: nil, totalLengthOut: &length, dataPointerOut: &dataPtr)
+            guard status == kCMBlockBufferNoErr, let ptr = dataPtr, length >= 4 else { continue }
+            let floatCount = length / MemoryLayout<Float>.size
+            ptr.withMemoryRebound(to: Float.self, capacity: floatCount) { floats in
+                for i in 0..<floatCount {
+                    let v = Double(floats[i])
+                    accumSq += v * v
+                    accumCount += 1
+                    if accumCount >= sampleRate {
+                        energies.append(sqrt(accumSq / Double(accumCount)))
+                        accumSq = 0
+                        accumCount = 0
+                    }
+                }
+            }
+        }
+        if accumCount > sampleRate / 2 {
+            energies.append(sqrt(accumSq / Double(accumCount)))
+        }
+        return energies
+    }
+
+    // MARK: - Layer 4: Smart Golden-Section Climax Fallback
 
     nonisolated static func estimatedFallback(
         trackID: Int,

@@ -250,6 +250,14 @@ private struct GeneralSettingsPage: View {
                         .foregroundStyle(.secondary)
                 }
             }
+            Toggle(isOn: $settings.autoPlayOnLaunchEnabled) {
+                VStack(alignment: .leading, spacing: Theme.Spacing.tight) {
+                    Text("打开应用自动继续播放")
+                    Text("默认关闭；开启后每次打开 App 会自动从上次听到的歌曲与进度无缝继续播放（通话或麦克风占用时自动避让）")
+                        .font(Theme.Typography.caption)
+                        .foregroundStyle(.secondary)
+                }
+            }
         } header: {
             Text("增强功能")
         }
@@ -946,13 +954,37 @@ private struct AutoMixSettingsPage: View {
 }
 
 private struct CustomSourcesSettingsPage: View {
+    @EnvironmentObject private var settings: SettingsManager
+    @ObservedObject private var trackSourcePrefs = TrackSourcePreferenceStore.shared
     @StateObject private var presentation = CustomSourcesPresentation()
     @StateObject private var fileImporter = FilePicker()
 
     var body: some View {
         // Alerts hang off the container, not the Form, so they survive List updates.
         VStack(spacing: 0) {
-            SettingsPageForm { CustomSourcesSection(presentation: presentation) }
+            SettingsPageForm {
+                if settings.enhancedFeaturesEnabled {
+                    Section("音源解析策略") {
+                        Toggle(isOn: $settings.preferHighestQualityOverSpeed) {
+                            VStack(alignment: .leading, spacing: Theme.Spacing.tight) {
+                                Text("最高音质优先（多源比对择优 + 单曲记忆）")
+                                Text("自动模式请求无损/Hi-Res/母带时，耐心等待自定义源返回更高音质而不被官方 320K 抢先截胡；并自动记住你手动切过的高音质音源，下次播放直接沿用")
+                                    .font(Theme.Typography.caption)
+                                    .foregroundStyle(.secondary)
+                            }
+                        }
+                        if trackSourcePrefs.count > 0 {
+                            Button(role: .destructive) {
+                                trackSourcePrefs.clearAll()
+                                ToastCenter.shared.show("已清除所有单曲音源记忆")
+                            } label: {
+                                Label("清除单曲音源记忆（\(trackSourcePrefs.count) 首）", systemImage: "arrow.counterclockwise")
+                            }
+                        }
+                    }
+                }
+                CustomSourcesSection(presentation: presentation)
+            }
                 .filePickerHost(fileImporter)
         }
         .modifier(CustomSourcesPresenter(presentation: presentation))
