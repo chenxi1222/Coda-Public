@@ -216,7 +216,10 @@ final class ExploreCategoryModel: ObservableObject {
                     switch result {
                     case .success(let page):
                         rounds[round][key] = page.playlists
-                        states[key]?.next = page.next
+                        // An empty page ends this source even if the plugin
+                        // still claims hasMore, so the shelf's auto-paging
+                        // sentinel cannot loop loadMore forever.
+                        states[key]?.next = page.playlists.isEmpty ? nil : page.next
                         mix()
                     case .failure(let error):
                         states[key]?.error = error.localizedDescription
