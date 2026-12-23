@@ -1018,9 +1018,6 @@ private struct ExperimentalFeaturesSettingsSection: View {
             DetailedToggleRow("接收开发者远程公告",
                    detail: "启动时检查开发者公告（节日提示与重要通知），同一公告只显示一次",
                    isOn: $settings.remoteAnnouncementsEnabled)
-            DetailedToggleRow("写入标签与封面",
-                   detail: "下载完成时把歌名、歌手、专辑与封面写入音频文件标签",
-                   isOn: $settings.embedAudioMetadataOnDownload)
             DetailedToggleRow("轻量省电模式",
                    detail: "开启后旁路实时音效 DSP 以省电，专业音效暂不生效；关闭后恢复常规音效配置",
                    isOn: $settings.lowPowerMode)

@@ -103,6 +103,22 @@ struct StorageSpaceSections: View {
                         }
                     }
                     .tint(Theme.accent)
+
+                    Toggle(isOn: $settings.embedAudioMetadataOnDownload) {
+                        // Icon and text on one row, detail under the title.
+                        Label {
+                            VStack(alignment: .leading, spacing: Theme.Spacing.tight) {
+                                Text("写入标签与封面")
+                                Text("下载完成时把歌名、歌手、专辑与封面写入音频文件标签")
+                                    .font(Theme.Typography.caption)
+                                    .foregroundStyle(.secondary)
+                                    .fixedSize(horizontal: false, vertical: true)
+                            }
+                        } icon: {
+                            Image(systemName: "tag")
+                        }
+                    }
+                    .tint(Theme.accent)
                 }
 
                 ForEach(StorageItem.visible, id: \.self) { item in
