@@ -89,6 +89,38 @@ final class CustomSourceResults: ObservableObject {
         return found
     }
 
+    /// All fresh, reachable, non-unplayable custom-source answers already cached
+    /// for `query`. Pass `enabledSourceNames` (sourceID -> name) to restrict to
+    /// currently enabled scripts.
+    func freshFoundCandidates(
+        for query: AudioSourceQuery,
+        enabledSourceNames: [String: String]? = nil
+    ) -> [(pin: CustomSourcePin, found: Found)] {
+        let songKey = Self.song(query)
+        let now = Date()
+        var results: [(pin: CustomSourcePin, found: Found)] = []
+        for (key, record) in records where key.song == songKey {
+            guard record.expiry > now else { continue }
+            guard case .found(let found) = record.outcome, found.reached else { continue }
+            let sourceName: String
+            if let enabledSourceNames {
+                guard let name = enabledSourceNames[key.sourceID] else { continue }
+                sourceName = name
+            } else {
+                sourceName = found.stream.pin?.sourceName ?? key.sourceID
+            }
+            let pin = CustomSourcePin(
+                sourceID: key.sourceID,
+                sourceName: sourceName,
+                platform: key.platform,
+                token: key.token
+            )
+            guard !hasFailedPlaying(query, pin) else { continue }
+            results.append((pin, found))
+        }
+        return results
+    }
+
     /// The pin the song last played from, while its address may still work.
     func lastChosen(_ query: AudioSourceQuery) -> CustomSourcePin? {
         guard let entry = chosen[Self.song(query)],

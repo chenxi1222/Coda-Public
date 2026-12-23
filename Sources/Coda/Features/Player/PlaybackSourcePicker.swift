@@ -23,6 +23,8 @@ struct PlaybackSourcePicker: View {
     @Environment(\.dismiss) private var dismiss
     /// The playing file's average bitrate, in bits per second.
     @State private var currentBitrate: Int?
+    /// Exact on-disk byte count for the currently playing local/downloaded/cached file.
+    @State private var currentLocalByteCount: Int64?
     /// The song's downloaded copies, best tier first.
     @State private var downloads: [LocalCopy] = []
     /// The song's copy in the playback cache.
@@ -166,7 +168,7 @@ struct PlaybackSourcePicker: View {
         let current = isCurrentLocal(choice)
         let shown = current ? checkedAgainstPlayback(copy.option) : copy.option
         return Button { if !current { choose(choice) } } label: {
-            SourceOptionLabel(title: copy.option.title,
+            SourceOptionLabel(title: copy.option.titleWithFileSize(duration: effectiveDuration),
                               detail: current ? copy.detail + " · " + String(localized: "正在播放") : copy.detail,
                               warning: shown.warning, isBest: self.best == best, isCurrent: current)
         }
@@ -193,7 +195,12 @@ struct PlaybackSourcePicker: View {
                 let identity = file.descriptor.identity
                 guard let reported = AudioQualityCheck.localLevel(url: file.url, reported: identity.quality)
                         .flatMap(AudioQuality.init(rawValue:)) else { return nil }
-                let option = AudioQualityOption.unifiedLocal(url: file.url, quality: reported, duration: file.descriptor.duration)
+                let option = AudioQualityOption.unifiedLocal(
+                    url: file.url,
+                    quality: reported,
+                    duration: file.descriptor.duration,
+                    byteCount: file.descriptor.byteCount
+                )
                 let detail = String(localized: "已下载") + " · " + identity.format.rawValue.uppercased()
                 return LocalCopy(id: identity.id, option: option, detail: detail)
             }
@@ -201,9 +208,22 @@ struct PlaybackSourcePicker: View {
                 let metadata = entry.metadata
                 guard let quality = AudioQualityCheck.localLevel(url: entry.fileURL, reported: metadata.servedQuality)
                         .flatMap(AudioQuality.init(rawValue:)) else { return nil }
+                let onDiskSize = (try? entry.fileURL.resourceValues(forKeys: [.fileSizeKey]).fileSize)
+                    .map(Int64.init).flatMap { $0 > 0 ? $0 : nil }
+                let exactBytes = onDiskSize ?? (metadata.byteCount > 0 ? metadata.byteCount : nil)
                 let option = metadata.servedBitrate.map {
-                    AudioQualityOption(quality: quality, title: AudioQualityOption.unifiedTitle(quality: quality, bitrate: Double($0)))
-                } ?? AudioQualityOption.unifiedLocal(url: entry.fileURL, quality: quality, duration: track.duration)
+                    AudioQualityOption(
+                        quality: quality,
+                        title: AudioQualityOption.unifiedTitle(quality: quality, bitrate: Double($0)),
+                        byteCount: exactBytes,
+                        bitrate: Double($0)
+                    )
+                } ?? AudioQualityOption.unifiedLocal(
+                    url: entry.fileURL,
+                    quality: quality,
+                    duration: track.duration,
+                    byteCount: exactBytes
+                )
                 // A custom source's file names its script and platform.
                 let from: String
                 switch metadata.source {
@@ -261,7 +281,7 @@ struct PlaybackSourcePicker: View {
                     let current = isCurrentOfficial(option.quality)
                     let shown = current ? checkedAgainstPlayback(option) : option
                     Button { chooseOfficial(option.quality) } label: {
-                        SourceOptionLabel(title: option.title,
+                        SourceOptionLabel(title: option.titleWithFileSize(duration: effectiveDuration),
                                           detail: rowDetail(isPreferred(option.quality) ? String(localized: "期望音质") : "",
                                                             cached: isCached(.netease, option.quality)),
                                           warning: shown.warning, isAvailable: option.isPlayable || current,
@@ -312,7 +332,7 @@ struct PlaybackSourcePicker: View {
                     let current = isCurrentPlatform(id, option.quality)
                     let shown = current ? checkedAgainstPlayback(option) : option
                     Button { if !current { choose(.platform(id, option.quality)) } } label: {
-                        SourceOptionLabel(title: option.title,
+                        SourceOptionLabel(title: option.titleWithFileSize(duration: effectiveDuration),
                                           detail: rowDetail(current ? String(localized: "正在播放") : "",
                                                             cached: isCached(.external(id.displayName), option.quality)),
                                           warning: shown.warning, isAvailable: option.isPlayable || current,
@@ -336,14 +356,24 @@ struct PlaybackSourcePicker: View {
         var options = loaded
         if isCurrentTrack, player.currentExternalSourceID == id,
            let served = player.servedQuality.flatMap(AudioQuality.init(rawValue:)) {
-            let option = AudioQualityOption(quality: served, title: player.externalQualityTitle
-                ?? AudioQualityOption.unifiedTitle(quality: served))
+            let option = AudioQualityOption(
+                quality: served,
+                title: player.externalQualityTitle ?? AudioQualityOption.unifiedTitle(quality: served),
+                bitrate: player.currentBitrateKbps.map { $0 * 1000.0 }
+            )
             if let index = options.firstIndex(where: { $0.quality == served }) {
                 if let title = player.externalQualityTitle {
                     // Retitled as it plays; what the check found stays.
                     let found = options[index]
-                    options[index] = AudioQualityOption(quality: served, title: title, actual: found.actual,
-                                                        actualTitle: found.actualTitle, restriction: found.restriction)
+                    options[index] = AudioQualityOption(
+                        quality: served,
+                        title: title,
+                        byteCount: found.byteCount,
+                        bitrate: found.bitrate ?? player.currentBitrateKbps.map { $0 * 1000.0 },
+                        actual: found.actual,
+                        actualTitle: found.actualTitle,
+                        restriction: found.restriction
+                    )
                 }
             } else {
                 options.append(option)
@@ -471,10 +501,43 @@ struct PlaybackSourcePicker: View {
          player.isSwitchingAudioQuality ? "switching" : ""].joined(separator: "|")
     }
 
+    private var effectiveDuration: TimeInterval {
+        (isCurrentTrack && player.duration > 0) ? player.duration : track.duration
+    }
+
+    private var matchedCurrentOption: AudioQualityOption? {
+        guard isCurrentTrack else { return nil }
+        if player.playsDownloadedCopy {
+            return downloads.first { $0.id == player.playingDownloadID }?.option
+        }
+        if player.playsCachedCopy {
+            return cached?.option
+        }
+        guard let served = servedQuality else { return nil }
+        if let source = player.currentExternalSourceID, source != .custom {
+            guard case .loaded(let options)? = platforms[source] else { return nil }
+            return options.first { $0.quality == served }
+        }
+        if player.currentExternalSourceID == nil {
+            return official.first { $0.quality == served }
+        }
+        return nil
+    }
+
     private func measureBitrate() async {
         currentBitrate = nil
+        currentLocalByteCount = nil
         guard isCurrentTrack, !player.isSwitchingAudioQuality, let url = player.currentAudioURL else { return }
-        let duration = player.duration > 0 ? player.duration : track.duration
+        let duration = effectiveDuration
+        if url.isFileURL || player.playsDownloadedCopy || player.playsCachedCopy {
+            let localBytes = await PlaybackBitrate.byteCount(of: url) ?? player.playingLocalFileByteCount
+            guard !Task.isCancelled else { return }
+            currentLocalByteCount = localBytes
+            if let localBytes, localBytes > 0, duration > 0 {
+                currentBitrate = Int((Double(localBytes) * 8 / duration).rounded())
+            }
+            return
+        }
         // The size the source's first bytes told, without asking the server again.
         if let pin = currentPin, duration > 0,
            let bytes = CustomSourceResults.shared.found(AudioSourceQuery(track: track), pin)?.byteCount, bytes > 0 {
@@ -490,6 +553,27 @@ struct PlaybackSourcePicker: View {
         guard isCurrentTrack else { return "" }
         var quality = servedQuality.map { AudioQualityOption.unifiedTitle(quality: $0) } ?? String(localized: "未知音质")
         if let currentBitrate { quality += " · " + PlaybackBitrate.title(currentBitrate) }
+        let exactBytes: Int64? = {
+            if player.playsDownloadedCopy || player.playsCachedCopy || player.currentAudioURL?.isFileURL == true {
+                return currentLocalByteCount ?? player.playingLocalFileByteCount ?? matchedCurrentOption?.byteCount
+            }
+            if let pin = currentPin,
+               let bytes = CustomSourceResults.shared.found(AudioSourceQuery(track: track), pin)?.byteCount,
+               bytes > 0 {
+                return bytes
+            }
+            return matchedCurrentOption?.byteCount
+        }()
+        let bitrateKbps = currentBitrate.map { Double($0) / 1000.0 }
+            ?? player.currentBitrateKbps
+            ?? matchedCurrentOption?.resolvedBitrateKbps
+        if let sizeText = AudioQualityOption.formattedFileSize(
+            sizeBytes: exactBytes,
+            bitrateKbps: bitrateKbps,
+            durationSeconds: effectiveDuration
+        ) {
+            quality += " · " + sizeText
+        }
         if player.playsDownloadedCopy { return String(localized: "当前：已下载的文件 · \(quality)") }
         if player.playsCachedCopy { return String(localized: "当前：已缓存的文件 · \(quality)") }
         if let pin = currentPin {

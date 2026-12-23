@@ -114,6 +114,9 @@ struct NowPlayingView: View {
     /// entry stays suppressed for that whole connection (no focus stealing
     /// on route jitter) and only re-arms after a real disconnect.
     @State private var dismissedDrivingSessionKey: String? = nil
+    @ObservedObject private var autoMixStatus = PlayerService.shared.autoMixStatus
+    @ObservedObject private var qualityMenu = NowPlayingQualityMenuController.shared
+    @State private var qualityMenuHostID = UUID()
 
     private var isDrivingModeActive: Bool {
         guard settings.enhancedFeaturesEnabled else { return false }
@@ -183,6 +186,34 @@ struct NowPlayingView: View {
                     .padding(.top, NowPlayingSplitGeometry.verticalInset(height: geo.size.height))
             }
             #endif
+            .onChange(of: iPadPanel) { panel in
+                if panel != .lyrics { qualityMenu.dismiss() }
+            }
+            .onChange(of: playlistTrack?.id) { id in
+                if id != nil { qualityMenu.dismiss() }
+            }
+            .onChange(of: autoMixStatus.isActive) { active in
+                if active { qualityMenu.dismiss() }
+            }
+            .onChange(of: player.showNowPlaying) { shown in
+                if !shown { qualityMenu.dismiss() }
+            }
+            .onChange(of: isDrivingModeActive) { active in
+                if active { qualityMenu.dismiss() }
+            }
+            .onAppear {
+                qualityMenu.registerHost(qualityMenuHostID)
+            }
+            .onDisappear {
+                qualityMenu.dismiss()
+                qualityMenu.unregisterHost(qualityMenuHostID)
+            }
+            .overlayPreferenceValue(NowPlayingQualityBadgeAnchorKey.self) { anchor in
+                NowPlayingQualityQuickPopoverHost(
+                    anchor: anchor,
+                    isAllowed: !isDrivingModeActive && !autoMixStatus.isActive
+                )
+            }
 
         }
         #if os(iOS)
@@ -265,7 +296,10 @@ struct NowPlayingView: View {
                 dismissedDrivingSessionKey = nil
             }
         }
-        .onChange(of: player.currentTrack?.id) { _ in
+        .onChange(of: player.currentTrack?.id) { id in
+            if qualityMenu.presentedTrackID != id {
+                qualityMenu.dismiss()
+            }
             if playlistTrack != nil { playlistTrack = player.currentTrack }
             iPadComments = iPadPanel == .comments
                 ? player.currentTrack.map { SongCommentsStore(track: $0) } : nil
@@ -614,12 +648,21 @@ struct NowPlayingView: View {
             .onChange(of: player.currentTrack?.id) { _ in restartPortraitControlsIdleTimer() }
             .onChange(of: player.isPlaying) { _ in registerPortraitControlsActivity() }
             .onChange(of: playerVoiceOverEnabled) { _ in registerPortraitControlsActivity() }
+            .onChange(of: qualityMenu.isPresented) { isOpen in
+                if isOpen {
+                    portraitControlsActivityGeneration &+= 1
+                } else {
+                    restartPortraitControlsIdleTimer()
+                }
+            }
             .task(id: portraitControlsActivityGeneration) {
                 guard !showsArtwork, player.isPlaying, usesPortraitLyricsInterface, !portraitControlsCollapsed,
-                      !playerVoiceOverEnabled, !portraitControlsInteractionActive else { return }
+                      !playerVoiceOverEnabled, !portraitControlsInteractionActive,
+                      !qualityMenu.isPresented else { return }
                 do { try await Task.sleep(for: .seconds(3)) }
                 catch { return }
-                guard !Task.isCancelled, usesPortraitLyricsInterface else { return }
+                guard !Task.isCancelled, usesPortraitLyricsInterface,
+                      !qualityMenu.isPresented else { return }
                 setPortraitControlsVisible(false)
             }
     }

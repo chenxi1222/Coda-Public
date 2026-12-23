@@ -68,6 +68,80 @@ final class NowPlayingManager {
         return low == 0 ? nil : low - 1
     }
 
+    /// Sanitizes `(elapsed, rate)` before writing to `MPNowPlayingInfoCenter`,
+    /// guaranteeing finite, non-negative values clamped to `duration` when known.
+    nonisolated static func sanitizedPlaybackClock(
+        elapsed: TimeInterval,
+        rate: Double,
+        duration: TimeInterval?
+    ) -> (elapsed: TimeInterval, rate: Double) {
+        let safeRate = (rate.isFinite && rate > 0) ? rate : 0.0
+        var safeElapsed = (elapsed.isFinite && elapsed >= 0) ? elapsed : 0.0
+        if let duration, duration.isFinite, duration > 0 {
+            safeElapsed = min(safeElapsed, duration)
+        }
+        return (safeElapsed, safeRate)
+    }
+
+    /// Updates only the elapsed/rate keys on an existing Now Playing
+    /// dictionary, without touching `MPMediaItemPropertyArtwork` (or the
+    /// animated artwork) or any other metadata key, so a lyric-line push
+    /// neither snaps the scrubber back nor re-renders/re-pushes the cover.
+    nonisolated static func applyingLivePlaybackClock(
+        to info: [String: Any],
+        elapsed: TimeInterval,
+        rate: Double
+    ) -> (info: [String: Any], elapsed: TimeInterval, rate: Double) {
+        let duration = info[MPMediaItemPropertyPlaybackDuration] as? TimeInterval
+        let clock = sanitizedPlaybackClock(elapsed: elapsed, rate: rate, duration: duration)
+        var updated = info
+        updated[MPNowPlayingInfoPropertyElapsedPlaybackTime] = clock.elapsed
+        updated[MPNowPlayingInfoPropertyPlaybackRate] = clock.rate
+        return (updated, clock.elapsed, clock.rate)
+    }
+
+    /// Real-time clock from the playback engine; falls back to projecting
+    /// the last pushed anchor so a metadata/artwork push can never resurrect
+    /// the elapsed time captured when the track started.
+    private func livePlaybackClock() -> (elapsed: TimeInterval, rate: Double) {
+        let duration = info[MPMediaItemPropertyPlaybackDuration] as? TimeInterval
+        if let player {
+            return Self.sanitizedPlaybackClock(
+                elapsed: player.livePlaybackTime,
+                rate: player.nowPlayingPlaybackRate,
+                duration: duration
+            )
+        }
+        if let anchor = elapsedAnchor {
+            let projected = anchor.elapsed
+                + max(0, ProcessInfo.processInfo.systemUptime - anchor.uptime) * anchor.rate
+            return Self.sanitizedPlaybackClock(elapsed: projected, rate: anchor.rate, duration: duration)
+        }
+        let fallbackElapsed = info[MPNowPlayingInfoPropertyElapsedPlaybackTime] as? TimeInterval ?? 0
+        let fallbackRate = info[MPNowPlayingInfoPropertyPlaybackRate] as? Double ?? 0
+        return Self.sanitizedPlaybackClock(elapsed: fallbackElapsed, rate: fallbackRate, duration: duration)
+    }
+
+    /// Single publication chokepoint for `nowPlayingInfo`. Every push
+    /// (lyric line, artwork arrival, metadata refresh) re-anchors
+    /// elapsed/rate from the live engine unless explicit values are given,
+    /// and never regenerates the artwork already in `info`.
+    private func publishNowPlayingInfo(elapsed explicitElapsed: TimeInterval? = nil,
+                                       rate explicitRate: Double? = nil) {
+        guard !info.isEmpty else { return }
+        let live = (explicitElapsed == nil || explicitRate == nil)
+            ? livePlaybackClock() : (elapsed: 0.0, rate: 0.0)
+        let applied = Self.applyingLivePlaybackClock(
+            to: info,
+            elapsed: explicitElapsed ?? live.elapsed,
+            rate: explicitRate ?? live.rate
+        )
+        info = applied.info
+        elapsedAnchor = (applied.elapsed, applied.rate, ProcessInfo.processInfo.systemUptime)
+        MPNowPlayingInfoCenter.default().nowPlayingInfo = info
+        MPNowPlayingInfoCenter.default().playbackState = applied.rate > 0 ? .playing : .paused
+    }
+
     private var isCarPlayConnected: Bool {
         #if os(iOS)
         return CarPlayConnector.shared.isConnected
@@ -287,8 +361,7 @@ final class NowPlayingManager {
             for: track,
             duration: duration,
             elapsed: player.livePlaybackTime,
-            rate: player.isPlaying
-                ? Double(AudioStudioManager.shared.tuning.effectivePlaybackRate) : 0
+            rate: player.nowPlayingPlaybackRate
         )
     }
 
@@ -303,16 +376,32 @@ final class NowPlayingManager {
     }
 
     func updateMetadata(for track: Track, duration: TimeInterval) {
-        let isPlaying = player?.isPlaying ?? false
-        updateMetadata(for: track, duration: duration, elapsed: 0, rate: isPlaying ? 1.0 : 0.0)
+        updateMetadata(for: track, duration: duration, elapsed: nil, rate: nil)
     }
 
+    /// Nil elapsed/rate mean "not specified": a same-track refresh (duration
+    /// correction, quality restore, reclaim) re-anchors from the live
+    /// engine instead of resetting the scrubber to the track start, while a
+    /// new track still starts at 0 (the live clock may still be the
+    /// previous song's).
     func updateMetadata(for track: Track, duration: TimeInterval,
-                        elapsed: TimeInterval, rate: Double) {
+                        elapsed: TimeInterval?, rate: Double?) {
         let safeDuration = duration.isFinite && duration > 0 ? duration : max(track.duration, 1)
-        let safeElapsed = elapsed.isFinite && elapsed >= 0 ? min(elapsed, safeDuration) : 0
         let trackKey = "\(track.provider.rawValue):\(track.id):\(track.name)"
         let sameTrack = baseTrackKey == trackKey
+        let live = sameTrack ? livePlaybackClock() : nil
+        let clock = Self.sanitizedPlaybackClock(
+            elapsed: elapsed ?? live?.elapsed ?? 0,
+            // A same-track restart is still loading (live rate 0); keep
+            // reporting playing at the Studio rate as before, only the
+            // elapsed anchor changes.
+            rate: rate ?? (live.flatMap { $0.rate > 0 ? $0.rate : nil })
+                ?? ((player?.isPlaying ?? false)
+                    ? Double(AudioStudioManager.shared.tuning.effectivePlaybackRate) : 0.0),
+            duration: safeDuration
+        )
+        let safeElapsed = clock.elapsed
+        let safeRate = clock.rate
         let previousInfo = info
         if !sameTrack {
             liveLyricBoundaryTask?.cancel()
@@ -330,7 +419,8 @@ final class NowPlayingManager {
             MPMediaItemPropertyAlbumTitle: track.album.name,
             MPMediaItemPropertyPlaybackDuration: safeDuration,
             MPNowPlayingInfoPropertyElapsedPlaybackTime: safeElapsed,
-            MPNowPlayingInfoPropertyPlaybackRate: rate,
+            MPNowPlayingInfoPropertyPlaybackRate: safeRate,
+            MPNowPlayingInfoPropertyDefaultPlaybackRate: 1.0,
             // Declare the session as audio so system surfaces treat it as a
             // complete now-playing app (best-effort hardening for #36/#40).
             MPNowPlayingInfoPropertyMediaType: MPNowPlayingInfoMediaType.audio.rawValue,
@@ -357,10 +447,8 @@ final class NowPlayingManager {
             }
         }
         #endif
-        applyDisplayFields(resolveDisplayFields(isPlaying: rate > 0))
-        MPNowPlayingInfoCenter.default().nowPlayingInfo = info
-        MPNowPlayingInfoCenter.default().playbackState = rate > 0 ? .playing : .paused
-        elapsedAnchor = (safeElapsed, rate, ProcessInfo.processInfo.systemUptime)
+        applyDisplayFields(resolveDisplayFields(isPlaying: safeRate > 0))
+        publishNowPlayingInfo(elapsed: safeElapsed, rate: safeRate)
         refreshLikeState()
 
         guard !sameTrack || info[MPMediaItemPropertyArtwork] == nil else { return }
@@ -380,7 +468,7 @@ final class NowPlayingManager {
                 guard let self, !Task.isCancelled, self.baseTrackKey == trackKey else { return }
                 let artwork = MPMediaItemArtwork(boundsSize: image.size) { _ in image }
                 self.info[MPMediaItemPropertyArtwork] = artwork
-                MPNowPlayingInfoCenter.default().nowPlayingInfo = self.info
+                self.publishNowPlayingInfo()
             }
             if let image = await ImageCache.shared.image(for: url, onCachedImage: apply) {
                 apply(image)
@@ -392,22 +480,29 @@ final class NowPlayingManager {
         // Never resurrect a cleared Now Playing entry with an elapsed-only
         // dictionary (a ghost lock-screen card with no controls).
         guard !info.isEmpty else { return }
+        // Callers variously pass the deck tempo, the Studio rate, or 1;
+        // a positive rate is normalized to the true audible rate (0 while
+        // buffering/seeking) so the system extrapolates the scrubber at
+        // the speed the audio actually advances. An explicit 0 (pause /
+        // seek) is honored as-is.
+        let effectiveRate = rate > 0 ? (player?.nowPlayingPlaybackRate ?? rate) : rate
+        let clock = Self.sanitizedPlaybackClock(
+            elapsed: elapsed, rate: effectiveRate,
+            duration: info[MPMediaItemPropertyPlaybackDuration] as? TimeInterval)
         let now = ProcessInfo.processInfo.systemUptime
-        if let anchor = elapsedAnchor, anchor.rate == rate {
+        if let anchor = elapsedAnchor, anchor.rate == clock.rate {
             let projected = anchor.elapsed + max(0, now - anchor.uptime) * anchor.rate
-            if abs(projected - elapsed) < 0.85, rate > 0 {
+            if abs(projected - clock.elapsed) < 0.85, clock.rate > 0 {
                 // Still check for a lyric-line change on car routes, whose
                 // advance differs from the lock-screen cursor.
                 if carLyricsActive { refreshBluetoothLyricsState(immediate: true) }
                 return
             }
         }
-        elapsedAnchor = (elapsed, rate, now)
-        info[MPNowPlayingInfoPropertyElapsedPlaybackTime] = elapsed
-        info[MPNowPlayingInfoPropertyPlaybackRate] = rate
-        refreshBluetoothLyricsState(immediate: true)
-        MPNowPlayingInfoCenter.default().nowPlayingInfo = info
-        MPNowPlayingInfoCenter.default().playbackState = rate > 0 ? .playing : .paused
+        // Resolve any lyric-line change into `info` first, then publish
+        // once with the explicit clock (no duplicate XPC push).
+        refreshBluetoothLyricsState(immediate: true, publish: false)
+        publishNowPlayingInfo(elapsed: clock.elapsed, rate: clock.rate)
     }
 
     func clear() {
@@ -493,20 +588,18 @@ final class NowPlayingManager {
     /// Re-resolves the title/artist/album fields (lock-screen lyric or car
     /// AVRCP lyric) and pushes only when they actually change. Name kept
     /// from the car-lyrics feature; settings didSets call it too.
-    func refreshBluetoothLyricsState(immediate: Bool = false) {
+    /// `publish: false` only resolves the fields into `info`; the caller
+    /// (updateElapsed) then publishes once with its explicit clock.
+    func refreshBluetoothLyricsState(immediate: Bool = false, publish: Bool = true) {
         guard !info.isEmpty, baseTrackKey != nil, let player else { return }
         let display = resolveDisplayFields(isPlaying: player.isPlaying)
         guard display != appliedDisplay else { return }
         applyDisplayFields(display)
-        // Keep elapsed time fresh so reassigning nowPlayingInfo never jumps
-        // the lock-screen scrubber.
-        let elapsed = player.livePlaybackTime
-        let rate = player.isPlaying
-            ? Double(AudioStudioManager.shared.tuning.effectivePlaybackRate) : 0.0
-        info[MPNowPlayingInfoPropertyElapsedPlaybackTime] = elapsed
-        info[MPNowPlayingInfoPropertyPlaybackRate] = rate
-        elapsedAnchor = (elapsed, rate, ProcessInfo.processInfo.systemUptime)
-        MPNowPlayingInfoCenter.default().nowPlayingInfo = info
+        // Text-only lyric update: publishNowPlayingInfo re-anchors
+        // elapsed/rate from the live engine and leaves the artwork keys
+        // untouched, so the scrubber never snaps back to the track start
+        // and the cover is not re-pushed per line.
+        if publish { publishNowPlayingInfo() }
     }
 
     /// Car-route lyric context with AVRCP/CarPlay advance compensation and
@@ -631,7 +724,7 @@ final class NowPlayingManager {
 
             guard let self, !Task.isCancelled, self.baseTrackKey == trackKey else { return }
             self.info[key] = animatedArtwork
-            MPNowPlayingInfoCenter.default().nowPlayingInfo = self.info
+            self.publishNowPlayingInfo()
         }
     }
 

@@ -238,6 +238,34 @@ enum CoverTransitionStyle: String, CaseIterable, Identifiable, Sendable {
     }
 }
 
+/// Strategy used when automatic stall recovery switches playback for the current track.
+enum PlaybackStallSwitchStrategy: String, CaseIterable, Identifiable, Sendable {
+    /// Prefer the highest playable tier from another available source; fall back
+    /// to a lower tier on the current source when no other source is available.
+    case switchSourceFirst
+    /// Prefer stepping down to the highest lower bitrate tier on the current source;
+    /// switch to another available source once the current source hits its lowest tier.
+    case downgradeCurrentFirst
+
+    var id: String { rawValue }
+
+    var title: String {
+        switch self {
+        case .switchSourceFirst: return String(localized: "优先切换其他音源最高音质")
+        case .downgradeCurrentFirst: return String(localized: "优先当前音源降级")
+        }
+    }
+
+    var detail: String {
+        switch self {
+        case .switchSourceFirst:
+            return String(localized: "先找其他可用音源的最高音质；无其他可用音源时，再回退到当前音源更低一档")
+        case .downgradeCurrentFirst:
+            return String(localized: "先降至当前音源更低一档；已是最低档时，再切换到其他可用音源")
+        }
+    }
+}
+
 /// Where live synced lyrics are injected into Now Playing metadata
 /// (Lock Screen / Dynamic Island title or artist field). Name kept from the
 /// enhanced build, where the same mode also drove car Bluetooth lyrics.
@@ -409,6 +437,9 @@ final class SettingsManager: ObservableObject {
         static let quality = "settings.audioQuality"
         static let highestQuality = "settings.alwaysHighestAudioQuality"
         static let preferSpatialAudio = "settings.preferSpatialAudio"
+        static let stallAutoSwitchEnabled = "settings.stallAutoSwitchEnabled"
+        static let stallAutoSwitchThreshold = "settings.stallAutoSwitchThreshold"
+        static let stallAutoSwitchStrategy = "settings.stallAutoSwitchStrategy"
         static let autoPreferSource = "settings.autoPreferSource"  // replaced by `sourceMode`
         static let sourceMode = "settings.playbackSourceMode"
         static let wifiQuality = "settings.wifiPlaybackQuality"
@@ -533,6 +564,40 @@ final class SettingsManager: ObservableObject {
     /// the slider says, and plays the slider's tier when a song has none.
     @Published var preferSpatialAudio: Bool {
         didSet { RunLog.setting("优先空间音频", oldValue, preferSpatialAudio); UserDefaults.standard.set(preferSpatialAudio, forKey: Keys.preferSpatialAudio) }
+    }
+
+    nonisolated static let stallAutoSwitchThresholdRange = 2...5
+
+    /// Automatically switches source or downgrades quality for the current track
+    /// when repeated mid-playback rebuffering occurs. Disabled by default.
+    @Published var stallAutoSwitchEnabled: Bool {
+        didSet {
+            RunLog.setting("卡顿自动换源", oldValue, stallAutoSwitchEnabled)
+            UserDefaults.standard.set(stallAutoSwitchEnabled, forKey: Keys.stallAutoSwitchEnabled)
+        }
+    }
+
+    /// Number of mid-playback rebuffers within 30 seconds required to trigger
+    /// automatic source switching (2...5, default 3).
+    @Published var stallAutoSwitchThreshold: Int {
+        didSet {
+            let clamped = min(max(stallAutoSwitchThreshold, Self.stallAutoSwitchThresholdRange.lowerBound),
+                              Self.stallAutoSwitchThresholdRange.upperBound)
+            if stallAutoSwitchThreshold != clamped {
+                stallAutoSwitchThreshold = clamped
+                return
+            }
+            RunLog.setting("连续卡顿触发次数", oldValue, stallAutoSwitchThreshold)
+            UserDefaults.standard.set(stallAutoSwitchThreshold, forKey: Keys.stallAutoSwitchThreshold)
+        }
+    }
+
+    /// Fallback ordering when stall auto-switch triggers for the current track.
+    @Published var stallAutoSwitchStrategy: PlaybackStallSwitchStrategy {
+        didSet {
+            RunLog.setting("卡顿切换策略", oldValue, stallAutoSwitchStrategy)
+            UserDefaults.standard.set(stallAutoSwitchStrategy.rawValue, forKey: Keys.stallAutoSwitchStrategy)
+        }
     }
 
     @Published var playbackSourceMode: PlaybackSourceMode {
@@ -1200,6 +1265,12 @@ final class SettingsManager: ObservableObject {
             alwaysHighestAudioQuality = true
         }
         preferSpatialAudio = defaults.bool(forKey: Keys.preferSpatialAudio)
+        stallAutoSwitchEnabled = defaults.object(forKey: Keys.stallAutoSwitchEnabled) as? Bool ?? false
+        let storedStallThreshold = defaults.object(forKey: Keys.stallAutoSwitchThreshold) as? Int ?? 3
+        stallAutoSwitchThreshold = min(max(storedStallThreshold, Self.stallAutoSwitchThresholdRange.lowerBound),
+                                       Self.stallAutoSwitchThresholdRange.upperBound)
+        stallAutoSwitchStrategy = defaults.string(forKey: Keys.stallAutoSwitchStrategy)
+            .flatMap(PlaybackStallSwitchStrategy.init) ?? .switchSourceFirst
         playbackSourceMode = defaults.string(forKey: Keys.sourceMode).flatMap(PlaybackSourceMode.init) ?? .auto
         defaults.removeObject(forKey: Keys.autoPreferSource)
         downloadQuality = defaults.string(forKey: Keys.downloadQuality).flatMap(DownloadQuality.init) ?? .followPlayback

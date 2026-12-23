@@ -1,13 +1,19 @@
 import SwiftUI
 
-/// The served-quality badge under the scrubber. Tapping it opens 音源优选,
-/// where the quality preference, the platform's tiers and every custom
-/// source's answers live together. While AutoMix hands over to the next
-/// song, the badge gives way to MeloX's 混音中 status pill.
+/// The served-quality badge under the scrubber. Tapping it toggles the
+/// anchored quick quality popover above the badge (with 音源优选 one tap
+/// further in its footer). While AutoMix hands over to the next song, the
+/// badge gives way to MeloX's 混音中 status pill.
 struct NowPlayingQualityControl: View {
     @EnvironmentObject private var player: PlayerService
     @ObservedObject private var autoMix = PlayerService.shared.autoMixStatus
+    @ObservedObject private var qualityMenu = NowPlayingQualityMenuController.shared
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
+
+    private var isMenuOpen: Bool {
+        guard let trackID = player.currentTrack?.id else { return false }
+        return qualityMenu.presentedTrackID == trackID
+    }
 
     private var currentQuality: AudioQuality? {
         player.servedQuality.flatMap(AudioQuality.init(rawValue:))
@@ -66,15 +72,14 @@ struct NowPlayingQualityControl: View {
     /// fallback can match the visible badge exactly.
     var visibleFrame: Binding<CGRect>? = nil
 
-    /// Opens 音源优选 for the current track; shared with the scrubber row's
-    /// finger fallback (see `NowPlayingScrubber`).
+    /// Toggles the anchored quick quality popover (falling back to 音源优选 if
+    /// no popover host is mounted); shared with the scrubber row's finger
+    /// fallback (see `NowPlayingScrubber`).
     @MainActor static func open(player: PlayerService) {
         // The 混音中 status is not a control: the scrubber row's finger
         // fallback, which still holds the badge's last frame, must not open
-        // 音源优选 through it mid-hand-over.
-        guard let track = player.currentTrack, !player.isSwitchingAudioQuality,
-              !player.autoMixStatus.isActive else { return }
-        MeteredDownloadCenter.shared.playbackSourceRequest = DownloadSourceRequest(track: track)
+        // the quality menu through it mid-hand-over.
+        NowPlayingQualityMenuController.shared.toggle(for: player)
     }
 
     private var qualityButton: some View {
@@ -84,6 +89,9 @@ struct NowPlayingQualityControl: View {
             HStack(spacing: 4) {
                 if player.isSwitchingAudioQuality {
                     ProgressView().controlSize(.mini).tint(.white)
+                } else if player.playsDownloadedCopy {
+                    Image(systemName: "arrow.down.circle.fill")
+                        .font(.system(size: 10.5, weight: .medium))
                 } else if let badgeQuality,
                           [AudioQuality.lossless, .hires, .jyeffect, .sky, .jymaster].contains(badgeQuality) {
                     QualityWaveMark()
@@ -94,26 +102,49 @@ struct NowPlayingQualityControl: View {
                     .lineLimit(1)
             }
             .font(.system(size: 10.5, weight: .medium))
-            .foregroundStyle(.white.opacity(0.70))
-            .padding(.horizontal, 7)
-            .frame(height: 21)
-            .overlay {
-                Capsule().strokeBorder(.white.opacity(0.28), lineWidth: 0.75)
+            .foregroundStyle(.white.opacity(isMenuOpen ? 0.96 : 0.72))
+            .padding(.horizontal, 8)
+            .frame(height: 22)
+            .background {
+                Capsule().fill(.white.opacity(isMenuOpen ? 0.16 : 0.04))
             }
+            .overlay {
+                Capsule().strokeBorder(.white.opacity(isMenuOpen ? 0.52 : 0.30), lineWidth: 0.75)
+            }
+            .animation(reduceMotion ? nil : .easeOut(duration: 0.18), value: isMenuOpen)
             .fixedSize(horizontal: true, vertical: false)
             // Taps count only on the drawn capsule, not the wider slot.
             .contentShape(Capsule())
+            .anchorPreference(key: NowPlayingQualityBadgeAnchorKey.self, value: .bounds) { $0 }
             .onGeometryChange(for: CGRect.self) { $0.frame(in: .named(Self.rowSpace)) } action: { frame in
                 visibleFrame?.wrappedValue = frame
             }
             .frame(maxWidth: .infinity, minHeight: 24)
         }
-        .buttonStyle(.plain)
+        .buttonStyle(QualityBadgeButtonStyle())
         .disabled(player.currentTrack == nil || player.isSwitchingAudioQuality)
         .accessibilityLabel("当前音质")
         .accessibilityValue(title)
-        .accessibilityHint("打开音源优选，选择音质或音源")
+        .accessibilityHint("展开音质快速切换菜单")
         .accessibilityIdentifier("nowPlayingAudioQuality")
+    }
+}
+
+/// Subtle tactile press feedback for the scrubber's quality capsule without
+/// adding any drag gesture that could contend with `PlayerSlider`.
+private struct QualityBadgeButtonStyle: ButtonStyle {
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+
+    func makeBody(configuration: Configuration) -> some View {
+        configuration.label
+            .scaleEffect(configuration.isPressed && !reduceMotion ? 0.93 : 1.0)
+            .opacity(configuration.isPressed ? 0.78 : 1.0)
+            .animation(
+                reduceMotion ? nil : (configuration.isPressed
+                    ? .easeOut(duration: 0.08)
+                    : .spring(response: 0.24, dampingFraction: 0.72)),
+                value: configuration.isPressed
+            )
     }
 }
 

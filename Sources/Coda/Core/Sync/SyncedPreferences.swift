@@ -27,6 +27,9 @@ extension SettingsManager {
             $wifiPlaybackQuality.removeDuplicates().map { _ in () }.eraseToAnyPublisher(),
             $cellularPlaybackQuality.removeDuplicates().map { _ in () }.eraseToAnyPublisher(),
             $preferSpatialAudio.removeDuplicates().map { _ in () }.eraseToAnyPublisher(),
+            $stallAutoSwitchEnabled.removeDuplicates().map { _ in () }.eraseToAnyPublisher(),
+            $stallAutoSwitchThreshold.removeDuplicates().map { _ in () }.eraseToAnyPublisher(),
+            $stallAutoSwitchStrategy.removeDuplicates().map { _ in () }.eraseToAnyPublisher(),
             $showLyricsTranslation.removeDuplicates().map { _ in () }.eraseToAnyPublisher(),
             $lyricsAnnotation.removeDuplicates().map { _ in () }.eraseToAnyPublisher(),
             $verbatimLyrics.removeDuplicates().map { _ in () }.eraseToAnyPublisher(),
@@ -43,6 +46,9 @@ extension SettingsManager {
         [Keys.wifiQuality: .string(wifiPlaybackQuality.rawValue),
          Keys.cellularQuality: .string(cellularPlaybackQuality.rawValue),
          Keys.preferSpatialAudio: .boolean(preferSpatialAudio),
+         Keys.stallAutoSwitchEnabled: .boolean(stallAutoSwitchEnabled),
+         Keys.stallAutoSwitchThreshold: .number(Double(stallAutoSwitchThreshold)),
+         Keys.stallAutoSwitchStrategy: .string(stallAutoSwitchStrategy.rawValue),
          Keys.appearance: .string(appearance.rawValue),
          Keys.showTranslation: .boolean(showLyricsTranslation),
          Keys.annotation: .string(lyricsAnnotation.rawValue),
@@ -59,6 +65,13 @@ extension SettingsManager {
                 guard AudioQuality(rawValue: value) != nil else { throw SyncError.invalidRecord }
             case (Keys.wifiQuality, .string(let value)), (Keys.cellularQuality, .string(let value)):
                 guard PlaybackQualityLevel(rawValue: value) != nil else { throw SyncError.invalidRecord }
+            case (Keys.stallAutoSwitchStrategy, .string(let value)):
+                guard PlaybackStallSwitchStrategy(rawValue: value) != nil else { throw SyncError.invalidRecord }
+            case (Keys.stallAutoSwitchThreshold, .number(let value)):
+                guard value.isFinite, value.rounded() == value,
+                      Self.stallAutoSwitchThresholdRange.contains(Int(value)) else {
+                    throw SyncError.invalidRecord
+                }
             case (Keys.appearance, .string(let value)):
                 guard AppAppearance(rawValue: value) != nil else { throw SyncError.invalidRecord }
             case (Keys.annotation, .string(let value)):
@@ -68,9 +81,11 @@ extension SettingsManager {
                     throw SyncError.invalidRecord
                 }
             case (Keys.highestQuality, .boolean), (Keys.showTranslation, .boolean), (Keys.verbatimLyrics, .boolean),
-                 (Keys.mainWindowAmbientBackground, .boolean), (Keys.preferSpatialAudio, .boolean): break
+                 (Keys.mainWindowAmbientBackground, .boolean), (Keys.preferSpatialAudio, .boolean),
+                 (Keys.stallAutoSwitchEnabled, .boolean): break
             case (Keys.highestQuality, _), (Keys.quality, _), (Keys.wifiQuality, _), (Keys.cellularQuality, _),
-                 (Keys.preferSpatialAudio, _),
+                 (Keys.preferSpatialAudio, _), (Keys.stallAutoSwitchEnabled, _),
+                 (Keys.stallAutoSwitchThreshold, _), (Keys.stallAutoSwitchStrategy, _),
                  (Keys.appearance, _), (Keys.annotation, _),
                  (Keys.mainWindowAmbientBackgroundIntensity, _), (Keys.showTranslation, _),
                  (Keys.verbatimLyrics, _), (Keys.mainWindowAmbientBackground, _):
@@ -93,6 +108,10 @@ extension SettingsManager {
                 if let annotation = LyricsAnnotation(rawValue: value) { lyricsAnnotation = annotation }
             case (Keys.showTranslation, .boolean(let value)): showLyricsTranslation = value
             case (Keys.preferSpatialAudio, .boolean(let value)): preferSpatialAudio = value
+            case (Keys.stallAutoSwitchEnabled, .boolean(let value)): stallAutoSwitchEnabled = value
+            case (Keys.stallAutoSwitchThreshold, .number(let value)): stallAutoSwitchThreshold = Int(value)
+            case (Keys.stallAutoSwitchStrategy, .string(let value)):
+                if let strategy = PlaybackStallSwitchStrategy(rawValue: value) { stallAutoSwitchStrategy = strategy }
             case (Keys.verbatimLyrics, .boolean): break // Word-by-word lyrics are always enabled.
             case (Keys.mainWindowAmbientBackground, .boolean): break // Main interface tint has been removed.
             case (Keys.mainWindowAmbientBackgroundIntensity, .number(let value)): mainWindowAmbientBackgroundIntensity = value

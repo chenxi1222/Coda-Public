@@ -47,12 +47,113 @@ struct PlaybackQualitySection: View {
             Toggle(isOn: $settings.preferSpatialAudio) {
                 Label("优先全景声", systemImage: "headphones")
             }
+            .tint(Theme.accent)
             .accessibilityIdentifier("preferSpatialAudio")
+            Toggle(isOn: $settings.stallAutoSwitchEnabled) {
+                Label("卡顿自动换源", systemImage: "arrow.triangle.2.circlepath")
+            }
+            .tint(Theme.accent)
+            .accessibilityIdentifier("stallAutoSwitchEnabled")
+            if settings.stallAutoSwitchEnabled {
+                StallThresholdPickerRow()
+                StallStrategyPickerRow()
+            }
         } header: {
             Text("期望音质")
         } footer: {
-            Text("按当前网络使用对应的期望音质：标准 128k、较高 192k、极高 320k、无损 16bit、Hi-Res 24bit；“母带”只在找不到母带时降级，“最高”为音源可提供的最高音质。音源达不到期望音质时，使用能找到的最高音质。开启“优先全景声”后先查找杜比全景声等全景声版本，没有时按期望音质播放，从下一首歌开始生效。")
+            Text("按当前网络使用对应的期望音质：标准 128k、较高 192k、极高 320k、无损 16bit、Hi-Res 24bit；“母带”只在找不到母带时降级，“最高”为音源可提供的最高音质。音源达不到期望音质时，使用能找到的最高音质。开启“优先全景声”后先查找杜比全景声等全景声版本，没有时按期望音质播放，从下一首歌开始生效。开启“卡顿自动换源”后，播放中 30 秒内连续触发二次缓冲达到设定次数时，自动为当前歌曲切换其他音源或降级并断点续播，不修改全局期望音质。")
         }
+    }
+}
+
+private struct StallThresholdPickerRow: View {
+    @ObservedObject private var settings = SettingsManager.shared
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 8) {
+            HStack(spacing: 6) {
+                Label("连续卡顿触发次数", systemImage: "waveform.path.ecg")
+                Spacer(minLength: 8)
+                Text(String(localized: "\(settings.stallAutoSwitchThreshold) 次"))
+                    .font(.subheadline.weight(.semibold))
+                    .foregroundStyle(Theme.accent)
+                    .monospacedDigit()
+            }
+            HStack(spacing: 8) {
+                ForEach(Array(SettingsManager.stallAutoSwitchThresholdRange), id: \.self) { count in
+                    let selected = settings.stallAutoSwitchThreshold == count
+                    Button {
+                        settings.stallAutoSwitchThreshold = count
+                    } label: {
+                        Text(String(localized: "\(count) 次"))
+                            .font(.caption.weight(selected ? .semibold : .regular))
+                            .monospacedDigit()
+                            .frame(maxWidth: .infinity)
+                            .padding(.vertical, 6)
+                            .foregroundStyle(selected ? Color.white : Color.secondary)
+                            .background(
+                                selected ? Theme.accent : Color.primary.opacity(0.06),
+                                in: RoundedRectangle(cornerRadius: 8, style: .continuous)
+                            )
+                            .contentShape(RoundedRectangle(cornerRadius: 8, style: .continuous))
+                    }
+                    .buttonStyle(.plain)
+                    .accessibilityLabel(String(localized: "连续卡顿 \(count) 次触发"))
+                    .accessibilityAddTraits(selected ? .isSelected : [])
+                }
+            }
+        }
+        .padding(.vertical, 4)
+        .accessibilityIdentifier("stallAutoSwitchThreshold")
+    }
+}
+
+private struct StallStrategyPickerRow: View {
+    @ObservedObject private var settings = SettingsManager.shared
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 8) {
+            Label("切换策略", systemImage: "arrow.left.arrow.right")
+            VStack(spacing: 6) {
+                ForEach(PlaybackStallSwitchStrategy.allCases) { strategy in
+                    let selected = settings.stallAutoSwitchStrategy == strategy
+                    Button {
+                        settings.stallAutoSwitchStrategy = strategy
+                    } label: {
+                        HStack(spacing: 8) {
+                            VStack(alignment: .leading, spacing: 2) {
+                                Text(strategy.title)
+                                    .font(.subheadline.weight(selected ? .semibold : .regular))
+                                    .foregroundStyle(selected ? Theme.accent : .primary)
+                                Text(strategy.detail)
+                                    .font(.caption2)
+                                    .foregroundStyle(.secondary)
+                                    .fixedSize(horizontal: false, vertical: true)
+                            }
+                            Spacer(minLength: 8)
+                            Image(systemName: selected ? "checkmark.circle.fill" : "circle")
+                                .font(.body)
+                                .foregroundStyle(selected ? Theme.accent : Color.secondary.opacity(0.45))
+                        }
+                        .padding(.horizontal, 10)
+                        .padding(.vertical, 8)
+                        .background(
+                            selected ? Theme.accent.opacity(0.12) : Color.primary.opacity(0.04),
+                            in: RoundedRectangle(cornerRadius: 8, style: .continuous)
+                        )
+                        .overlay {
+                            RoundedRectangle(cornerRadius: 8, style: .continuous)
+                                .strokeBorder(selected ? Theme.accent.opacity(0.45) : Color.clear, lineWidth: 1)
+                        }
+                        .contentShape(RoundedRectangle(cornerRadius: 8, style: .continuous))
+                    }
+                    .buttonStyle(.plain)
+                    .accessibilityAddTraits(selected ? .isSelected : [])
+                }
+            }
+        }
+        .padding(.vertical, 4)
+        .accessibilityIdentifier("stallAutoSwitchStrategy")
     }
 }
 

@@ -314,12 +314,51 @@ final class PlayerService: ObservableObject {
                                 awake: Duration, lastTick: ContinuousClock.Instant)?
     /// Automatic restarts spent on the current song by the stall watchdog.
     private var stallRecoveries: (trackID: Int, count: Int)?
+    /// Tracks repeated mid-playback `playing -> loading` rebuffering for auto source switching.
+    private let stallDetector = PlaybackStallDetector()
+    /// Per-track blacklist of `(source, quality)` pairs that stalled or failed during auto-recovery.
+    /// Cleared on track change or manual source/quality switch.
+    private var stallBlacklist: Set<PlaybackStallBlacklistKey> = []
+    /// Active in-flight automatic stall-recovery task (re-entrancy guard).
+    private var stallRecoveryTask: Task<Void, Never>?
+    /// Unique identifier for the currently active `stallRecoveryTask`.
+    private var activeStallRecoveryID: UUID?
+    /// Non-nil token while a specific auto-switch recovery attempt owns `performSourceSwitch`.
+    private var autoSwitchToken: UUID?
+    private var isAutoSwitchingForStall: Bool { autoSwitchToken != nil }
+    /// Monotonic counter identifying the latest user-initiated manual source/quality switch.
+    private var manualSwitchGeneration = 0
+    /// Cached per-track official and cross-platform quality options probed during stall recovery.
+    private var stallProbedOptions: (
+        trackID: Int,
+        official: [AudioQualityOption],
+        officialSucceeded: Bool,
+        platforms: [AudioSourceID: [AudioQualityOption]],
+        probedPlatformIDs: Set<AudioSourceID>
+    )?
+    /// Per-track custom source entries (`sourceID|platform`) already probed during stall recovery.
+    private var stallProbedCustomEntries: (trackID: Int, keys: Set<String>)?
+
 
     /// Live playback position straight from the player, for smooth per-frame
     /// karaoke highlighting (the published `progress` is intentionally coarse).
     var livePlaybackTime: TimeInterval {
         if let pendingSeek, engine.itemID == pendingSeek.itemID { return pendingSeek.target }
         return engine.currentPlaybackTime ?? progress
+    }
+
+    /// Real-time playback rate for `MPNowPlayingInfoCenter`: `0` when
+    /// paused, buffering, or seeking; otherwise the deck tempo (AutoMix)
+    /// combined with the Audio Studio effective rate, i.e. the speed the
+    /// audio actually advances. Publishing anything else makes the lock
+    /// screen / Dynamic Island scrubber drift and snap on the next push.
+    var nowPlayingPlaybackRate: Double {
+        guard isPlaying, engine.state == .playing, !isBuffering, pendingSeek == nil else { return 0.0 }
+        let deckRate = Double(engine.rate)
+        let studioRate = Double(AudioStudioManager.shared.tuning.effectivePlaybackRate)
+        let combined = (deckRate.isFinite && deckRate > 0 ? deckRate : 1.0)
+            * (studioRate.isFinite && studioRate > 0 ? studioRate : 1.0)
+        return combined.isFinite && combined > 0 ? combined : 1.0
     }
     private var pendingSeek: (target: TimeInterval, itemID: UUID)?
     private var seekCompletion: (@MainActor () -> Void)?
@@ -375,6 +414,26 @@ final class PlayerService: ObservableObject {
     var playingDownloadID: String? { offlinePlaybackLease?.descriptor.identity.id }
     /// Whether the current song plays from its copy in the playback cache.
     var playsCachedCopy: Bool { offlinePlaybackLease == nil && audioCacheLease != nil }
+    /// Exact on-disk file size in bytes when playing a downloaded or local file.
+    var playingLocalFileByteCount: Int64? {
+        if let lease = offlinePlaybackLease {
+            if let onDisk = (try? lease.url.resourceValues(forKeys: [.fileSizeKey]).fileSize).map(Int64.init), onDisk > 0 {
+                return onDisk
+            }
+            return lease.descriptor.byteCount > 0 ? lease.descriptor.byteCount : nil
+        }
+        if let url = currentAudioURL, url.isFileURL,
+           let onDisk = (try? url.resourceValues(forKeys: [.fileSizeKey]).fileSize).map(Int64.init), onDisk > 0 {
+            return onDisk
+        }
+        return nil
+    }
+    /// Known stream bitrate in kbps for immediate size estimation before async probing finishes.
+    var currentBitrateKbps: Double? {
+        if let bps = externalBitrate, bps > 0 { return Double(bps) / 1000.0 }
+        if let kbps = reportingBitrate, kbps > 0 { return Double(kbps) }
+        return nil
+    }
     private var offlineScan: Task<Void, Never>?
     private var offlineScanID = UUID()
     private var networkState = DownloadNetworkState.unknown
@@ -537,6 +596,13 @@ final class PlayerService: ObservableObject {
             NotificationCenter.default.addObserver(forName: name, object: nil, queue: .main) { [weak self] _ in
                 MainActor.assumeIsolated {
                     guard let self else { return }
+                    if UIApplication.shared.applicationState == .background,
+                       self.stallRecoveryTask != nil, self.isPlaying,
+                       !self.isAudioSessionInterrupted,
+                       !Self.isIOSRouteUsingVoiceMicrophone() {
+                        self.ensureAudioSessionActiveForPlayback()
+                        self.backgroundKeepAlive.update(needed: true)
+                    }
                     PlaybackDiagnostics.note("app \(label) playing=\(self.isPlaying) engine=\(self.engine.state) "
                         + "resolving=\(self.trackResolution != nil) at=\(Int(self.progress))")
                 }
@@ -562,6 +628,9 @@ final class PlayerService: ObservableObject {
         NowPlayingManager.shared.attach(to: self)
         networkObservation = DownloadManager.shared.$network.removeDuplicates().sink { [weak self] network in
             self?.networkState = network
+            if !network.connected {
+                self?.cancelStallRecovery()
+            }
         }
         observePrefetchInputs()
         setUpAutoMix()
@@ -800,6 +869,7 @@ final class PlayerService: ObservableObject {
             startPlaying(track, resumeAt: progress)
             return
         }
+        stallDetector.noteResumed(engineState: engine.state, gracePeriod: stallDetectionConfiguration.gracePeriod)
         scrobbleStartIfNeeded()
         NowPlayingManager.shared.updateElapsed(progress, rate: Double(AudioStudioManager.shared.tuning.effectivePlaybackRate))
     }
@@ -900,6 +970,7 @@ final class PlayerService: ObservableObject {
         guard resumes else { return }
         engine.play()
         isPlaying = engine.state == .playing || engine.state == .loading
+        stallDetector.noteResumed(engineState: engine.state, gracePeriod: stallDetectionConfiguration.gracePeriod)
         NowPlayingManager.shared.forceRefresh(player: self)
     }
 
@@ -966,8 +1037,11 @@ final class PlayerService: ObservableObject {
             if engine.isReady {
                 engine.pause()
                 engine.play()
+                stallDetector.noteResumed(engineState: engine.state, gracePeriod: stallDetectionConfiguration.gracePeriod)
             }
         case .began:
+            cancelStallRecovery()
+            stallDetector.notePaused()
             isAudioSessionInterrupted = true
             wasPlayingBeforeInterruption = isPlaying
             resumeOnForegroundAfterInterruption = isPlaying
@@ -1016,6 +1090,7 @@ final class PlayerService: ObservableObject {
             isPlaying = engine.state == .playing || engine.state == .loading
             if isPlaying {
                 backgroundKeepAlive.update(needed: true)
+                stallDetector.noteResumed(engineState: engine.state, gracePeriod: stallDetectionConfiguration.gracePeriod)
                 scrobbleStartIfNeeded()
             } else if notifyIfBlocked {
                 ToastCenter.shared.show(String(localized: "音频被其他软件或系统打断，已暂停播放"))
@@ -1209,7 +1284,10 @@ final class PlayerService: ObservableObject {
             engine.play()
             zzTrace("toggle engine.play state=\(engine.state) t=\(String(describing: engine.currentPlaybackTime)) progress=\(progress)")
             isPlaying = engine.state == .playing || engine.state == .loading
-            if isPlaying { scrobbleStartIfNeeded() }
+            if isPlaying {
+                stallDetector.noteResumed(engineState: engine.state, gracePeriod: stallDetectionConfiguration.gracePeriod)
+                scrobbleStartIfNeeded()
+            }
         }
         NowPlayingManager.shared.updateElapsed(progress, rate: isPlaying ? 1 : 0)
     }
@@ -1231,6 +1309,8 @@ final class PlayerService: ObservableObject {
         }
         #endif
         if isPlaying { RunLog.info(.playback, "暂停 \(currentTrack?.id ?? 0) at=\(Int(progress))") }
+        cancelStallRecovery()
+        stallDetector.notePaused()
         fmLoadID = nil
         cancelQishuiFeedLoad()
         if let resolution = trackResolution, resolution.generation == resolveGeneration {
@@ -1332,6 +1412,8 @@ final class PlayerService: ObservableObject {
     func seek(to seconds: TimeInterval, completion: (@MainActor () -> Void)? = nil) {
         RunLog.info(.playback, "跳转 \(currentTrack?.id ?? 0) \(Int(progress))s → \(Int(seconds))s")
         guard seconds.isFinite else { return }
+        let wasReplacingAutoSwitch = isAutoSwitchingForStall && isReplacingQualityStream
+        cancelStallRecovery()
         scheduleLyricsResync()
         cancelQishuiFeedLoad()
         qishuiFeedDrained = false
@@ -1339,6 +1421,13 @@ final class PlayerService: ObservableObject {
         localHistory.discontinuity()
         for reporter in platformReporters { reporter.willSeek(position: engine.currentPlaybackTime ?? progress) }
         let target = min(max(0, seconds), duration > 0 ? duration : max(0, seconds))
+        if wasReplacingAutoSwitch, isPlaying, let track = currentTrack {
+            progress = target
+            ChorusLocatorService.shared.onUserManualSeek(to: target)
+            stallDetector.noteSeekBegan()
+            startPlaying(track, resumeAt: target)
+            return
+        }
         ChorusLocatorService.shared.onUserManualSeek(to: target)
         zzTrace("seek target=\(target) item=\(engine.itemID != nil) state=\(engine.state) progress=\(progress)")
         progress = target
@@ -1353,6 +1442,7 @@ final class PlayerService: ObservableObject {
         cancelAutoMix()
         pendingSeek = (target, itemID)
         seekCompletion = completion
+        stallDetector.noteSeekBegan()
         engine.seek(to: target)
         updateLyricsCursor(at: target)
         lyricsCursor.seekRevision &+= 1
@@ -1363,23 +1453,70 @@ final class PlayerService: ObservableObject {
     /// Resolve first while the old stream keeps playing. Only swap after a
     /// usable URL arrives; the queue, lyrics and current play/pause state stay put.
     func switchAudioQuality(to quality: AudioQuality?, alwaysHighest: Bool) async {
-        await switchStream(to: quality, alwaysHighest: alwaysHighest, choice: nil)
+        manualSwitchGeneration &+= 1
+        let myManualGen = manualSwitchGeneration
+        let targetTrackID = currentTrack?.id
+        await preemptStallRecoveryForManualSwitch()
+        guard myManualGen == manualSwitchGeneration, currentTrack?.id == targetTrackID else { return }
+        stallBlacklist.removeAll()
+        stallDetector.noteManualSwitchBegan()
+        _ = await switchStream(to: quality, alwaysHighest: alwaysHighest, choice: nil,
+                               remembersPreference: true, feedback: .manual, rollbackOnFailure: true,
+                               resumePositionOverride: nil)
+        guard currentTrack?.id == targetTrackID else { return }
+        stallDetector.noteManualSwitchCompleted(engineState: engine.state,
+                                                gracePeriod: stallDetectionConfiguration.gracePeriod)
     }
 
     /// Plays the current song from one source the user picked, without
     /// touching the quality preference.
     func switchSource(to choice: PlaybackSourceChoice) async {
+        manualSwitchGeneration &+= 1
+        let myManualGen = manualSwitchGeneration
+        let targetTrackID = currentTrack?.id
+        await preemptStallRecoveryForManualSwitch()
+        guard myManualGen == manualSwitchGeneration, currentTrack?.id == targetTrackID else { return }
+        stallBlacklist.removeAll()
+        stallDetector.noteManualSwitchBegan()
+        _ = await performSourceSwitch(to: choice, remembersPreference: true, feedback: .manual,
+                                      rollbackOnFailure: true, resumePositionOverride: nil)
+        guard currentTrack?.id == targetTrackID else { return }
+        stallDetector.noteManualSwitchCompleted(engineState: engine.state,
+                                                gracePeriod: stallDetectionConfiguration.gracePeriod)
+    }
+
+    private enum SourceSwitchFeedback {
+        case manual
+        case silent
+    }
+
+    private func performSourceSwitch(
+        to choice: PlaybackSourceChoice,
+        remembersPreference: Bool,
+        feedback: SourceSwitchFeedback,
+        rollbackOnFailure: Bool,
+        resumePositionOverride: TimeInterval?
+    ) async -> Bool {
         switch choice {
-        case .downloaded, .cached: await switchToLocalCopy(choice)
-        default: await switchStream(to: nil, alwaysHighest: true, choice: choice)
+        case .downloaded, .cached:
+            return await switchToLocalCopy(choice, feedback: feedback, resumePositionOverride: resumePositionOverride)
+        default:
+            return await switchStream(to: nil, alwaysHighest: true, choice: choice,
+                                      remembersPreference: remembersPreference, feedback: feedback,
+                                      rollbackOnFailure: rollbackOnFailure,
+                                      resumePositionOverride: resumePositionOverride)
         }
     }
 
     /// Moves the current song onto its downloaded or cached file at the same
     /// position. Needs no network; a file that fails to open takes the
     /// ordinary failure path, which loads the song again without local copies.
-    private func switchToLocalCopy(_ choice: PlaybackSourceChoice) async {
-        guard !isSwitchingAudioQuality, let track = currentTrack else { return }
+    private func switchToLocalCopy(
+        _ choice: PlaybackSourceChoice,
+        feedback: SourceSwitchFeedback = .manual,
+        resumePositionOverride: TimeInterval? = nil
+    ) async -> Bool {
+        guard !isSwitchingAudioQuality, let track = currentTrack else { return false }
         var generation = resolveGeneration
         isSwitchingAudioQuality = true
         defer { isSwitchingAudioQuality = false }
@@ -1393,23 +1530,23 @@ final class PlayerService: ObservableObject {
                 cached = (entry, await AudioCache.shared.retain(entry))
             }
         default:
-            return
+            return false
         }
         guard generation == resolveGeneration, currentTrack?.id == track.id,
               let url = offlineLease?.url ?? cached?.entry.fileURL else {
             if let offlineLease { Task { try? await OfflineStore.shared.release(offlineLease) } }
             if let cached { releaseAudioCacheLease(cached.lease) }
-            if generation == resolveGeneration, currentTrack?.id == track.id {
+            if case .manual = feedback, generation == resolveGeneration, currentTrack?.id == track.id {
                 ToastCenter.shared.show(String(localized: "本地文件已不可用"))
             }
-            return
+            return false
         }
         // The load still in flight is superseded by the chosen file.
         if !engine.hasCurrentItem || isBuffering {
             resolveGeneration &+= 1
             generation = resolveGeneration
         }
-        let position = livePlaybackTime
+        let position = resumePositionOverride ?? livePlaybackTime
         progress = position
         pinnedSource = nil
         currentExternalSourceID = nil
@@ -1431,14 +1568,17 @@ final class PlayerService: ObservableObject {
                                                 durationMS: offlineLease.map { Int($0.descriptor.duration * 1000) },
                                                 cacheLease: cached?.lease, offlineLease: offlineLease,
                                                 resumeAt: position)
-        guard generation == resolveGeneration, currentTrack?.id == track.id, case .loaded = loaded else { return }
+        guard generation == resolveGeneration, currentTrack?.id == track.id, case .loaded = loaded else { return false }
         scheduleLyricsResync()
         persistState()
-        let quality = servedQuality.flatMap(AudioQuality.init(rawValue:))
-            .map { AudioQualityOption.unifiedTitle(quality: $0) } ?? String(localized: "未知音质")
-        ToastCenter.shared.show(offlineLease != nil
-            ? String(localized: "已切换到已下载的文件（\(quality)）")
-            : String(localized: "已切换到已缓存的文件（\(quality)）"))
+        if case .manual = feedback {
+            let quality = servedQuality.flatMap(AudioQuality.init(rawValue:))
+                .map { AudioQualityOption.unifiedTitle(quality: $0) } ?? String(localized: "未知音质")
+            ToastCenter.shared.show(offlineLease != nil
+                ? String(localized: "已切换到已下载的文件（\(quality)）")
+                : String(localized: "已切换到已缓存的文件（\(quality)）"))
+        }
+        return true
     }
 
     /// The source and tier a switch asks, when it is not the platform's own
@@ -1454,25 +1594,37 @@ final class PlayerService: ObservableObject {
         }
     }
 
-    private func switchStream(to quality: AudioQuality?, alwaysHighest: Bool, choice: PlaybackSourceChoice?) async {
-        guard !isSwitchingAudioQuality else { return }
+    private func switchStream(
+        to quality: AudioQuality?,
+        alwaysHighest: Bool,
+        choice: PlaybackSourceChoice?,
+        remembersPreference: Bool = true,
+        feedback: SourceSwitchFeedback = .manual,
+        rollbackOnFailure: Bool = true,
+        resumePositionOverride: TimeInterval? = nil
+    ) async -> Bool {
+        guard !isSwitchingAudioQuality else { return false }
         let settings = SettingsManager.shared
         if choice == nil {
             settings.alwaysHighestAudioQuality = alwaysHighest
             if let quality { settings.audioQuality = quality }
         }
-        guard let track = currentTrack else { return }
+        guard let track = currentTrack else { return false }
         guard networkState.connected else {
-            ToastCenter.shared.show(choice == nil ? String(localized: "音质偏好已保存，联网播放时生效") : String(localized: "联网后才能切换音源"))
-            return
+            if case .manual = feedback {
+                ToastCenter.shared.show(choice == nil ? String(localized: "音质偏好已保存，联网播放时生效") : String(localized: "联网后才能切换音源"))
+            }
+            return false
         }
         // A chosen source may replace a song that is still loading or stuck
         // buffering, which is when it is needed most; a preference change
         // waits for the next load.
         let replacesLoading = !engine.hasCurrentItem || isBuffering
         guard choice != nil || !replacesLoading else {
-            ToastCenter.shared.show(String(localized: "音质偏好已保存，下次载入时生效"))
-            return
+            if case .manual = feedback {
+                ToastCenter.shared.show(String(localized: "音质偏好已保存，下次载入时生效"))
+            }
+            return false
         }
         var generation = resolveGeneration
         let scope = offlineAccountScope
@@ -1491,14 +1643,15 @@ final class PlayerService: ObservableObject {
                 do {
                     resolved = try await CustomAudioSource.resolve(track: track, pin: pin)
                 } catch is CancellationError {
-                    return
+                    return false
                 } catch {
-                    guard generation == resolveGeneration, currentTrack?.id == track.id else { return }
-                    ToastCenter.shared.show(String(localized: "该音源暂时无法播放：\(PlaybackFailure.describe(error))"))
-                    return
+                    if case .manual = feedback, generation == resolveGeneration, currentTrack?.id == track.id {
+                        ToastCenter.shared.show(String(localized: "该音源暂时无法播放：\(PlaybackFailure.describe(error))"))
+                    }
+                    return false
                 }
                 guard !Task.isCancelled, generation == resolveGeneration,
-                      currentTrack?.id == track.id, scope == offlineAccountScope else { return }
+                      currentTrack?.id == track.id, scope == offlineAccountScope else { return false }
                 url = resolved.url
                 served = resolved.quality?.rawValue
                 external = resolved
@@ -1507,15 +1660,17 @@ final class PlayerService: ObservableObject {
                 // it; a chosen platform is asked for the chosen tier.
                 let resolution = await AudioSourceResolver.resolve(track, source: sourceID, quality: wanted)
                 guard !Task.isCancelled, generation == resolveGeneration,
-                      currentTrack?.id == track.id, scope == offlineAccountScope else { return }
+                      currentTrack?.id == track.id, scope == offlineAccountScope else { return false }
                 guard let resolved = resolution.source else {
-                    if choice != nil {
-                        let reason = resolution.failures.first?.reason ?? String(localized: "没有找到这首歌")
-                        ToastCenter.shared.show(String(localized: "该音源暂时无法播放：\(reason)"))
-                    } else {
-                        ToastCenter.shared.show("当前音源暂不支持此音质，继续原音质播放")
+                    if case .manual = feedback {
+                        if choice != nil {
+                            let reason = resolution.failures.first?.reason ?? String(localized: "没有找到这首歌")
+                            ToastCenter.shared.show(String(localized: "该音源暂时无法播放：\(reason)"))
+                        } else {
+                            ToastCenter.shared.show("当前音源暂不支持此音质，继续原音质播放")
+                        }
                     }
-                    return
+                    return false
                 }
                 url = resolved.url
                 served = resolved.quality?.rawValue
@@ -1531,15 +1686,19 @@ final class PlayerService: ObservableObject {
                     result = try await MusicLibrary.songURL(ids: [track.id], level: settings.audioQuality.rawValue).first
                 }
                 guard !Task.isCancelled, generation == resolveGeneration,
-                      currentTrack?.id == track.id, scope == offlineAccountScope else { return }
+                      currentTrack?.id == track.id, scope == offlineAccountScope else { return false }
                 guard let data = result, let address = data.url,
                       let platformURL = track.playbackURL(address) else {
-                    ToastCenter.shared.show("当前歌曲或账号暂不支持此音质，继续原音质播放")
-                    return
+                    if case .manual = feedback {
+                        ToastCenter.shared.show("当前歌曲或账号暂不支持此音质，继续原音质播放")
+                    }
+                    return false
                 }
                 guard data.freeTrialInfo == nil || isTrial else {
-                    ToastCenter.shared.show("此音质仅可试听，继续原音质完整播放")
-                    return
+                    if case .manual = feedback {
+                        ToastCenter.shared.show("此音质仅可试听，继续原音质完整播放")
+                    }
+                    return false
                 }
                 url = platformURL
                 served = data.resolvedAudioQuality?.rawValue ?? data.level
@@ -1549,13 +1708,16 @@ final class PlayerService: ObservableObject {
                 trial = data.freeTrialInfo != nil
             }
             let actual = served.flatMap(AudioQuality.init(rawValue:))
+            if case .silent = feedback, let currentURL = engine.sourceURL, url == currentURL {
+                return false
+            }
             if choice == nil || external == nil, let served, served == servedQuality,
                external?.id == currentExternalSourceID, trial == isTrial {
-                if choice != nil { pinnedSource = nil; return }
-                if let actual, !alwaysHighest, actual != quality {
+                if choice != nil { pinnedSource = nil; return false }
+                if case .manual = feedback, let actual, !alwaysHighest, actual != quality {
                     ToastCenter.shared.show("当前可播放音质为\(actual.displayName)")
                 }
-                return
+                return false
             }
             if ContentDecryption.isEncrypted(url) {
                 do {
@@ -1565,21 +1727,23 @@ final class PlayerService: ObservableObject {
                         external = ext
                     }
                 } catch is CancellationError {
-                    return
+                    return false
                 } catch {
-                    guard generation == resolveGeneration, currentTrack?.id == track.id else { return }
-                    ToastCenter.shared.show(String(localized: "该音源暂时无法播放：\(PlaybackFailure.describe(error))"))
-                    return
+                    if case .manual = feedback, generation == resolveGeneration, currentTrack?.id == track.id {
+                        ToastCenter.shared.show(String(localized: "该音源暂时无法播放：\(PlaybackFailure.describe(error))"))
+                    }
+                    return false
                 }
                 guard !Task.isCancelled, generation == resolveGeneration,
-                      currentTrack?.id == track.id, scope == offlineAccountScope else { return }
+                      currentTrack?.id == track.id, scope == offlineAccountScope else { return false }
             }
             // The load still in flight is superseded by the chosen source.
+            guard !Task.isCancelled, generation == resolveGeneration, currentTrack?.id == track.id else { return false }
             if replacesLoading {
                 resolveGeneration &+= 1
                 generation = resolveGeneration
             }
-            let position = livePlaybackTime
+            let position = resumePositionOverride ?? livePlaybackTime
             let previousURL = engine.sourceURL
             let previousQuality = servedQuality
             let previousQishuiQualityOption = servedQishuiQualityOption
@@ -1621,23 +1785,29 @@ final class PlayerService: ObservableObject {
             AudioSpectrum.shared.beginPreparing()
             let loaded = await loadResolvedURL(track, url: url, durationMS: durationMS,
                 generation: generation, resumeAt: position)
-            guard generation == resolveGeneration, currentTrack?.id == track.id else { return }
+            guard !Task.isCancelled, generation == resolveGeneration, currentTrack?.id == track.id else { return false }
             if case .loaded = loaded {
                 scheduleLyricsResync()
                 persistState()
+                NowPlayingManager.shared.updateElapsed(progress, rate: nowPlayingPlaybackRate)
                 if case .custom(let pin)? = choice {
                     pinnedSource = PinnedPlaybackSource(trackID: track.id, pin: pin)
                 } else {
                     pinnedSource = external?.pin.map { PinnedPlaybackSource(trackID: track.id, pin: $0) }
                 }
                 if let choice {
-                    TrackSourcePreferenceStore.shared.remember(track: track, choice: choice, servedQuality: actual)
-                    ToastCenter.shared.show(PlaybackSourceChoice.switchedMessage(external: external, served: actual))
+                    if remembersPreference {
+                        TrackSourcePreferenceStore.shared.remember(track: track, choice: choice, servedQuality: actual)
+                    }
+                    if case .manual = feedback {
+                        ToastCenter.shared.show(PlaybackSourceChoice.switchedMessage(external: external, served: actual))
+                    }
                 }
-                if let actual, !alwaysHighest, actual != quality {
+                if case .manual = feedback, let actual, !alwaysHighest, actual != quality {
                     ToastCenter.shared.show("当前可播放音质为\(actual.displayName)")
                 }
-            } else if let previousURL {
+                return true
+            } else if rollbackOnFailure, let previousURL {
                 servedQuality = previousQuality
                 servedQishuiQualityOption = previousQishuiQualityOption
                 reportingBitrate = previousBitrate
@@ -1654,28 +1824,36 @@ final class PlayerService: ObservableObject {
                     remoteURL: previousURL.isFileURL ? nil : previousURL,
                     cacheLease: previousCacheLease, offlineLease: previousOfflineLease,
                     resumeAt: position)
-                guard generation == resolveGeneration, currentTrack?.id == track.id else { return }
+                guard generation == resolveGeneration, currentTrack?.id == track.id else { return false }
                 if case .loaded = restored {
                     scheduleLyricsResync()
-                    ToastCenter.shared.show("音质切换失败，已恢复原音源")
+                    if case .manual = feedback { ToastCenter.shared.show("音质切换失败，已恢复原音源") }
                 } else {
-                    ToastCenter.shared.show("音质切换失败，请重试播放")
+                    if case .manual = feedback { ToastCenter.shared.show("音质切换失败，请重试播放") }
                 }
-            } else if replacesLoading {
+                return false
+            } else if rollbackOnFailure, replacesLoading {
                 // Nothing played before: look for a source again from here.
-                ToastCenter.shared.show(String(localized: "该音源暂时无法播放，正在查找其他音源"))
+                if case .manual = feedback {
+                    ToastCenter.shared.show(String(localized: "该音源暂时无法播放，正在查找其他音源"))
+                }
                 await resolveAndLoad(track, generation: generation, resumeAt: position)
+                return false
             }
-        } catch is CancellationError { return }
+            return false
+        } catch is CancellationError { return false }
         catch {
-            guard generation == resolveGeneration, currentTrack?.id == track.id else { return }
-            ToastCenter.shared.show("音质切换失败，继续原音质播放")
+            if case .manual = feedback, generation == resolveGeneration, currentTrack?.id == track.id {
+                ToastCenter.shared.show("音质切换失败，继续原音质播放")
+            }
+            return false
         }
     }
 
     private func finishSeek() {
         guard let pendingSeek, engine.itemID == pendingSeek.itemID else { return }
         self.pendingSeek = nil
+        stallDetector.noteSeekCompleted(engineState: engine.state, gracePeriod: stallDetectionConfiguration.gracePeriod)
         progress = livePlaybackTime
         zzTrace("finishSeek progress=\(progress)")
         updateLyricsCursor(at: progress)
@@ -1766,9 +1944,13 @@ final class PlayerService: ObservableObject {
     }
 
     private func superviseSoundGap() {
-        let waiting = isPlaying && currentTrack != nil && engine.state != .playing
+        pollStallStableResetIfNeeded()
+        let needsKeepAlive = isPlaying && currentTrack != nil
+            && (engine.state != .playing || stallRecoveryTask != nil)
+        let waiting = isPlaying && currentTrack != nil
+            && engine.state != .playing && stallRecoveryTask == nil && !isSwitchingAudioQuality
         #if os(iOS)
-        backgroundKeepAlive.update(needed: waiting && UIApplication.shared.applicationState != .active)
+        backgroundKeepAlive.update(needed: needsKeepAlive && UIApplication.shared.applicationState != .active)
         #endif
         if isPlaying, engine.state == .playing, stallRecoveries?.trackID == currentTrack?.id {
             stallRecoveries = nil
@@ -2137,6 +2319,7 @@ final class PlayerService: ObservableObject {
                               localLease: OfflinePlaybackLease? = nil, resumeAt: TimeInterval = 0) {
         PlaybackDiagnostics.note("play \(PlaybackDiagnostics.name(track)) platform=\(track.provider.rawValue) "
             + "auto=\(pendingAutoAdvance) resumeAt=\(Int(resumeAt)) local=\(localLease != nil)")
+        resetStallTrackingForNewTrack()
         fmLoadID = nil
         cancelQishuiFeedLoad()
         qishuiFeedDrained = false
@@ -2628,6 +2811,7 @@ final class PlayerService: ObservableObject {
                 PlaybackDiagnostics.note("engine \(self.engine.state) at=\(Int(self.livePlaybackTime)) app=\(Self.appStateName)")
             }
             self.isBuffering = self.engine.state == .loading
+            self.handleStallEngineStateChange(self.engine.state, for: track)
             self.updateLyricsCursor(at: self.livePlaybackTime)
             NowPlayingManager.shared.updateElapsed(self.livePlaybackTime, rate: Double(self.engine.rate))
         }
@@ -2673,6 +2857,7 @@ final class PlayerService: ObservableObject {
               currentTrack?.id == track.id,
               currentExternalSourceID == sourceID
         else { return }
+        cancelStallRecovery()
 
         noteFailure(source: sourceID, reason: PlaybackFailure.describe(error))
         PlaybackDiagnostics.note("stream failed \(track.id) source=\(sourceID.rawValue) at=\(Int(progress)): \(PlaybackFailure.describe(error))")
@@ -2698,6 +2883,7 @@ final class PlayerService: ObservableObject {
     /// tried, or say why nothing plays.
     private func openAnotherSource(_ track: Track, generation: Int, reason: Error?,
                                    requiresActivePlayback: Bool, resumeAt: TimeInterval) {
+        cancelStallRecovery()
         Task {
             if let reason, ConnectivityFailure.matches(reason),
                let lease = await acquireOfflineLease(for: track, generation: generation, anyQuality: true) {
@@ -2718,6 +2904,9 @@ final class PlayerService: ObservableObject {
     private func itemBecameReady(generation: Int) {
         guard generation == resolveGeneration else { return }
         consecutiveFailures = 0
+        if engine.state == .playing && !isReplacingQualityStream && !isAutoSwitchingForStall {
+            stallDetector.syncPlayingReady()
+        }
     }
 
     /// A NetEase stream or a cached file failed. The song gets one reload,
@@ -2739,6 +2928,7 @@ final class PlayerService: ObservableObject {
               currentTrack?.id == track.id,
               currentExternalSourceID == nil
         else { return }
+        cancelStallRecovery()
 
         PlaybackDiagnostics.note("stream failed \(track.id) source=official at=\(Int(progress)): \(error.map(PlaybackFailure.describe) ?? "?")")
         clearEngine()
@@ -2772,6 +2962,686 @@ final class PlayerService: ObservableObject {
             } else {
                 await resolveAndLoad(track, generation: generation, skipsLocalCopies: remoteURL == nil, resumeAt: resumeAt)
             }
+        }
+    }
+
+    // MARK: - Stall Auto-Switch
+
+    private struct StallRollbackSnapshot {
+        let url: URL?
+        let servedQuality: String?
+        let servedQishuiQualityOption: AudioQualityOption?
+        let reportingBitrate: Int?
+        let duration: TimeInterval
+        let isTrial: Bool
+        let externalSource: String?
+        let externalQualityTitle: String?
+        let externalBitrate: Int?
+        let currentExternalSourceID: AudioSourceID?
+        let pinnedSource: PinnedPlaybackSource?
+        let streamOrigin: AudioCacheOrigin
+    }
+
+    private var stallDetectionConfiguration: PlaybackStallConfiguration {
+        PlaybackStallConfiguration(
+            windowDuration: .seconds(30),
+            triggerCount: SettingsManager.shared.stallAutoSwitchThreshold,
+            gracePeriod: .milliseconds(2500),
+            stableResetDuration: .seconds(15)
+        )
+    }
+
+    private var isCurrentStreamEligibleForStallDetection: Bool {
+        guard SettingsManager.shared.stallAutoSwitchEnabled else { return false }
+        guard isPlaying, currentTrack != nil else { return false }
+        guard !playsDownloadedCopy, !playsCachedCopy, currentAudioURL?.isFileURL != true else { return false }
+        guard networkState.connected else { return false }
+        guard !isSwitchingAudioQuality, !isReplacingQualityStream, !isAutoSwitchingForStall else { return false }
+        guard pendingSeek == nil, !isScrubbing, !autoMixStatus.isActive else { return false }
+        #if os(iOS)
+        guard !isAudioSessionInterrupted else { return false }
+        #endif
+        return true
+    }
+
+    private func currentStallIdentity(
+        for track: Track
+    ) -> (source: PlaybackStallSourceID, quality: AudioQuality, bitrate: Int?, description: String) {
+        let source: PlaybackStallSourceID
+        let sourceName: String
+        if currentExternalSourceID == .custom {
+            let activePin = (pinnedSource?.trackID == track.id ? pinnedSource?.pin : nil)
+                ?? CustomSourceResults.shared.lastChosen(AudioSourceQuery(track: track))
+            if let pin = activePin {
+                source = .custom(sourceID: pin.sourceID, platform: pin.platform)
+                sourceName = "\(pin.sourceName) · \(CustomSourcePin.platformName(pin.platform))"
+            } else {
+                source = .platform(.custom)
+                sourceName = AudioSourceID.custom.displayName
+            }
+        } else if let extID = currentExternalSourceID {
+            source = .platform(extID)
+            sourceName = extID.displayName
+        } else {
+            source = .official(track.provider)
+            sourceName = track.provider.name
+        }
+
+        let quality: AudioQuality =
+            servedQuality.flatMap(AudioQuality.init(rawValue:))
+            ?? (pinnedSource?.trackID == track.id ? pinnedSource.map { CustomSourcePin.quality(token: $0.pin.token) } : nil)
+            ?? {
+                if case .quality(let level)? = audioQualityBadgeState { return AudioQuality(rawValue: level) }
+                return nil
+            }()
+            ?? SettingsManager.shared.preferredPlaybackQuality
+
+        let bitrate = externalBitrate ?? reportingBitrate.map { $0 * 1000 }
+        return (source, quality, bitrate, "\(sourceName) · \(quality.displayName)")
+    }
+
+    private func handleStallEngineStateChange(_ state: AudioPlaybackState, for track: Track) {
+        guard currentTrack?.id == track.id else { return }
+        let evaluation = stallDetector.recordEngineState(
+            state,
+            configuration: stallDetectionConfiguration,
+            isEligible: isCurrentStreamEligibleForStallDetection
+        )
+        if let cleared = evaluation.stableResetClearedCount {
+            logStallStableReset(track: track, clearedCount: cleared)
+        }
+        switch evaluation.outcome {
+        case .ignored:
+            break
+        case .counted(let count, let threshold):
+            let pos = Int(livePlaybackTime)
+            let current = currentStallIdentity(for: track)
+            PlaybackDiagnostics.note("stall count=\(count)/\(threshold) at=\(pos)s track=\(track.id) source=\(current.source)@\(current.quality.rawValue)")
+            RunLog.warning(.playback, "stall count=\(count)/\(threshold) at=\(pos)s（\(track.name) · \(current.description)）")
+        case .triggered(let count, let threshold, let windowSeconds):
+            let pos = Int(livePlaybackTime)
+            let current = currentStallIdentity(for: track)
+            PlaybackDiagnostics.note("stall count=\(count)/\(threshold) at=\(pos)s track=\(track.id) source=\(current.source)@\(current.quality.rawValue)")
+            RunLog.warning(.playback, "stall count=\(count)/\(threshold) at=\(pos)s（\(track.name) · \(current.description)）")
+            startStallAutoSwitch(for: track, count: count, threshold: threshold, windowSeconds: windowSeconds)
+        }
+    }
+
+    private func pollStallStableResetIfNeeded() {
+        guard SettingsManager.shared.stallAutoSwitchEnabled,
+              let track = currentTrack,
+              !playsDownloadedCopy, !playsCachedCopy, currentAudioURL?.isFileURL != true else { return }
+        if let cleared = stallDetector.pollStableReset(
+            isPlaying: isPlaying,
+            engineState: engine.state,
+            configuration: stallDetectionConfiguration
+        ) {
+            logStallStableReset(track: track, clearedCount: cleared)
+        }
+    }
+
+    private func logStallStableReset(track: Track, clearedCount: Int) {
+        let pos = Int(livePlaybackTime)
+        RunLog.info(.playback, "stall stable reset track=\(track.id) cleared=\(clearedCount) after=15s at=\(pos)s")
+        RunLog.info(.playback, "《\(track.name)》稳定播放 15 秒，已清空卡顿计数（清零 \(clearedCount) 次，at=\(pos)s）")
+    }
+
+    private func resetStallTrackingForNewTrack(initialState: AudioPlaybackState = .idle) {
+        cancelStallRecovery(markExhausted: false)
+        stallBlacklist.removeAll()
+        stallProbedOptions = nil
+        stallProbedCustomEntries = nil
+        stallDetector.resetForNewTrack(initialState: initialState)
+    }
+
+    private func cancelStallRecovery(markExhausted: Bool = false) {
+        let hadTask = stallRecoveryTask != nil
+        let wasReplacingStream = isAutoSwitchingForStall && isReplacingQualityStream
+        stallRecoveryTask?.cancel()
+        stallRecoveryTask = nil
+        activeStallRecoveryID = nil
+        autoSwitchToken = nil
+        if wasReplacingStream {
+            resolveGeneration &+= 1
+            clearEngine()
+        }
+        if hadTask || stallDetector.isRecovering {
+            stallDetector.endRecovery(engineState: engine.state, exhausted: markExhausted)
+        }
+    }
+
+    /// Cancels an in-flight automatic stall switch so a manual user switch always wins.
+    private func preemptStallRecoveryForManualSwitch() async {
+        guard let task = stallRecoveryTask else { return }
+        let hadAutoSwitch = isAutoSwitchingForStall
+        let wasReplacingStream = hadAutoSwitch && isReplacingQualityStream
+        stallRecoveryTask = nil
+        activeStallRecoveryID = nil
+        autoSwitchToken = nil
+        task.cancel()
+        if hadAutoSwitch {
+            resolveGeneration &+= 1
+            if wasReplacingStream {
+                clearEngine()
+            }
+        }
+        await task.value
+        stallDetector.endRecovery(engineState: engine.state, exhausted: false)
+    }
+
+    private func startStallAutoSwitch(for track: Track, count: Int, threshold: Int, windowSeconds: Int) {
+        guard stallRecoveryTask == nil else { return }
+        guard !isSwitchingAudioQuality, !isReplacingQualityStream,
+              isPlaying, currentTrack?.id == track.id, networkState.connected else {
+            stallDetector.endRecovery(engineState: engine.state)
+            return
+        }
+
+        let recoveryID = UUID()
+        activeStallRecoveryID = recoveryID
+        var resumePosition = livePlaybackTime
+        let strategy = SettingsManager.shared.stallAutoSwitchStrategy
+        let preferSpatial = SettingsManager.shared.preferSpatialAudio
+        let current = currentStallIdentity(for: track)
+
+        let currentKey = PlaybackStallBlacklistKey(source: current.source, quality: current.quality)
+        stallBlacklist.insert(currentKey)
+        if currentExternalSourceID == .custom {
+            let activePin = (pinnedSource?.trackID == track.id ? pinnedSource?.pin : nil)
+                ?? CustomSourceResults.shared.lastChosen(AudioSourceQuery(track: track))
+            if let pin = activePin {
+                let tokenQuality = CustomSourcePin.quality(token: pin.token)
+                stallBlacklist.insert(PlaybackStallBlacklistKey(source: current.source, quality: tokenQuality))
+            }
+        }
+
+        let originalSnapshot = StallRollbackSnapshot(
+            url: engine.sourceURL,
+            servedQuality: servedQuality,
+            servedQishuiQualityOption: servedQishuiQualityOption,
+            reportingBitrate: reportingBitrate,
+            duration: duration,
+            isTrial: isTrial,
+            externalSource: externalSource,
+            externalQualityTitle: externalQualityTitle,
+            externalBitrate: externalBitrate,
+            currentExternalSourceID: currentExternalSourceID,
+            pinnedSource: pinnedSource,
+            streamOrigin: streamOrigin
+        )
+
+        PlaybackDiagnostics.note(
+            "stall auto-switch trigger track=\(track.id) count=\(count)/\(threshold) window=\(windowSeconds)s "
+            + "strategy=\(strategy.rawValue) from=\(currentKey) at=\(Int(resumePosition))s"
+        )
+
+        #if os(iOS)
+        if UIApplication.shared.applicationState != .active,
+           !isAudioSessionInterrupted,
+           !Self.isIOSRouteUsingVoiceMicrophone() {
+            ensureAudioSessionActiveForPlayback()
+            backgroundKeepAlive.update(needed: true)
+        }
+        #endif
+
+        stallRecoveryTask = Task { @MainActor [weak self] in
+            guard let self else { return }
+            defer {
+                if self.autoSwitchToken == recoveryID {
+                    self.autoSwitchToken = nil
+                }
+                if self.activeStallRecoveryID == recoveryID {
+                    self.stallRecoveryTask = nil
+                    self.activeStallRecoveryID = nil
+                }
+            }
+
+            #if os(iOS)
+            guard !self.isAudioSessionInterrupted else {
+                if self.activeStallRecoveryID == recoveryID {
+                    self.stallDetector.endRecovery(engineState: self.engine.state)
+                }
+                return
+            }
+            #endif
+
+            await self.ensureStallPlatformOptions(for: track, recoveryID: recoveryID)
+            guard !Task.isCancelled, self.activeStallRecoveryID == recoveryID,
+                  self.currentTrack?.id == track.id, self.isPlaying,
+                  self.networkState.connected else {
+                if self.activeStallRecoveryID == recoveryID {
+                    self.stallDetector.endRecovery(engineState: self.engine.state)
+                }
+                return
+            }
+
+            var didProbeCustomSources = false
+            var switched = false
+            while !Task.isCancelled {
+                guard SettingsManager.shared.stallAutoSwitchEnabled,
+                      self.activeStallRecoveryID == recoveryID,
+                      self.currentTrack?.id == track.id,
+                      self.isPlaying,
+                      self.networkState.connected else {
+                    if self.activeStallRecoveryID == recoveryID {
+                        self.stallDetector.endRecovery(engineState: self.engine.state)
+                    }
+                    return
+                }
+
+                var candidates = self.buildStallCandidates(
+                    for: track,
+                    currentSource: current.source,
+                    currentQuality: current.quality
+                )
+                var next = PlaybackStallFallbackPlanner.selectNextCandidate(
+                    currentSource: current.source,
+                    currentQuality: current.quality,
+                    currentBitrate: current.bitrate,
+                    strategy: strategy,
+                    preferSpatialAudio: preferSpatial,
+                    candidates: candidates,
+                    blacklist: self.stallBlacklist
+                )
+
+                // If race fast-play left `CustomSourceResults` incomplete and we have no
+                // non-blacklisted other-source candidate yet, probe unprobed custom sources once.
+                let hasOtherSourceCandidate = candidates.contains {
+                    $0.source != current.source && !self.stallBlacklist.contains($0.blacklistKey)
+                }
+                let needsCustomProbe = !didProbeCustomSources
+                    && SettingsManager.shared.playbackSourceMode.usesCustom
+                    && CustomSourceStore.shared.hasEnabledSources
+                    && ((strategy == .switchSourceFirst && !hasOtherSourceCandidate) || next == nil)
+                if needsCustomProbe {
+                    didProbeCustomSources = true
+                    await self.probeCustomSourcesForStall(
+                        for: track,
+                        currentSource: current.source,
+                        preferSpatial: preferSpatial,
+                        recoveryID: recoveryID
+                    )
+                    guard !Task.isCancelled, self.activeStallRecoveryID == recoveryID,
+                          self.currentTrack?.id == track.id, self.isPlaying,
+                          self.networkState.connected else {
+                        if self.activeStallRecoveryID == recoveryID {
+                            self.stallDetector.endRecovery(engineState: self.engine.state)
+                        }
+                        return
+                    }
+                    candidates = self.buildStallCandidates(
+                        for: track,
+                        currentSource: current.source,
+                        currentQuality: current.quality
+                    )
+                    next = PlaybackStallFallbackPlanner.selectNextCandidate(
+                        currentSource: current.source,
+                        currentQuality: current.quality,
+                        currentBitrate: current.bitrate,
+                        strategy: strategy,
+                        preferSpatialAudio: preferSpatial,
+                        candidates: candidates,
+                        blacklist: self.stallBlacklist
+                    )
+                }
+
+                guard let chosen = next else {
+                    break
+                }
+
+                if self.engine.hasCurrentItem, let live = self.engine.currentPlaybackTime, live.isFinite, live >= 0 {
+                    resumePosition = live
+                }
+
+                PlaybackDiagnostics.note(
+                    "stall auto-switch target track=\(track.id) -> \(chosen.logDescription) at=\(Int(resumePosition))s"
+                )
+
+                self.autoSwitchToken = recoveryID
+                let ok = await self.performSourceSwitch(
+                    to: chosen.choice,
+                    remembersPreference: false,
+                    feedback: .silent,
+                    rollbackOnFailure: false,
+                    resumePositionOverride: resumePosition
+                )
+                if self.autoSwitchToken == recoveryID {
+                    self.autoSwitchToken = nil
+                }
+
+                guard !Task.isCancelled, self.activeStallRecoveryID == recoveryID,
+                      self.currentTrack?.id == track.id else {
+                    return
+                }
+
+                if ok {
+                    switched = true
+                    self.stallDetector.noteAutoSwitchCompleted(
+                        engineState: self.engine.state,
+                        gracePeriod: self.stallDetectionConfiguration.gracePeriod
+                    )
+                    PlaybackDiagnostics.note(
+                        "stall auto-switch done track=\(track.id) -> \(chosen.logDescription) at=\(Int(resumePosition))s"
+                    )
+                    RunLog.warning(.playback, "连续卡顿自动换源：《\(track.name)》已切换至 \(chosen.displayName)（at=\(Int(resumePosition))s）")
+                    ToastCenter.shared.show(String(localized: "检测到连续卡顿，已切换至 \(chosen.displayName)"))
+                    return
+                }
+
+                self.stallBlacklist.insert(chosen.blacklistKey)
+                if case .custom(let failedPin) = chosen.choice {
+                    let tokenQuality = CustomSourcePin.quality(token: failedPin.token)
+                    self.stallBlacklist.insert(PlaybackStallBlacklistKey(source: chosen.source, quality: tokenQuality))
+                    if self.engine.error != nil {
+                        CustomSourceResults.shared.markUnplayable(AudioSourceQuery(track: track), failedPin, wholePlatform: false)
+                    }
+                }
+                PlaybackDiagnostics.note(
+                    "stall auto-switch candidate failed track=\(track.id) candidate=\(chosen.logDescription) -> trying next"
+                )
+            }
+
+            guard !switched, !Task.isCancelled, self.activeStallRecoveryID == recoveryID,
+                  self.currentTrack?.id == track.id else { return }
+
+            // If an attempted switch tore down the engine, restore the previous stream before stopping.
+            if self.isPlaying,
+               let prevURL = originalSnapshot.url,
+               self.engine.sourceURL != prevURL || !self.engine.isReady {
+                await self.restoreStallSnapshot(originalSnapshot, for: track, resumeAt: resumePosition, recoveryID: recoveryID)
+                guard !Task.isCancelled, self.activeStallRecoveryID == recoveryID,
+                      self.currentTrack?.id == track.id else { return }
+            }
+
+            let summary = self.stallBlacklist.map(\.description).sorted().joined(separator: ", ")
+            PlaybackDiagnostics.note(
+                "stall auto-switch exhausted track=\(track.id) strategy=\(strategy.rawValue) "
+                + "blacklist=[\(summary)] at=\(Int(resumePosition))s -> stop switching"
+            )
+            RunLog.warning(.playback, "《\(track.name)》卡顿自动换源候选已耗尽（已排除 \(self.stallBlacklist.count) 项），停止自动切换")
+            self.stallDetector.endRecovery(engineState: self.engine.state, exhausted: true)
+        }
+    }
+
+    private func ensureStallPlatformOptions(for track: Track, recoveryID: UUID) async {
+        guard SettingsManager.shared.playbackSourceMode.usesOfficial else { return }
+        let existing = stallProbedOptions?.trackID == track.id ? stallProbedOptions : nil
+        let needOfficial = existing?.officialSucceeded != true
+
+        let otherPlatformIDs = AggregateMode.shared.browsingProviders
+            .filter { $0 != track.provider }
+            .compactMap(AudioSourceID.init(platform:))
+        let query = AudioSourceQuery(track: track)
+        var filteredOtherIDs: [AudioSourceID] = []
+        for id in otherPlatformIDs where existing?.probedPlatformIDs.contains(id) != true {
+            if await AudioSourceFailureMemory.shared.reason(id, query) == nil {
+                filteredOtherIDs.append(id)
+            }
+        }
+        guard needOfficial || !filteredOtherIDs.isEmpty else { return }
+        guard !Task.isCancelled, activeStallRecoveryID == recoveryID, currentTrack?.id == track.id else { return }
+
+        let trackID = track.id
+        enum ProbeEntry: @unchecked Sendable {
+            case official([AudioQualityOption], Bool)
+            case platform(AudioSourceID, [AudioQualityOption])
+        }
+
+        let probed = await withTaskGroup(of: ProbeEntry.self) { group -> ([AudioQualityOption], Bool, [AudioSourceID: [AudioQualityOption]]) in
+            if needOfficial {
+                group.addTask {
+                    do {
+                        let options = try await AudioSourceResolver.withTimeout(6) {
+                            try await MusicLibrary.songAudioQualityOptions(id: trackID)
+                        }
+                        return .official(options, true)
+                    } catch {
+                        return .official([], false)
+                    }
+                }
+            }
+            for id in filteredOtherIDs {
+                group.addTask {
+                    let options = (try? await AudioSourceResolver.qualityOptions(for: track, source: id)) ?? []
+                    return .platform(id, options)
+                }
+            }
+            var officialOptions = existing?.official ?? []
+            var officialOK = existing?.officialSucceeded ?? false
+            var platformOptions = existing?.platforms ?? [:]
+            for await item in group {
+                switch item {
+                case .official(let opts, let ok):
+                    if ok {
+                        officialOptions = opts
+                        officialOK = true
+                    }
+                case .platform(let id, let opts):
+                    if !opts.isEmpty {
+                        platformOptions[id] = opts
+                    }
+                }
+            }
+            return (officialOptions, officialOK, platformOptions)
+        }
+
+        guard !Task.isCancelled, activeStallRecoveryID == recoveryID, currentTrack?.id == track.id else { return }
+        var probedIDs = existing?.probedPlatformIDs ?? []
+        for (id, opts) in probed.2 where !opts.isEmpty {
+            probedIDs.insert(id)
+        }
+        stallProbedOptions = (
+            trackID: track.id,
+            official: probed.0,
+            officialSucceeded: probed.1,
+            platforms: probed.2,
+            probedPlatformIDs: probedIDs
+        )
+    }
+
+    /// Probes unprobed enabled custom sources when race fast-play returned before
+    /// other scripts answered, recording every result into `CustomSourceResults.shared`.
+    private func probeCustomSourcesForStall(
+        for track: Track,
+        currentSource: PlaybackStallSourceID,
+        preferSpatial: Bool,
+        recoveryID: UUID
+    ) async {
+        let query = AudioSourceQuery(track: track)
+        let targetQuality = SettingsManager.shared.preferredPlaybackQuality
+        let entries = await CustomAudioSource.entries(
+            query,
+            quality: targetQuality,
+            spatial: preferSpatial,
+            store: .shared
+        )
+        guard !Task.isCancelled, activeStallRecoveryID == recoveryID, currentTrack?.id == track.id else { return }
+
+        var alreadyProbed = stallProbedCustomEntries?.trackID == track.id ? stallProbedCustomEntries!.keys : Set<String>()
+        let toProbe = entries.filter { entry in
+            let entryKey = "\(entry.scriptID)|\(entry.platform)"
+            guard !alreadyProbed.contains(entryKey) else { return false }
+            let sourceID = PlaybackStallSourceID.custom(sourceID: entry.scriptID, platform: entry.platform)
+            return sourceID != currentSource
+        }.prefix(6)
+
+        guard !toProbe.isEmpty else { return }
+        for entry in toProbe {
+            alreadyProbed.insert("\(entry.scriptID)|\(entry.platform)")
+        }
+        stallProbedCustomEntries = (trackID: track.id, keys: alreadyProbed)
+
+        PlaybackDiagnostics.note("stall auto-switch probing \(toProbe.count) unprobed custom sources for track=\(track.id)")
+
+        await withTaskGroup(of: Void.self) { group in
+            for entry in toProbe {
+                group.addTask {
+                    try? await AudioSourceResolver.withTimeout(6) {
+                        let (runtime, capabilities) = try await CustomSourceStore.shared.runtime(for: entry.scriptID)
+                        guard let declared = capabilities[entry.platform], !declared.isEmpty else { return }
+                        guard let info = try await CustomAudioSource.musicInfo(platform: entry.platform, query: query) else { return }
+                        let tokens = CustomAudioSource.tokens(for: targetQuality, declared: declared, spatial: preferSpatial)
+                        var askedCount = 0
+                        for token in tokens {
+                            try Task.checkCancellation()
+                            let pin = CustomSourcePin(
+                                sourceID: entry.scriptID,
+                                sourceName: entry.script,
+                                platform: entry.platform,
+                                token: token
+                            )
+                            let (skip, existing) = await MainActor.run {
+                                (CustomSourceResults.shared.hasFailedPlaying(query, pin)
+                                    || CustomSourceStats.shared.neverServes(entry.scriptID, platform: entry.platform, token: token),
+                                 CustomSourceResults.shared.outcome(query, pin))
+                            }
+                            if skip { continue }
+                            if let existing {
+                                if case .found(let found) = existing, found.reached { return }
+                                continue
+                            }
+                            guard askedCount < 2 else { return }
+                            askedCount += 1
+                            if let found = try? await CustomAudioSource.ask(pin, info: info, runtime: runtime, query: query),
+                               found.reached {
+                                return
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    private func buildStallCandidates(
+        for track: Track,
+        currentSource: PlaybackStallSourceID,
+        currentQuality: AudioQuality
+    ) -> [PlaybackStallCandidate] {
+        let mode = SettingsManager.shared.playbackSourceMode
+        let query = AudioSourceQuery(track: track)
+        var candidates: [PlaybackStallCandidate] = []
+
+        if mode.usesOfficial, let probed = stallProbedOptions, probed.trackID == track.id {
+            for option in probed.official where option.isPlayable {
+                let quality = option.effectiveQuality
+                candidates.append(PlaybackStallCandidate(
+                    source: .official(track.provider),
+                    quality: quality,
+                    choice: .official(option.quality),
+                    displayName: "\(track.provider.name) · \(quality.displayName)",
+                    estimatedBitrate: option.bitrate.map { Int($0) }
+                ))
+            }
+            for (sourceID, options) in probed.platforms {
+                for option in options where option.isPlayable {
+                    let quality = option.effectiveQuality
+                    candidates.append(PlaybackStallCandidate(
+                        source: .platform(sourceID),
+                        quality: quality,
+                        choice: .platform(sourceID, option.quality),
+                        displayName: "\(sourceID.displayName) · \(quality.displayName)",
+                        estimatedBitrate: option.bitrate.map { Int($0) }
+                    ))
+                }
+            }
+        }
+
+        if mode.usesCustom, CustomSourceStore.shared.hasEnabledSources {
+            let enabledSources = CustomSourceStore.shared.enabledSources
+            let enabledNames = Dictionary(uniqueKeysWithValues: enabledSources.map { ($0.id, $0.name) })
+            let cached = CustomSourceResults.shared.freshFoundCandidates(for: query, enabledSourceNames: enabledNames)
+            var coveredCustomKeys: Set<PlaybackStallBlacklistKey> = []
+
+            for (pin, found) in cached {
+                let source = PlaybackStallSourceID.custom(sourceID: pin.sourceID, platform: pin.platform)
+                let quality = found.stream.quality ?? CustomSourcePin.quality(token: pin.token)
+                let candidate = PlaybackStallCandidate(
+                    source: source,
+                    quality: quality,
+                    choice: .custom(pin),
+                    displayName: "\(pin.sourceName) · \(CustomSourcePin.platformName(pin.platform)) · \(quality.displayName)",
+                    estimatedBitrate: found.stream.bitrate,
+                    isEncryptedSlow: ContentDecryption.requiresWholeFileDecryption(found.stream.url),
+                    probeElapsed: found.elapsed
+                )
+                coveredCustomKeys.insert(candidate.blacklistKey)
+                candidates.append(candidate)
+            }
+
+            // Also include declared lower tiers on the currently playing custom source so
+            // downgrade strategy can step down even when lower tiers have not yet been probed.
+            if case .custom(let currentScriptID, let currentPlatform) = currentSource,
+               let script = enabledSources.first(where: { $0.id == currentScriptID }) {
+                let declared = script.capabilities?[currentPlatform] ?? CustomAudioSource.basicTokens
+                for token in LXQualityToken.effective(declared) {
+                    let tier = CustomSourcePin.quality(token: token)
+                    guard DownloadSourceSearch.rank(tier) < DownloadSourceSearch.rank(currentQuality) else { continue }
+                    let key = PlaybackStallBlacklistKey(source: currentSource, quality: tier)
+                    guard !coveredCustomKeys.contains(key) else { continue }
+                    let pin = CustomSourcePin(
+                        sourceID: script.id,
+                        sourceName: script.name,
+                        platform: currentPlatform,
+                        token: token
+                    )
+                    guard !CustomSourceResults.shared.hasFailedPlaying(query, pin),
+                          !CustomSourceStats.shared.neverServes(script.id, platform: currentPlatform, token: token) else {
+                        continue
+                    }
+                    if case .failed? = CustomSourceResults.shared.outcome(query, pin) { continue }
+                    candidates.append(PlaybackStallCandidate(
+                        source: currentSource,
+                        quality: tier,
+                        choice: .custom(pin),
+                        displayName: "\(script.name) · \(CustomSourcePin.platformName(currentPlatform)) · \(tier.displayName)"
+                    ))
+                }
+            }
+        }
+
+        return candidates
+    }
+
+    private func restoreStallSnapshot(
+        _ snapshot: StallRollbackSnapshot,
+        for track: Track,
+        resumeAt position: TimeInterval,
+        recoveryID: UUID
+    ) async {
+        guard let url = snapshot.url,
+              activeStallRecoveryID == recoveryID,
+              currentTrack?.id == track.id else { return }
+        servedQuality = snapshot.servedQuality
+        servedQishuiQualityOption = snapshot.servedQishuiQualityOption
+        reportingBitrate = snapshot.reportingBitrate
+        duration = snapshot.duration
+        NowPlayingManager.shared.updateMetadata(for: track, duration: duration)
+        isTrial = snapshot.isTrial
+        externalSource = snapshot.externalSource
+        externalQualityTitle = snapshot.externalQualityTitle
+        externalBitrate = snapshot.externalBitrate
+        currentExternalSourceID = snapshot.currentExternalSourceID
+        pinnedSource = snapshot.pinnedSource
+        streamOrigin = snapshot.streamOrigin
+        isReplacingQualityStream = true
+        autoSwitchToken = recoveryID
+        defer {
+            isReplacingQualityStream = false
+            if autoSwitchToken == recoveryID {
+                autoSwitchToken = nil
+            }
+        }
+        let restored = await installResolvedAsset(
+            AVURLAsset(url: url),
+            for: track,
+            generation: resolveGeneration,
+            durationMS: nil,
+            remoteURL: url.isFileURL ? nil : url,
+            resumeAt: position
+        )
+        if case .loaded = restored, activeStallRecoveryID == recoveryID, currentTrack?.id == track.id {
+            scheduleLyricsResync()
         }
     }
 
@@ -3016,7 +3886,7 @@ final class PlayerService: ObservableObject {
         guard let track = currentTrack, let url = currentAudioURL else { return }
         let automixOn = SettingsManager.shared.automixEnabled
         let gaplessOn = !automixOn && SettingsManager.shared.gaplessPlaybackEnabled
-        let enabled = (automixOn || gaplessOn) && !isSwitchingAudioQuality && pendingSeek == nil
+        let enabled = (automixOn || gaplessOn) && !isSwitchingAudioQuality && stallRecoveryTask == nil && pendingSeek == nil
         let target = enabled ? autoMixTarget() : nil
         guard let target else {
             cancelAutoMixPreparation()
@@ -3209,6 +4079,7 @@ final class PlayerService: ObservableObject {
         currentExternalSourceID = incoming.externalSourceID
         pinnedSource = nil
         attempts.reset()
+        resetStallTrackingForNewTrack(initialState: engine.state)
         playbackFailure = nil
         itemRetryGeneration = nil
         isTrial = false
@@ -3635,6 +4506,7 @@ final class PlayerService: ObservableObject {
     }
 
     func suspendForAccountChange() {
+        resetStallTrackingForNewTrack()
         cloudHistoryReporter.finish()
         localHistory.finish()
         resolveGeneration += 1

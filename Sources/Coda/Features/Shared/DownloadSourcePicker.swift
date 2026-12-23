@@ -126,12 +126,13 @@ struct CustomSourceSections: View {
         let isCurrent = row.pin == currentPin
         // The row that is playing stays visible as such even when its own
         // check failed (a slow server, say): playback already reached it.
+        let duration = search.track.duration
         let detail: String = {
             if row.isQuerying { return String(localized: "正在查询…") }
             if isCurrent, found == nil, row.result != nil {
-                return String(localized: "正在播放 · 本次查询：\(Self.detail(row.result, requested: requested))")
+                return String(localized: "正在播放 · 本次查询：\(Self.detail(row.result, requested: requested, duration: duration))")
             }
-            return Self.detail(row.result, requested: requested)
+            return Self.detail(row.result, requested: requested, duration: duration)
         }()
         let canAsk = found == nil && !row.isQuerying
         return Button {
@@ -146,7 +147,7 @@ struct CustomSourceSections: View {
         .disabled(found == nil && !canAsk)
     }
 
-    static func detail(_ result: DownloadCandidateResult?, requested: AudioQuality) -> String {
+    static func detail(_ result: DownloadCandidateResult?, requested: AudioQuality, duration: TimeInterval = 0) -> String {
         switch result {
         case nil:
             return String(localized: "未查询 · 点按查询")
@@ -155,7 +156,13 @@ struct CustomSourceSections: View {
         case .found(let found):
             var parts = [AudioQualityOption.unifiedTitle(quality: found.quality, bitrate: found.bitrate, estimated: true)]
             if let format = found.format { parts.append(format.rawValue.uppercased()) }
-            if let size = found.byteCount { parts.append(ByteCountFormatter.string(fromByteCount: size, countStyle: .file)) }
+            if let sizeText = AudioQualityOption.formattedFileSize(
+                sizeBytes: found.byteCount,
+                bitrateKbps: found.bitrate.map { $0 / 1000.0 },
+                durationSeconds: duration
+            ) {
+                parts.append(sizeText)
+            }
             if found.elapsed > 0 { parts.append(String(format: String(localized: "%.1f 秒"), found.elapsed)) }
             if found.isEncrypted { parts.append(String(localized: "加密流")) }
             // A tier below the one asked for is told apart in red, below.
