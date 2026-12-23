@@ -173,9 +173,14 @@ final class ExploreCategoryModel: ObservableObject {
         await Task {
             let key = Self.refreshKey(of: category)
             guard let ticket = gate.begin(key: key, lifetime: 900, force: force) else { return }
-            keys = category.sources.map { Key(source: $0, userID: AggregateMode.shared.userID(of: $0.provider)) }
+            // Dedupe defensively: a duplicated source (e.g. a platform
+            // registered twice) must never trap on duplicate dictionary keys.
+            var seenKeys = Set<Key>()
+            keys = category.sources
+                .map { Key(source: $0, userID: AggregateMode.shared.userID(of: $0.provider)) }
+                .filter { seenKeys.insert($0).inserted }
             generation = UUID()
-            states = Dictionary(uniqueKeysWithValues: keys.map { ($0, State()) })
+            states = Dictionary(keys.map { ($0, State()) }, uniquingKeysWith: { first, _ in first })
             // The first cards stay until their platform answers again.
             rounds = [(rounds.first ?? [:]).filter { keys.contains($0.key) }]
             mix()

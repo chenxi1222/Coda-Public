@@ -327,9 +327,6 @@ private struct GeneralSettingsPage: View {
                 toggle("点喜欢同步收藏到所有已登录平台", detail: "默认关闭；开启后每次点击红心会在后台自动尝试同步收藏到其他已登录的音乐平台（未登录平台静默跳过）", isOn: $settings.syncLikeToAllSignedInPlatforms)
             }
             if settings.enhancedFeaturesEnabled {
-                if UIDevice.current.userInterfaceIdiom == .phone {
-                    bottomBarSection
-                }
                 coverTransitionSection
                 enhancedFeatureLinks
             }
@@ -357,26 +354,6 @@ private struct GeneralSettingsPage: View {
     }
 
     #if os(iOS)
-    /// 底部导航栏：固定 Apple Music 滚动收缩三段对称底栏，默认即是，
-    /// 无开启开关；附属的搜索标签/实时歌词开关保留。
-    /// 仅 iPhone + 增强模式时显示。
-    private var bottomBarSection: some View {
-        Section {
-            toggle(
-                "底栏显示独立「搜索」标签",
-                detail: "默认关闭仅显示「推荐 / 探索」避免重复；开启后底栏胶囊内恢复三标签",
-                isOn: $settings.appleMusicBarShowSearchTab
-            )
-            toggle(
-                "底栏播控实时显示同步歌词",
-                detail: "默认关闭；开启后在底栏迷你播放条中实时显示当前同步歌词",
-                isOn: $settings.appleMusicBarLiveLyricsEnabled
-            )
-        } header: {
-            Text("底部导航栏")
-        }
-    }
-
     /// 切歌封面水波纹过渡：默认开启，只留一个开关（关 = 普通过渡）。
     /// No sheet is presented from this section.
     private var coverTransitionSection: some View {

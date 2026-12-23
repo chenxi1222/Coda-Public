@@ -821,17 +821,11 @@ public struct IOSMainWindow: View {
         UIDevice.current.userInterfaceIdiom == .phone && verticalSizeClass == .compact
     }
 
-    /// Whether the fixed Apple Music scroll-collapsing symmetric
-    /// three-piece bottom bar replaces the system/`GlassTabBar` bar (and
-    /// carries its own mini player, so the accessory/docked mini player
-    /// stands down). Portrait iPhone + enhanced features (always on, no switch);
-    /// iPad, a turned phone or enhanced-off fall back
-    /// to the native path (iOS 26 `TabView`, `GlassTabBar` before that).
-    private var usesCustomBottomBar: Bool {
-        UIDevice.current.userInterfaceIdiom == .phone
-            && !isPhoneLandscape
-            && settings.enhancedFeaturesEnabled
-    }
+    /// The custom Apple Music three-piece bottom bar is retired: the
+    /// previous bar is back (iOS 26 native `TabView` bar with its mini
+    /// player accessory, `GlassTabBar` before that). Kept as a constant
+    /// so the custom-bar code paths below stay compiled but never run.
+    private var usesCustomBottomBar: Bool { false }
 
     /// Bottom content margin reserving room for the custom bar over the
     /// iOS 26 `TabView` (whose own bar is hidden then). Zero when the

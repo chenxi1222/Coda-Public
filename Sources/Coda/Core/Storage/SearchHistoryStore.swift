@@ -81,7 +81,12 @@ final class SearchHistoryStore: ObservableObject {
     private func load() {
         guard let data = try? Data(contentsOf: fileURL),
               let saved = try? JSONDecoder().decode([SearchHistoryEntry].self, from: data) else { return }
-        entries = saved.sorted { $0.timestamp > $1.timestamp }
+        // Old files may hold duplicates (same lowercased id): keep the
+        // newest of each so the history row's ForEach ids stay unique.
+        var seen = Set<String>()
+        entries = Array(saved.sorted { $0.timestamp > $1.timestamp }
+            .filter { seen.insert($0.id).inserted }
+            .prefix(Self.maxEntries))
     }
 
     private func save() {

@@ -88,11 +88,18 @@ struct StorageSpaceSections: View {
 
                 if settings.enhancedFeaturesEnabled {
                     Toggle(isOn: $settings.unifiedMP3Download) {
-                        VStack(alignment: .leading, spacing: Theme.Spacing.tight) {
-                            Label("统一 MP3 格式下载", systemImage: "music.note")
-                            Text("下载时优先请求 320k / 128k MP3 格式，体积更小、车机与各设备兼容性更好；关闭后按所选无损/母带原格式下载")
-                                .font(Theme.Typography.caption)
-                                .foregroundStyle(.secondary)
+                        // Icon and text on one row: the detail sits in the
+                        // label title so it aligns under the title, not the icon.
+                        Label {
+                            VStack(alignment: .leading, spacing: Theme.Spacing.tight) {
+                                Text("统一 MP3 格式下载")
+                                Text("下载时优先请求 320k / 128k MP3 格式，体积更小、车机与各设备兼容性更好；关闭后按所选无损/母带原格式下载")
+                                    .font(Theme.Typography.caption)
+                                    .foregroundStyle(.secondary)
+                                    .fixedSize(horizontal: false, vertical: true)
+                            }
+                        } icon: {
+                            Image(systemName: "music.note")
                         }
                     }
                     .tint(Theme.accent)
@@ -145,11 +152,17 @@ struct StorageSpaceSections: View {
 
                 if settings.enhancedFeaturesEnabled {
                     Toggle(isOn: $settings.homeSnapshotCacheEnabled) {
-                        VStack(alignment: .leading, spacing: Theme.Spacing.tight) {
-                            Label("首页本地秒开缓存", systemImage: "bolt.fill")
-                            Text("将首页推荐模块缓存到本地，退出重进软件瞬间呈现内容不再白屏等待，同时后台静默刷新最新推荐")
-                                .font(Theme.Typography.caption)
-                                .foregroundStyle(.secondary)
+                        // Icon and text on one row, detail under the title.
+                        Label {
+                            VStack(alignment: .leading, spacing: Theme.Spacing.tight) {
+                                Text("首页本地秒开缓存")
+                                Text("将首页推荐模块缓存到本地，退出重进软件瞬间呈现内容不再白屏等待，同时后台静默刷新最新推荐")
+                                    .font(Theme.Typography.caption)
+                                    .foregroundStyle(.secondary)
+                                    .fixedSize(horizontal: false, vertical: true)
+                            }
+                        } icon: {
+                            Image(systemName: "bolt.fill")
                         }
                     }
                     .tint(Theme.accent)
