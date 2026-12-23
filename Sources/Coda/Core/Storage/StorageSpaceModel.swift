@@ -5,6 +5,7 @@ final class StorageSpaceModel: ObservableObject {
     @Published private(set) var snapshot: StorageUsageSnapshot?
     @Published private(set) var isLoading = false
     @Published private(set) var isClearing = false
+    @Published private(set) var isEnforcingLimit = false
     @Published private(set) var clearingCategory: StorageCategory?
     @Published private(set) var message: String?
     private let reader: StorageUsageReader
@@ -74,7 +75,7 @@ final class StorageSpaceModel: ObservableObject {
 
     /// Files written this recently may belong to a song that is playing or a
     /// download in flight, so clearing leaves them for the next time.
-    static let inUseWindow: TimeInterval = 10 * 60
+    nonisolated static let inUseWindow: TimeInterval = 10 * 60
 
     func clear(_ item: StorageItem) async {
         switch item {
@@ -189,14 +190,38 @@ final class StorageSpaceModel: ObservableObject {
         defer { isLoading = false }
         do {
             let files = try await audio.storageFiles()
-            snapshot = await reader.read(audioFiles: files)
+            let fresh = await reader.read(audioFiles: files)
+            snapshot = fresh
+            Task { await StorageBudgetCoordinator.shared.seed(from: fresh) }
         } catch {
             // Image usage remains useful when the audio index cannot be read.
             var result = await reader.read(audioFiles: [])
             result.partial = true
             result.unavailableCategories = [.musicCache, .downloads, .appData]
             snapshot = result
+            Task { await StorageBudgetCoordinator.shared.seed(from: result) }
             message = String(localized: "部分存储信息不可用")
+        }
+    }
+
+    /// Evaluates the current total-usage limit and triggers a background eviction pass
+    /// if the checked categories exceed `limitMB`, refreshing the UI snapshot when bytes
+    /// are reclaimed.
+    func enforceStorageLimit(limitMB: Int, included: Set<StorageLimitCategory>) async {
+        guard !isClearing else { return }
+        if let snapshot {
+            await StorageBudgetCoordinator.shared.seed(from: snapshot)
+        }
+        isEnforcingLimit = true
+        let report = await StorageBudgetCoordinator.shared.enforce(
+            limitMB: limitMB,
+            included: included,
+            forceRefresh: snapshot == nil,
+            reason: "settings"
+        )
+        isEnforcingLimit = false
+        if report.totalReclaimedBytes > 0 {
+            await reload(clearMessage: false)
         }
     }
 
@@ -227,6 +252,7 @@ final class StorageSpaceModel: ObservableObject {
             message = String(localized: "缓存清除失败")
             RunLog.error(.storage, "清除缓存失败：\(RunLog.describe(error))")
         }
+        await StorageBudgetCoordinator.shared.invalidate()
         await reload(clearMessage: false)
     }
 }

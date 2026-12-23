@@ -225,13 +225,16 @@ final class CustomSourceStore: ObservableObject {
 
     /// Adds or replaces (by name) a source without loading it.
     @discardableResult
-    private func upsert(script text: String, fallbackName: String, sourceURL: String?) throws -> CustomSource {
+    private func upsert(script text: String, fallbackName: String, sourceURL: String?,
+                        isEnabled: Bool? = nil, matchingID: String? = nil) throws -> CustomSource {
         guard !text.isEmpty else { throw ImportError.empty }
         guard text.utf8.count <= Self.maximumScriptSize else { throw ImportError.tooLarge }
         guard text.contains("lx") else { throw ImportError.notScript }
         let header = Self.header(of: text)
         let name = header["name"].flatMap { $0.isEmpty ? nil : $0 } ?? (fallbackName.isEmpty ? String(localized: "未命名音源") : fallbackName)
-        let existing = sources.firstIndex { $0.name == String(name.prefix(48)) }
+        let existing = sources.firstIndex { item in
+            matchingID.map { $0 == item.id } ?? (item.name == String(name.prefix(48)))
+        }
         let source = CustomSource(
             id: existing.map { sources[$0].id } ?? UUID().uuidString,
             name: String(name.prefix(48)),
@@ -241,7 +244,7 @@ final class CustomSourceStore: ObservableObject {
             homepage: String((header["homepage"] ?? "").prefix(200)),
             script: text,
             sourceURL: sourceURL,
-            isEnabled: existing.map { sources[$0].isEnabled } ?? true,
+            isEnabled: isEnabled ?? existing.map { sources[$0].isEnabled } ?? true,
             importedAt: Date(),
             capabilities: nil,
             lastLatencyMs: existing.flatMap { sources[$0].lastLatencyMs })
@@ -254,6 +257,27 @@ final class CustomSourceStore: ObservableObject {
         unload(source.id)
         save()
         return source
+    }
+
+    func repositorySource(repo: String, path: String) -> CustomSource? {
+        sources.first { item in
+            guard let address = item.sourceURL, let url = URL(string: address),
+                  url.host?.lowercased() == "raw.githubusercontent.com" else { return false }
+            let parts = url.pathComponents.dropFirst()
+            return parts.count >= 4 && parts.prefix(2).joined(separator: "/").lowercased() == repo &&
+                parts.dropFirst(3).joined(separator: "/") == path
+        }
+    }
+
+    @discardableResult
+    func applyRepositoryScript(_ script: String, repo: String, path: String, url: URL) throws -> Bool {
+        let header = Self.header(of: script)
+        guard let name = header["name"], !name.isEmpty, script.contains("lx") else { return false }
+        let previous = repositorySource(repo: repo, path: path)
+        if sources.contains(where: { $0.name == String(name.prefix(48)) && $0.id != previous?.id }) { return false }
+        try upsert(script: script, fallbackName: name, sourceURL: url.absoluteString,
+                   isEnabled: previous?.isEnabled ?? false, matchingID: previous?.id)
+        return true
     }
 
     func importOnline(_ address: String) async throws -> CustomSource {

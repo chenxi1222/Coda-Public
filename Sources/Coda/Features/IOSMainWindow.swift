@@ -821,6 +821,26 @@ public struct IOSMainWindow: View {
         UIDevice.current.userInterfaceIdiom == .phone && verticalSizeClass == .compact
     }
 
+    /// Whether the fixed Apple Music scroll-collapsing symmetric
+    /// three-piece bottom bar replaces the system/`GlassTabBar` bar (and
+    /// carries its own mini player, so the accessory/docked mini player
+    /// stands down). Portrait iPhone + enhanced features (always on, no switch);
+    /// iPad, a turned phone or enhanced-off fall back
+    /// to the native path (iOS 26 `TabView`, `GlassTabBar` before that).
+    private var usesCustomBottomBar: Bool {
+        UIDevice.current.userInterfaceIdiom == .phone
+            && !isPhoneLandscape
+            && settings.enhancedFeaturesEnabled
+    }
+
+    /// Bottom content margin reserving room for the custom bar over the
+    /// iOS 26 `TabView` (whose own bar is hidden then). Zero when the
+    /// native bar is in use; callers pass `nil` in that case so SwiftUI
+    /// keeps its automatic scroll margins.
+    private var customBottomBarClearance: CGFloat {
+        usesCustomBottomBar ? 126 : 0
+    }
+
     /// The app's intended scheme, read on this ancestor so the search-active
     /// tab environment can't invert it (#31).
     private var resolvedColorScheme: ColorScheme {
@@ -905,6 +925,23 @@ public struct IOSMainWindow: View {
             }
             .loginSheet(isPresented: $showLogin)
             .modifier(FirstLaunchOnboarding())
+            .modifier(RemoteAnnouncementHost())
+            .background {
+                if settings.enhancedFeaturesEnabled && settings.dynamicIslandPullDownEnabled {
+                    DynamicIslandPullDownHost(isEnabled: true) {
+                        DynamicIslandHUDController.shared.open()
+                    }
+                    .frame(width: 0, height: 0)
+                    .allowsHitTesting(false)
+                    .accessibilityHidden(true)
+                }
+            }
+            .overlay {
+                if settings.enhancedFeaturesEnabled && settings.dynamicIslandPullDownEnabled {
+                    DynamicIslandHUDOverlayGate()
+                        .environmentObject(player)
+                }
+            }
             .modifier(CarPlayLiveLyricsPromptModifier())
             .modifier(PlayerChromeTopOverlay(toasts: toasts))
             .animation(.spring(duration: 0.3), value: toasts.current)
@@ -1082,14 +1119,14 @@ public struct IOSMainWindow: View {
             customTabInterface
                 .modifier(MiniPlayerAccessoryModifier(
                     transitionNamespace: nowPlayingTransition,
-                    isEnabled: !isPhoneLandscape
+                    isEnabled: !isPhoneLandscape && !usesCustomBottomBar
                 ))
         }
         #else
         customTabInterface
             .modifier(MiniPlayerAccessoryModifier(
                 transitionNamespace: nowPlayingTransition,
-                isEnabled: !isPhoneLandscape
+                isEnabled: !isPhoneLandscape && !usesCustomBottomBar
             ))
         #endif
     }
@@ -1097,21 +1134,50 @@ public struct IOSMainWindow: View {
     #if compiler(>=6.2)
     @available(iOS 26.0, *)
     private var iOS26TabInterface: some View {
-        iOS26TabView
-            .tabBarMinimizeBehavior(.onScrollDown)
-            .modifier(MiniPlayerAccessoryModifier(
-                transitionNamespace: nowPlayingTransition,
-                isEnabled: !isPhoneLandscape
-            ))
-            // Turned, the tab bar gives way to `LandscapeChromeBar`. Neither is done with
-            // modifiers on the tabs themselves (`.toolbar(_:for: .tabBar)`,
-            // `.safeAreaInset`): with those in place the bar's bottom accessory stopped
-            // being found as the Now Playing zoom source, so the player grew out of, and
-            // shrank back into, the middle of the screen.
-            // Pass `nil` in portrait so SwiftUI keeps automatic scroll margins for
-            // `.tabBarMinimizeBehavior(.onScrollDown)` instead of overriding them with 0.
-            .contentMargins(.bottom, isPhoneLandscape ? LandscapeChromeBar.height : nil)
-            .background(NativeTabBarVisibility(hidesBar: isPhoneLandscape))
+        // Scroll minimization: the native bar keeps the existing
+        // always-minimize behavior. The custom three-piece bar hides the
+        // native bar instead, so it must not minimize.
+        let shouldMinimizeOnScroll = !usesCustomBottomBar
+        let hidesNativeBar = isPhoneLandscape || usesCustomBottomBar
+        // Pass `nil` while the native bar is up so SwiftUI keeps automatic
+        // scroll margins for `.tabBarMinimizeBehavior(.onScrollDown)`
+        // instead of overriding them with 0.
+        let bottomContentMargin: CGFloat? = isPhoneLandscape
+            ? LandscapeChromeBar.height
+            : (usesCustomBottomBar ? customBottomBarClearance : nil)
+        return ZStack(alignment: .bottom) {
+            iOS26TabView
+                .tabBarMinimizeBehavior(shouldMinimizeOnScroll ? .onScrollDown : .never)
+                .modifier(MiniPlayerAccessoryModifier(
+                    transitionNamespace: nowPlayingTransition,
+                    isEnabled: !isPhoneLandscape && !usesCustomBottomBar
+                ))
+                // Turned, the tab bar gives way to `LandscapeChromeBar`; a custom
+                // bottom bar replaces it in portrait. Neither is done with
+                // modifiers on the tabs themselves (`.toolbar(_:for: .tabBar)`,
+                // `.safeAreaInset`): with those in place the bar's bottom accessory stopped
+                // being found as the Now Playing zoom source, so the player grew out of, and
+                // shrank back into, the middle of the screen.
+                .contentMargins(.bottom, bottomContentMargin)
+                .background(NativeTabBarVisibility(hidesBar: hidesNativeBar))
+
+            // Custom bars carry their own mini player (with live lyrics) and
+            // Now Playing transition source; the accessory above is disabled
+            // while one is up so the source ID is never registered twice.
+            // Landscape never reaches here: `usesCustomBottomBar` is false
+            // then and `LandscapeChromeBar` takes over.
+            if usesCustomBottomBar {
+                AppleMusicCollapsibleTabBar(
+                    selectedTab: tabSelection,
+                    onReselect: popToRoot,
+                    onOpenSearch: {
+                        searchPath = []
+                    },
+                    transitionNamespace: nowPlayingTransition
+                )
+                .padding(.bottom, 6)
+            }
+        }
     }
 
     @available(iOS 26.0, *)
@@ -1161,10 +1227,24 @@ public struct IOSMainWindow: View {
             .onChange(of: selectedTab) { pagerTab = $0 }
 
             if !isPhoneLandscape {
-                GlassTabBar(items: IOSTab.barItems, selection: tabSelection, onReselect: popToRoot)
-                    .frame(height: Theme.Layout.FloatingChrome.tabBarHeight)
-                    .padding(.horizontal, Theme.Layout.FloatingChrome.horizontalMargin)
-                    .padding(.bottom, Theme.Layout.FloatingChrome.bottomMargin)
+                if usesCustomBottomBar {
+                    // Fixed symmetric three-piece bar (also before iOS 26,
+                    // where there is no native collapse to hand off to).
+                    AppleMusicCollapsibleTabBar(
+                        selectedTab: tabSelection,
+                        onReselect: popToRoot,
+                        onOpenSearch: {
+                            searchPath = []
+                        },
+                        transitionNamespace: nowPlayingTransition
+                    )
+                    .padding(.bottom, 8)
+                } else {
+                    GlassTabBar(items: IOSTab.barItems, selection: tabSelection, onReselect: popToRoot)
+                        .frame(height: Theme.Layout.FloatingChrome.tabBarHeight)
+                        .padding(.horizontal, Theme.Layout.FloatingChrome.horizontalMargin)
+                        .padding(.bottom, Theme.Layout.FloatingChrome.bottomMargin)
+                }
             }
         }
     }
@@ -1853,7 +1933,8 @@ private final class TabAccessoryGlassSync {
 /// on the system material.
 private struct MiniPlayerAccessoryModifier: ViewModifier {
     let transitionNamespace: Namespace.ID
-    /// Off while the phone is turned: `LandscapeChromeBar` carries the mini player.
+    /// Off while the phone is turned (`LandscapeChromeBar` carries the mini
+    /// player) or a custom bottom bar is up (it carries its own).
     let isEnabled: Bool
 
     /// Always attached so the TabView keeps its identity: adding the
@@ -1950,6 +2031,18 @@ extension View {
             // Pre-18 the cover zooms out of the mini player by hand (see
             // CoverZoomMotion), so it needs the mini player's frame.
             modifier(NowPlayingZoomSourceReporter(cornerRadius: Theme.Layout.iPadChromeCornerRadius))
+        }
+    }
+}
+
+/// Shows the Dynamic Island pull-down HUD only while it is presented, so
+/// the overlay never blocks touches on the tab interface underneath.
+private struct DynamicIslandHUDOverlayGate: View {
+    @ObservedObject private var hud = DynamicIslandHUDController.shared
+
+    var body: some View {
+        if hud.isPresented {
+            DynamicIslandPullDownOverlay()
         }
     }
 }

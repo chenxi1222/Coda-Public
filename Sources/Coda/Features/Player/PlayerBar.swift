@@ -240,7 +240,7 @@ struct AdaptiveCapsulePlayerBar: View {
         let canCollect = provider.supportsFavoriteChanges || provider.supports(.playlistTrackAddition)
         if canCollect {
             Button {
-                if provider.supportsFavoriteChanges {
+                if settings.directLikeToTrackPlatform && provider.supportsFavoriteChanges {
                     Task { await account.toggleLike(track: track) }
                 } else {
                     #if os(macOS)
@@ -279,7 +279,7 @@ struct AdaptiveCapsulePlayerBar: View {
             .accessibilityLabel("收藏")
             .accessibilityValue(liked ? "已收藏到「我喜欢」" : "")
             #if os(macOS)
-            .help(provider.supportsFavoriteChanges
+            .help(settings.directLikeToTrackPlatform && provider.supportsFavoriteChanges
                   ? String(localized: "收藏到\(provider.shortName)「我喜欢的音乐」（右键可选其他歌单）")
                   : String(localized: "收藏"))
             #endif
@@ -802,6 +802,7 @@ private struct PlayerFavoriteButtonBody: View {
     let isSelected: Bool
     let onOpen: (() -> Void)?
     @EnvironmentObject private var account: AccountStore
+    @ObservedObject private var settings = SettingsManager.shared
     @State private var feedbackTrigger = 0
     #if os(iOS)
     @State private var sheetTrack: Track?
@@ -827,7 +828,7 @@ private struct PlayerFavoriteButtonBody: View {
         let provider = track.map { account.provider(for: $0) }
         Button {
             guard let track else { return }
-            if let provider, provider.supportsFavoriteChanges {
+            if settings.directLikeToTrackPlatform, let provider, provider.supportsFavoriteChanges {
                 Task { await account.toggleLike(track: track) }
             } else {
                 openPlaylistPicker(for: track)
@@ -870,7 +871,7 @@ private struct PlayerFavoriteButtonBody: View {
         .accessibilityAddTraits(isSelected ? .isSelected : [])
         .accessibilityLabel("收藏")
         .accessibilityValue(liked ? "已收藏到「我喜欢」" : "")
-        .help((provider?.supportsFavoriteChanges ?? false)
+        .help(settings.directLikeToTrackPlatform && (provider?.supportsFavoriteChanges ?? false)
               ? String(localized: "收藏到\(provider?.shortName ?? "")「我喜欢的音乐」（右键可选歌单）")
               : String(localized: "收藏"))
     }

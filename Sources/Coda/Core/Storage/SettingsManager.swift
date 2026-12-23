@@ -445,6 +445,13 @@ final class SettingsManager: ObservableObject {
         static let wifiQuality = "settings.wifiPlaybackQuality"
         static let cellularQuality = "settings.cellularPlaybackQuality"
         static let downloadQuality = "settings.downloadQuality"
+        static let unifiedMP3Download = "settings.unifiedMP3Download"
+        static let autoSkipUnplayableInBackground = "settings.autoSkipUnplayableInBackground"
+        static let backgroundTransitionKeepAlive = "settings.backgroundTransitionKeepAlive"
+        static let directLikeToTrackPlatform = "settings.directLikeToTrackPlatform"
+        static let preferOriginPlatformSource = "settings.preferOriginPlatformSource"
+        static let wifiPrefetchCount = "settings.wifiPrefetchCount"
+        static let cellularPrefetchCount = "settings.cellularPrefetchCount"
         static let appearance = "settings.appearance"
         static let showTranslation = "settings.showLyricsTranslation"
         static let showRomaji = "settings.showLyricsRomaji"  // migrated to `annotation`
@@ -480,11 +487,14 @@ final class SettingsManager: ObservableObject {
         static let enableAudioCache = "settings.enableAudioCache"
         static let audioCacheSizeMB = "settings.audioCacheSizeMB"
         static let audioCacheAutomatic = "settings.audioCacheAutomatic"
+        static let storageLimitIncludedCategories = "settings.storageLimitIncludedCategories"
         static let syncLikeToAllSignedInPlatforms = "settings.syncLikeToAllSignedInPlatforms"
         static let chorusPreviewModeEnabled = "settings.chorusPreviewModeEnabled"
         static let chorusPreviewDurationSeconds = "settings.chorusPreviewDurationSeconds"
         static let chorusPreviewScope = "settings.chorusPreviewScope"
         static let chorusHighlightStyle = "settings.chorusHighlightStyle"
+        static let aiStemsEnabled = "settings.aiStemsEnabled"
+        static let aiStemsFloatingButtonEnabled = "settings.aiStemsFloatingButtonEnabled"
         static let coverTransitionStyle = "settings.coverTransitionStyle"
         static let coverRippleTransitionEnabled = "settings.coverRippleTransitionEnabled"
         static let localAudioLibraryEnabled = "settings.localAudioLibraryEnabled"
@@ -519,6 +529,35 @@ final class SettingsManager: ObservableObject {
         static let carBluetoothLyricsEnabled = "settings.carBluetoothLyricsEnabled"
         static let carBluetoothLyricsMode = "settings.carBluetoothLyricsMode"
         static let carLyricOffset = "settings.carLyricOffset"
+        static let lockScreenFullScreenArtworkEnabled = "settings.lockScreenFullScreenArtworkEnabled"
+        static let lockScreenFaceFramingEnabled = "settings.lockScreenFaceFramingEnabled"
+        static let detailMotionCoversEnabled = "settings.detailMotionCoversEnabled"
+        static let duetLyricsRightAligned = "settings.duetLyricsRightAligned"
+        static let compactIPhoneTrackSubtitle = "settings.compactIPhoneTrackSubtitle"
+        static let lyricsTapMiniCoverReturnsToCover = "settings.lyricsTapMiniCoverReturnsToCover"
+        static let lockPortraitLyricsControls = "settings.lockPortraitLyricsControls"
+        static let lyricsAutoFullscreenSeconds = "settings.lyricsAutoFullscreenSeconds"
+        static let showInAppVolumeControl = "settings.showInAppVolumeControl"
+        static let preferSystemVolumeHUD = "settings.preferSystemVolumeHUD"
+        static let dynamicIslandPullDownEnabled = "settings.dynamicIslandPullDownEnabled"
+        static let remoteAnnouncementsEnabled = "settings.remoteAnnouncementsEnabled"
+        static let listeningStatsEnabled = "settings.listeningStatsEnabled"
+        static let reportPosterAuthorName = "settings.reportPosterAuthorName"
+        // MARK: 歌单/曲库/首页（mihua17 v1.5.1）
+        static let compactFeaturedCards = "settings.compactFeaturedCards"
+        static let featuredCardOrder = "settings.featuredCardOrder"
+        static let collapsedLibraryProviders = "settings.collapsedLibraryProviders"
+        static let mergedCollectionEnabled = "settings.mergedCollectionEnabled"
+        static let mergedCollectionIncludeAllLiked = "settings.mergedCollectionIncludeAllLiked"
+        static let mergedCollectionDedupSameSong = "settings.mergedCollectionDedupSameSong"
+        static let mergedCollectionSortMode = "settings.mergedCollectionSortMode"
+        static let localPlaylistsEnabled = "settings.localPlaylistsEnabled"
+        static let homeSnapshotCacheEnabled = "settings.homeSnapshotCacheEnabled"
+        static let showRecentCollectionsSection = "settings.showRecentCollectionsSection"
+        static let hideHomePlaylistsAndRadios = "settings.hideHomePlaylistsAndRadios"
+        // MARK: 底部导航栏（mihua17 v1.5.1）
+        static let appleMusicBarShowSearchTab = "settings.appleMusicBarShowSearchTab"
+        static let appleMusicBarLiveLyricsEnabled = "settings.appleMusicBarLiveLyricsEnabled"
     }
 
     /// The tier the current network asks for. Set by the network's slider;
@@ -665,9 +704,18 @@ final class SettingsManager: ObservableObject {
         didSet { RunLog.setting("下载音质", oldValue, downloadQuality); UserDefaults.standard.set(downloadQuality.rawValue, forKey: Keys.downloadQuality) }
     }
 
-    /// The level new downloads request. Following playback maps "always
-    /// highest" to the best tier a custom source can serve.
+    /// Unifies user downloads to MP3 (320k / 128k) for smaller files and universal compatibility.
+    @Published var unifiedMP3Download: Bool {
+        didSet { RunLog.setting("统一 MP3 下载", oldValue, unifiedMP3Download); UserDefaults.standard.set(unifiedMP3Download, forKey: Keys.unifiedMP3Download) }
+    }
+
+    /// The level new downloads request. When `unifiedMP3Download` is enabled, requests MP3 tiers;
+    /// otherwise following playback maps "always highest" to the best tier a
+    /// custom source can serve.
     var preferredDownloadQuality: AudioQuality {
+        if unifiedMP3Download {
+            return downloadQuality == .standard ? .standard : .exhigh
+        }
         if let fixed = downloadQuality.fixedQuality { return fixed }
         return alwaysHighestAudioQuality ? .hires : audioQuality
     }
@@ -705,8 +753,45 @@ final class SettingsManager: ObservableObject {
                 audioCacheSizeMB = normalizedValue
                 return
             }
+            RunLog.setting("总占用上限 (MB)", oldValue, audioCacheSizeMB)
             UserDefaults.standard.set(audioCacheSizeMB, forKey: Keys.audioCacheSizeMB)
         }
+    }
+
+    /// Categories counted toward the total storage limit check. Only checked categories
+    /// with `isAutoEvictable == true` can ever be evicted automatically.
+    @Published var storageLimitIncludedCategories: Set<StorageLimitCategory> {
+        didSet {
+            guard storageLimitIncludedCategories != oldValue else { return }
+            let rawValues = storageLimitIncludedCategories.map(\.rawValue).sorted()
+            UserDefaults.standard.set(rawValues, forKey: Keys.storageLimitIncludedCategories)
+            RunLog.info(.settings, "总占用上限计入项：\(rawValues.isEmpty ? "无" : rawValues.joined(separator: ", "))")
+        }
+    }
+
+    var hasAutoEvictableStorageLimitCategory: Bool {
+        storageLimitIncludedCategories.contains(where: \.isAutoEvictable)
+    }
+
+    func setStorageLimitCategory(_ category: StorageLimitCategory, included: Bool) {
+        var updated = storageLimitIncludedCategories
+        if included {
+            updated.insert(category)
+        } else {
+            updated.remove(category)
+        }
+        storageLimitIncludedCategories = updated
+    }
+
+    /// Loads persisted included categories; returns `StorageLimitCategory.defaultIncluded`
+    /// when the key is absent (fresh install or upgrading from older builds).
+    nonisolated static func loadStorageLimitIncludedCategories(
+        from defaults: UserDefaults = .standard
+    ) -> Set<StorageLimitCategory> {
+        guard let rawValues = defaults.stringArray(forKey: Keys.storageLimitIncludedCategories) else {
+            return StorageLimitCategory.defaultIncluded
+        }
+        return Set(rawValues.compactMap(StorageLimitCategory.init(rawValue:)))
     }
 
     /// Light, dark, or following the system. Per device: never taken from sync.
@@ -829,6 +914,24 @@ final class SettingsManager: ObservableObject {
         }
     }
 
+    // MARK: - 底部导航栏
+
+    /// Shows the third "搜索" tab inside the Apple Music collapsible bottom
+    /// bar (default OFF so 推荐/探索 don't duplicate Search; upstream Issue #17).
+    @Published var appleMusicBarShowSearchTab: Bool {
+        didSet {
+            UserDefaults.standard.set(appleMusicBarShowSearchTab, forKey: Keys.appleMusicBarShowSearchTab)
+        }
+    }
+
+    /// Displays the real-time synced lyric line inside the bottom-bar
+    /// mini-player (default OFF; upstream Issue #22).
+    @Published var appleMusicBarLiveLyricsEnabled: Bool {
+        didSet {
+            UserDefaults.standard.set(appleMusicBarLiveLyricsEnabled, forKey: Keys.appleMusicBarLiveLyricsEnabled)
+        }
+    }
+
     /// Automatically resumes playback when AirPods / Bluetooth / wired headphones are
     /// put back on or reconnected after playback paused due to taking them off.
     @Published var autoResumeOnHeadphonesReconnect: Bool {
@@ -887,6 +990,39 @@ final class SettingsManager: ObservableObject {
             RunLog.setting("最高音质优先多源比对", oldValue, preferHighestQualityOverSpeed)
             UserDefaults.standard.set(preferHighestQualityOverSpeed, forKey: Keys.preferHighestQualityOverSpeed)
         }
+    }
+
+    /// Prefers the track's originating platform official API before racing other platforms/custom sources.
+    @Published var preferOriginPlatformSource: Bool {
+        didSet {
+            RunLog.setting("优先使用歌曲所属原平台音源", oldValue, preferOriginPlatformSource)
+            UserDefaults.standard.set(preferOriginPlatformSource, forKey: Keys.preferOriginPlatformSource)
+        }
+    }
+
+    /// Prefetch queue count on Wi-Fi / wired networks (0...5).
+    @Published var wifiPrefetchCount: Int {
+        didSet {
+            let clamped = min(max(wifiPrefetchCount, 0), 5)
+            if clamped != wifiPrefetchCount { wifiPrefetchCount = clamped; return }
+            RunLog.setting("Wi-Fi 自动预缓存首数", oldValue, wifiPrefetchCount)
+            UserDefaults.standard.set(wifiPrefetchCount, forKey: Keys.wifiPrefetchCount)
+        }
+    }
+
+    /// Prefetch queue count on cellular / metered networks (0...3).
+    @Published var cellularPrefetchCount: Int {
+        didSet {
+            let clamped = min(max(cellularPrefetchCount, 0), 3)
+            if clamped != cellularPrefetchCount { cellularPrefetchCount = clamped; return }
+            RunLog.setting("蜂窝网络自动预缓存首数", oldValue, cellularPrefetchCount)
+            UserDefaults.standard.set(cellularPrefetchCount, forKey: Keys.cellularPrefetchCount)
+        }
+    }
+
+    func preferredPrefetchCount(expensiveNetwork: Bool) -> Int {
+        if lowPowerMode { return 0 }
+        return expensiveNetwork ? cellularPrefetchCount : wifiPrefetchCount
     }
 
     @Published var lowPowerMode: Bool {
@@ -954,6 +1090,162 @@ final class SettingsManager: ObservableObject {
         didSet { RunLog.setting("点喜欢同步到所有已登录平台", oldValue, syncLikeToAllSignedInPlatforms); UserDefaults.standard.set(syncLikeToAllSignedInPlatforms, forKey: Keys.syncLikeToAllSignedInPlatforms) }
     }
 
+    /// When enabled, clicking the heart/star button directly likes/unlikes the song on its
+    /// own source platform (e.g. NetEase song → NetEase Liked, QQ song → QQ Liked).
+    @Published var directLikeToTrackPlatform: Bool {
+        didSet {
+            RunLog.setting("按歌曲所属平台收藏喜欢", oldValue, directLikeToTrackPlatform)
+            UserDefaults.standard.set(directLikeToTrackPlatform, forKey: Keys.directLikeToTrackPlatform)
+        }
+    }
+
+    /// Automatically skips unplayable tracks while the app is in the background
+    /// instead of pausing on the first failure.
+    @Published var autoSkipUnplayableInBackground: Bool {
+        didSet { UserDefaults.standard.set(autoSkipUnplayableInBackground, forKey: Keys.autoSkipUnplayableInBackground) }
+    }
+
+    /// Keeps a silent audio bridge plus a background task alive across track
+    /// transitions while locked, so the next song can start without suspension.
+    @Published var backgroundTransitionKeepAlive: Bool {
+        didSet { UserDefaults.standard.set(backgroundTransitionKeepAlive, forKey: Keys.backgroundTransitionKeepAlive) }
+    }
+
+    // MARK: - 歌单/曲库/首页（mihua17 v1.5.1）
+
+    /// Enables device-local offline playlists independent of any cloud music account.
+    @Published var localPlaylistsEnabled: Bool {
+        didSet {
+            RunLog.setting("本地歌单功能", oldValue, localPlaylistsEnabled)
+            UserDefaults.standard.set(localPlaylistsEnabled, forKey: Keys.localPlaylistsEnabled)
+        }
+    }
+
+    /// Shows the "最近播放" playlists/albums horizontal shelf inside Library (default OFF for a clean library).
+    @Published var showRecentCollectionsSection: Bool {
+        didSet {
+            RunLog.setting("音乐库显示最近播放歌单栏", oldValue, showRecentCollectionsSection)
+            UserDefaults.standard.set(showRecentCollectionsSection, forKey: Keys.showRecentCollectionsSection)
+        }
+    }
+
+    /// Caches Home first-screen snapshot on disk so cold relaunch opens instantaneously without blank wait.
+    @Published var homeSnapshotCacheEnabled: Bool {
+        didSet {
+            UserDefaults.standard.set(homeSnapshotCacheEnabled, forKey: Keys.homeSnapshotCacheEnabled)
+        }
+    }
+
+    /// Hides recommended playlist & radio shelves on Home for a cleaner track-focused feed (default OFF).
+    @Published var hideHomePlaylistsAndRadios: Bool {
+        didSet {
+            UserDefaults.standard.set(hideHomePlaylistsAndRadios, forKey: Keys.hideHomePlaylistsAndRadios)
+        }
+    }
+
+    @Published var compactFeaturedCards: Bool {
+        didSet { UserDefaults.standard.set(compactFeaturedCards, forKey: Keys.compactFeaturedCards) }
+    }
+
+    @Published var featuredCardOrder: [String] {
+        didSet { UserDefaults.standard.set(featuredCardOrder, forKey: Keys.featuredCardOrder) }
+    }
+
+    func orderedFeatureSlots(_ slots: [AggregateFeatureSlot]) -> [AggregateFeatureSlot] {
+        guard !featuredCardOrder.isEmpty else { return slots }
+        let rankMap = Dictionary(uniqueKeysWithValues: featuredCardOrder.enumerated().map { ($0.element, $0.offset) })
+        let baseUnordered = featuredCardOrder.count
+        let basePlaceholder = featuredCardOrder.count + slots.count + 100
+        return slots.enumerated().sorted { lhs, rhs in
+            let lr: Int
+            if let explicit = rankMap[lhs.element.id] {
+                lr = explicit
+            } else if lhs.element.feature != nil {
+                lr = baseUnordered + lhs.offset
+            } else {
+                lr = basePlaceholder + lhs.offset
+            }
+            let rr: Int
+            if let explicit = rankMap[rhs.element.id] {
+                rr = explicit
+            } else if rhs.element.feature != nil {
+                rr = baseUnordered + rhs.offset
+            } else {
+                rr = basePlaceholder + rhs.offset
+            }
+            if lr != rr { return lr < rr }
+            return lhs.offset < rhs.offset
+        }.map(\.element)
+    }
+
+    func moveFeaturedCard(draggedID: String, toTargetID targetID: String, currentIDs: [String]) {
+        guard draggedID != targetID else { return }
+        var order = currentIDs
+        for existing in featuredCardOrder where !order.contains(existing) {
+            order.append(existing)
+        }
+        guard let fromIdx = order.firstIndex(of: draggedID),
+              let toIdx = order.firstIndex(of: targetID) else { return }
+        let item = order.remove(at: fromIdx)
+        order.insert(item, at: toIdx)
+        featuredCardOrder = order
+    }
+
+    func resetFeaturedCardOrder() {
+        featuredCardOrder = []
+    }
+
+    /// Platforms whose Library playlist shelf the user collapsed (raw values).
+    @Published private(set) var collapsedLibraryProviders: Set<String> {
+        didSet {
+            UserDefaults.standard.set(Array(collapsedLibraryProviders).sorted(), forKey: Keys.collapsedLibraryProviders)
+        }
+    }
+
+    func isLibraryProviderCollapsed(_ provider: MusicProvider) -> Bool {
+        collapsedLibraryProviders.contains(provider.rawValue)
+    }
+
+    func toggleLibraryProviderCollapsed(_ provider: MusicProvider) {
+        if collapsedLibraryProviders.contains(provider.rawValue) {
+            collapsedLibraryProviders.remove(provider.rawValue)
+        } else {
+            collapsedLibraryProviders.insert(provider.rawValue)
+        }
+    }
+
+    // MARK: - 全平台收藏歌单（同步跟随）
+
+    /// Shows the unified cross-platform collection playlist in Library and keeps it synced.
+    @Published var mergedCollectionEnabled: Bool {
+        didSet {
+            RunLog.setting("全平台收藏歌单", oldValue, mergedCollectionEnabled)
+            UserDefaults.standard.set(mergedCollectionEnabled, forKey: Keys.mergedCollectionEnabled)
+        }
+    }
+
+    /// Automatically includes every signed-in platform's Liked Songs playlist and sync-follows changes.
+    @Published var mergedCollectionIncludeAllLiked: Bool {
+        didSet {
+            RunLog.setting("全平台歌单默认融合全部喜欢", oldValue, mergedCollectionIncludeAllLiked)
+            UserDefaults.standard.set(mergedCollectionIncludeAllLiked, forKey: Keys.mergedCollectionIncludeAllLiked)
+        }
+    }
+
+    /// Deduplicates same-title + same-artist tracks across platforms (keeping highest-priority platform).
+    @Published var mergedCollectionDedupSameSong: Bool {
+        didSet {
+            UserDefaults.standard.set(mergedCollectionDedupSameSong, forKey: Keys.mergedCollectionDedupSameSong)
+        }
+    }
+
+    /// Ordering strategy for tracks inside the unified cross-platform playlist.
+    @Published var mergedCollectionSortModeRaw: String {
+        didSet {
+            UserDefaults.standard.set(mergedCollectionSortModeRaw, forKey: Keys.mergedCollectionSortMode)
+        }
+    }
+
     // MARK: - 音乐高潮速听连播模式
 
     nonisolated static let chorusPreviewDurationRange = 10...180
@@ -997,6 +1289,22 @@ final class SettingsManager: ObservableObject {
     @Published var chorusHighlightStyle: ChorusHighlightStyle {
         didSet {
             UserDefaults.standard.set(chorusHighlightStyle.rawValue, forKey: Keys.chorusHighlightStyle)
+        }
+    }
+
+    /// Master switch for the native AI stem separation engine (default OFF).
+    @Published var aiStemsEnabled: Bool {
+        didSet {
+            RunLog.setting("AI 本地分轨伴奏开关", oldValue, aiStemsEnabled)
+            UserDefaults.standard.set(aiStemsEnabled, forKey: Keys.aiStemsEnabled)
+            NotificationCenter.default.post(name: .codaAIStemsEnabledChanged, object: nil)
+        }
+    }
+
+    /// Optional draggable floating "伴奏" pill on the Now Playing page when AI Stems is enabled (default OFF).
+    @Published var aiStemsFloatingButtonEnabled: Bool {
+        didSet {
+            UserDefaults.standard.set(aiStemsFloatingButtonEnabled, forKey: Keys.aiStemsFloatingButtonEnabled)
         }
     }
 
@@ -1245,6 +1553,151 @@ final class SettingsManager: ObservableObject {
             NotificationCenter.default.post(name: .codaCarPlaySettingsChanged, object: nil)
         }
     }
+
+    // MARK: - UI/歌词/锁屏/其他（mihua17 v1.5.1）
+
+    /// iOS 26+ full-screen animated lock screen cover (3:4) and high-res
+    /// full-screen static cover (default ON).
+    @Published var lockScreenFullScreenArtworkEnabled: Bool {
+        didSet {
+            RunLog.setting("锁屏全屏封面与动态封面", oldValue, lockScreenFullScreenArtworkEnabled)
+            UserDefaults.standard.set(lockScreenFullScreenArtworkEnabled, forKey: Keys.lockScreenFullScreenArtworkEnabled)
+            #if os(iOS)
+            if #available(iOS 26.0, *) {
+                NowPlayingManager.shared.applyLockScreenArtworkPreference()
+            }
+            #endif
+            NowPlayingManager.shared.refreshBluetoothLyricsState(immediate: true)
+        }
+    }
+
+    /// Vision face/saliency framing for full-screen Lock Screen artwork (default ON).
+    @Published var lockScreenFaceFramingEnabled: Bool {
+        didSet {
+            UserDefaults.standard.set(lockScreenFaceFramingEnabled, forKey: Keys.lockScreenFaceFramingEnabled)
+            #if os(iOS)
+            if #available(iOS 26.0, *) {
+                NowPlayingManager.shared.applyLockScreenArtworkPreference()
+            }
+            #endif
+        }
+    }
+
+    /// Plays Apple Music motion covers at the top of Album and Artist
+    /// detail pages when `motionCoverEnabled` is on (default ON).
+    @Published var detailMotionCoversEnabled: Bool {
+        didSet {
+            RunLog.setting("专辑/歌手页动态封面", oldValue, detailMotionCoversEnabled)
+            UserDefaults.standard.set(detailMotionCoversEnabled, forKey: Keys.detailMotionCoversEnabled)
+        }
+    }
+
+    /// Right-aligns secondary/duet vocal lines in Apple Music style
+    /// verbatim lyrics (default ON).
+    @Published var duetLyricsRightAligned: Bool {
+        didSet { UserDefaults.standard.set(duetLyricsRightAligned, forKey: Keys.duetLyricsRightAligned) }
+    }
+
+    /// Cleaner artist-only subtitles in iPhone song lists, hiding the
+    /// redundant album name on narrow screens (default ON).
+    @Published var compactIPhoneTrackSubtitle: Bool {
+        didSet { UserDefaults.standard.set(compactIPhoneTrackSubtitle, forKey: Keys.compactIPhoneTrackSubtitle) }
+    }
+
+    /// Tapping the compact mini-cover in portrait Lyrics view switches
+    /// back to the large cover artwork view (default ON).
+    @Published var lyricsTapMiniCoverReturnsToCover: Bool {
+        didSet {
+            RunLog.setting("歌词页点小封面切回大封面", oldValue, lyricsTapMiniCoverReturnsToCover)
+            UserDefaults.standard.set(lyricsTapMiniCoverReturnsToCover, forKey: Keys.lyricsTapMiniCoverReturnsToCover)
+        }
+    }
+
+    /// Prevents scrolling lyrics upward from hiding bottom transport
+    /// controls (default OFF).
+    @Published var lockPortraitLyricsControls: Bool {
+        didSet { UserDefaults.standard.set(lockPortraitLyricsControls, forKey: Keys.lockPortraitLyricsControls) }
+    }
+
+    nonisolated static let lyricsAutoFullscreenOptions = [3, 5, 10, 15, 20, 30, 45, 60, 0]
+
+    nonisolated static func normalizedLyricsAutoFullscreenSeconds(_ value: Int) -> Int {
+        if value <= 0 { return 0 }
+        return min(max(value, 3), 300)
+    }
+
+    nonisolated static func lyricsAutoFullscreenLabel(_ seconds: Int) -> String {
+        switch seconds {
+        case ...0: return "永不自动全屏"
+        case 15: return "15 秒（默认）"
+        case 60: return "60 秒（1 分钟）"
+        default: return "\(seconds) 秒"
+        }
+    }
+
+    /// Idle delay in seconds before portrait lyrics playback collapses
+    /// bottom controls into full-screen lyrics. `0` disables automatic
+    /// collapsing (manual tap still toggles). Default is 15 seconds.
+    @Published var lyricsAutoFullscreenSeconds: Int {
+        didSet {
+            let clamped = Self.normalizedLyricsAutoFullscreenSeconds(lyricsAutoFullscreenSeconds)
+            if clamped != lyricsAutoFullscreenSeconds {
+                lyricsAutoFullscreenSeconds = clamped
+                return
+            }
+            RunLog.setting("歌词播放页自动全屏时间（秒）", oldValue, lyricsAutoFullscreenSeconds)
+            UserDefaults.standard.set(lyricsAutoFullscreenSeconds, forKey: Keys.lyricsAutoFullscreenSeconds)
+        }
+    }
+
+    /// Shows the in-app volume bar on the Now Playing page (default ON).
+    @Published var showInAppVolumeControl: Bool {
+        didSet { UserDefaults.standard.set(showInAppVolumeControl, forKey: Keys.showInAppVolumeControl) }
+    }
+
+    /// Hardware volume keys show the native system HUD: the volume bar is
+    /// the in-app slider (no `MPVolumeView` mounted). OFF mounts the
+    /// system-volume slider instead, which replaces the HUD (default ON).
+    @Published var preferSystemVolumeHUD: Bool {
+        didSet { UserDefaults.standard.set(preferSystemVolumeHUD, forKey: Keys.preferSystemVolumeHUD) }
+    }
+
+    /// Long-pressing the Dynamic Island expands the floating player HUD
+    /// (default ON on iOS).
+    @Published var dynamicIslandPullDownEnabled: Bool {
+        didSet { UserDefaults.standard.set(dynamicIslandPullDownEnabled, forKey: Keys.dynamicIslandPullDownEnabled) }
+    }
+
+    /// Allows checking GitHub `announcement.json` on launch for developer
+    /// greetings / notices (default ON).
+    @Published var remoteAnnouncementsEnabled: Bool {
+        didSet {
+            RunLog.setting("接收开发者远端公告与节日提示", oldValue, remoteAnnouncementsEnabled)
+            UserDefaults.standard.set(remoteAnnouncementsEnabled, forKey: Keys.remoteAnnouncementsEnabled)
+        }
+    }
+
+    /// Records listening time for the listening report (default ON).
+    @Published var listeningStatsEnabled: Bool {
+        didSet {
+            RunLog.setting("听歌时长统计", oldValue, listeningStatsEnabled)
+            UserDefaults.standard.set(listeningStatsEnabled, forKey: Keys.listeningStatsEnabled)
+        }
+    }
+
+    /// Editable signature on the listening-report share poster.
+    @Published var reportPosterAuthorName: String {
+        didSet {
+            let trimmed = reportPosterAuthorName.trimmingCharacters(in: .whitespacesAndNewlines)
+            UserDefaults.standard.set(trimmed.isEmpty ? "7obu" : trimmed, forKey: Keys.reportPosterAuthorName)
+        }
+    }
+
+    var effectiveReportPosterAuthorName: String {
+        let trimmed = reportPosterAuthorName.trimmingCharacters(in: .whitespacesAndNewlines)
+        return trimmed.isEmpty ? "7obu" : trimmed
+    }
+
     private init() {
         let defaults = UserDefaults.standard
         let storedQuality = defaults.string(forKey: Keys.quality).flatMap(AudioQuality.init) ?? .exhigh
@@ -1274,6 +1727,13 @@ final class SettingsManager: ObservableObject {
         playbackSourceMode = defaults.string(forKey: Keys.sourceMode).flatMap(PlaybackSourceMode.init) ?? .auto
         defaults.removeObject(forKey: Keys.autoPreferSource)
         downloadQuality = defaults.string(forKey: Keys.downloadQuality).flatMap(DownloadQuality.init) ?? .followPlayback
+        unifiedMP3Download = defaults.object(forKey: Keys.unifiedMP3Download) as? Bool ?? true
+        preferOriginPlatformSource = defaults.object(forKey: Keys.preferOriginPlatformSource) as? Bool ?? false
+        wifiPrefetchCount = min(max(defaults.object(forKey: Keys.wifiPrefetchCount) as? Int ?? 2, 0), 5)
+        cellularPrefetchCount = min(max(defaults.object(forKey: Keys.cellularPrefetchCount) as? Int ?? 0, 0), 3)
+        directLikeToTrackPlatform = defaults.object(forKey: Keys.directLikeToTrackPlatform) as? Bool ?? true
+        autoSkipUnplayableInBackground = defaults.object(forKey: Keys.autoSkipUnplayableInBackground) as? Bool ?? true
+        backgroundTransitionKeepAlive = defaults.object(forKey: Keys.backgroundTransitionKeepAlive) as? Bool ?? true
         enableAudioCache = defaults.object(forKey: Keys.enableAudioCache) as? Bool ?? true
         // A size somebody chose stays chosen; the untouched default becomes automatic.
         audioCacheAutomatic = defaults.object(forKey: Keys.audioCacheAutomatic) as? Bool
@@ -1283,6 +1743,7 @@ final class SettingsManager: ObservableObject {
         let normalizedAudioCacheSizeMB = Self.normalizedAudioCacheSizeMB(storedAudioCacheSizeMB)
         audioCacheSizeMB = normalizedAudioCacheSizeMB
         defaults.set(normalizedAudioCacheSizeMB, forKey: Keys.audioCacheSizeMB)
+        storageLimitIncludedCategories = Self.loadStorageLimitIncludedCategories(from: defaults)
         appearance = defaults.string(forKey: Keys.appearance).flatMap(AppAppearance.init) ?? .auto
         defaults.removeObject(forKey: "settings.nowPlayingMode")
         showLyricsTranslation = defaults.object(forKey: Keys.showTranslation) as? Bool ?? true
@@ -1305,10 +1766,26 @@ final class SettingsManager: ObservableObject {
         enhancedFeaturesEnabled = storedEnhanced
         enhancedEasterEggUnlocked = defaults.object(forKey: Keys.enhancedEasterEggUnlocked) as? Bool ?? storedEnhanced
         localAudioLibraryEnabled = defaults.object(forKey: Keys.localAudioLibraryEnabled) as? Bool ?? false
+        localPlaylistsEnabled = defaults.object(forKey: Keys.localPlaylistsEnabled) as? Bool ?? false
+        showRecentCollectionsSection = defaults.object(forKey: Keys.showRecentCollectionsSection) as? Bool ?? false
+        homeSnapshotCacheEnabled = defaults.object(forKey: Keys.homeSnapshotCacheEnabled) as? Bool ?? true
+        hideHomePlaylistsAndRadios = defaults.object(forKey: Keys.hideHomePlaylistsAndRadios) as? Bool ?? false
+        compactFeaturedCards = defaults.object(forKey: Keys.compactFeaturedCards) as? Bool ?? false
+        featuredCardOrder = defaults.stringArray(forKey: Keys.featuredCardOrder) ?? []
+        collapsedLibraryProviders = Set(defaults.stringArray(forKey: Keys.collapsedLibraryProviders) ?? [])
+        mergedCollectionEnabled = defaults.object(forKey: Keys.mergedCollectionEnabled) as? Bool ?? true
+        mergedCollectionIncludeAllLiked = defaults.object(forKey: Keys.mergedCollectionIncludeAllLiked) as? Bool ?? true
+        mergedCollectionDedupSameSong = defaults.object(forKey: Keys.mergedCollectionDedupSameSong) as? Bool ?? true
+        mergedCollectionSortModeRaw = defaults.string(forKey: Keys.mergedCollectionSortMode) ?? "interleaved"
         lowPowerMode = defaults.object(forKey: Keys.lowPowerMode) as? Bool ?? false
         preferHighestQualityOverSpeed = defaults.object(forKey: Keys.preferHighestQualityOverSpeed) as? Bool ?? true
         embedAudioMetadataOnDownload = defaults.object(forKey: Keys.embedAudioMetadataOnDownload) as? Bool ?? true
         titleMarqueeEnabled = defaults.object(forKey: Keys.titleMarqueeEnabled) as? Bool ?? true
+
+        // Bottom bar: fixed Apple Music three-piece bar, always on
+        // (portrait iPhone, enhanced features) — no enable switch.
+        appleMusicBarShowSearchTab = defaults.object(forKey: Keys.appleMusicBarShowSearchTab) as? Bool ?? false
+        appleMusicBarLiveLyricsEnabled = defaults.object(forKey: Keys.appleMusicBarLiveLyricsEnabled) as? Bool ?? false
         Keys.legacyAutoMixKeys.forEach(defaults.removeObject(forKey:))
         #if os(iOS)
         keepNowPlayingAwake = defaults.bool(forKey: Keys.keepNowPlayingAwake)
@@ -1342,6 +1819,8 @@ final class SettingsManager: ObservableObject {
         chorusPreviewDurationSeconds = Self.normalizedChorusPreviewDurationSeconds(storedChorusDuration)
         chorusPreviewScopeRaw = defaults.string(forKey: Keys.chorusPreviewScope) ?? "all"
         chorusHighlightStyle = defaults.string(forKey: Keys.chorusHighlightStyle).flatMap(ChorusHighlightStyle.init) ?? .classicRed
+        aiStemsEnabled = defaults.object(forKey: Keys.aiStemsEnabled) as? Bool ?? false
+        aiStemsFloatingButtonEnabled = defaults.object(forKey: Keys.aiStemsFloatingButtonEnabled) as? Bool ?? false
         // Default is the ripple transition; only an explicitly stored
         // `.normal` (switch turned off) stays off. A stored `.ripple2`
         // from the old three-way picker migrates to plain `.ripple`.
@@ -1413,14 +1892,166 @@ final class SettingsManager: ObservableObject {
             .flatMap(CarBluetoothLyricsMode.init) ?? .title
         carLyricOffset = (defaults.object(forKey: Keys.carLyricOffset) as? Double)
             .flatMap { $0.isFinite ? min(5, max(-2, $0)) : nil }
+
+        lockScreenFullScreenArtworkEnabled = defaults.object(forKey: Keys.lockScreenFullScreenArtworkEnabled) as? Bool ?? true
+        lockScreenFaceFramingEnabled = defaults.object(forKey: Keys.lockScreenFaceFramingEnabled) as? Bool ?? true
+        detailMotionCoversEnabled = defaults.object(forKey: Keys.detailMotionCoversEnabled) as? Bool ?? true
+        duetLyricsRightAligned = defaults.object(forKey: Keys.duetLyricsRightAligned) as? Bool ?? true
+        compactIPhoneTrackSubtitle = defaults.object(forKey: Keys.compactIPhoneTrackSubtitle) as? Bool ?? true
+        lyricsTapMiniCoverReturnsToCover = defaults.object(forKey: Keys.lyricsTapMiniCoverReturnsToCover) as? Bool ?? true
+        lockPortraitLyricsControls = defaults.object(forKey: Keys.lockPortraitLyricsControls) as? Bool ?? false
+        lyricsAutoFullscreenSeconds = Self.normalizedLyricsAutoFullscreenSeconds(
+            defaults.object(forKey: Keys.lyricsAutoFullscreenSeconds) as? Int ?? 15)
+        showInAppVolumeControl = defaults.object(forKey: Keys.showInAppVolumeControl) as? Bool ?? true
+        preferSystemVolumeHUD = defaults.object(forKey: Keys.preferSystemVolumeHUD) as? Bool ?? true
+        #if os(iOS)
+        dynamicIslandPullDownEnabled = defaults.object(forKey: Keys.dynamicIslandPullDownEnabled) as? Bool ?? true
+        #else
+        dynamicIslandPullDownEnabled = defaults.object(forKey: Keys.dynamicIslandPullDownEnabled) as? Bool ?? false
+        #endif
+        remoteAnnouncementsEnabled = defaults.object(forKey: Keys.remoteAnnouncementsEnabled) as? Bool ?? true
+        listeningStatsEnabled = defaults.object(forKey: Keys.listeningStatsEnabled) as? Bool ?? true
+        let storedReportAuthor = defaults.string(forKey: Keys.reportPosterAuthorName)?
+            .trimmingCharacters(in: .whitespacesAndNewlines)
+        reportPosterAuthorName = (storedReportAuthor?.isEmpty == false) ? storedReportAuthor! : "7obu"
     }
 }
 
 extension Notification.Name {
     static let codaLowPowerModeChanged = Notification.Name("coda.lowPowerModeChanged")
     static let codaEnhancedFeaturesChanged = Notification.Name("coda.enhancedFeaturesChanged")
+    static let codaAIStemsEnabledChanged = Notification.Name("coda.aiStemsEnabledChanged")
     static let codaCarPlayDidConnect = Notification.Name("coda.carPlayDidConnect")
     static let codaCarPlaySettingsChanged = Notification.Name("coda.carPlaySettingsChanged")
+}
+
+/// Pure policy governing smart audio coexistence with third-party apps (Douyin, Bilibili,
+/// WeChat voice, Safari videos, games) while preserving Lock Screen, Control Center, and
+/// Dynamic Island playback controls.
+/// Ported from mihua17 v1.5.1; locally `smartCoexistence` is fed by the existing
+/// `mixWithOtherApps` setting (its meaning/default are unchanged).
+enum AudioInterruptionRecoveryPolicy {
+    static let maxImplicitAutoResumeSeconds: TimeInterval = 180
+    static let requiredSilentWatcherTicks: Int = 2
+
+    static func shouldReclaimNowPlaying(
+        smartCoexistence: Bool,
+        hasCurrentTrack: Bool,
+        otherAudioPlaying: Bool,
+        isAudioSessionInterrupted: Bool = false,
+        isAppActive: Bool = true,
+        hasVoiceMicRoute: Bool = false
+    ) -> Bool {
+        guard smartCoexistence,
+              hasCurrentTrack,
+              isAppActive,
+              !otherAudioPlaying,
+              !isAudioSessionInterrupted,
+              !hasVoiceMicRoute else { return false }
+        return true
+    }
+
+    static func shouldAutoResume(
+        smartCoexistence: Bool,
+        wasPlayingBeforeInterruption: Bool,
+        hasShouldResumeOption: Bool,
+        interruptionDuration: TimeInterval,
+        otherAudioPlaying: Bool
+    ) -> Bool {
+        guard wasPlayingBeforeInterruption, !otherAudioPlaying else { return false }
+        if hasShouldResumeOption { return true }
+        guard smartCoexistence else { return false }
+        return interruptionDuration >= 0 && interruptionDuration <= maxImplicitAutoResumeSeconds
+    }
+
+    /// Watcher fallback ONLY recovers when another app was genuinely observed outputting audio
+    /// (`sawOtherAudioActive == true`) and then stopped without sending `.ended`.
+    /// When `sawOtherAudioActive == false` (e.g. WeChat/QQ voice message recording, phone call,
+    /// Siri, dictation where `isOtherAudioPlaying` remains `false`), the watcher MUST stay silent
+    /// so Coda never hijacks or cuts off the user's microphone recording; recovery happens cleanly
+    /// upon `.interruptionNotification(.ended)`.
+    static func shouldTriggerWatcherRecovery(
+        consecutiveSilentTicks: Int,
+        otherAudioPlaying: Bool,
+        smartCoexistence: Bool,
+        sawOtherAudioActive: Bool = true,
+        isAudioSessionInterrupted: Bool = false
+    ) -> Bool {
+        guard smartCoexistence, sawOtherAudioActive, !otherAudioPlaying, !isAudioSessionInterrupted else {
+            return false
+        }
+        return consecutiveSilentTicks >= requiredSilentWatcherTicks
+    }
+}
+
+/// Pure policy preventing Coda from ever stealing or blocking iOS microphone sessions
+/// (WeChat/QQ voice messages, voice-to-text input, system keyboard dictation, phone calls, Siri)
+/// whether music is paused, idle, or playing in the background.
+enum AudioSessionActivationPolicy {
+    enum RouteChangeKind: Equatable {
+        case newDeviceAvailable
+        case oldDeviceUnavailable
+        case categoryChange
+        case override
+        case other
+    }
+
+    /// Reacting to `.categoryChange` or `.override` by calling `setCategory(.playback)` + `setActive(true)`
+    /// immediately hijacks WeChat/QQ/dictation `.playAndRecord` microphone sessions even when Coda is paused.
+    static func shouldReactivateOnRouteChange(
+        kind: RouteChangeKind,
+        isPlaying: Bool,
+        isInterrupted: Bool,
+        hasVoiceMicRoute: Bool
+    ) -> Bool {
+        guard kind == .newDeviceAvailable else { return false }
+        return isPlaying && !isInterrupted && !hasVoiceMicRoute
+    }
+
+    /// Deactivate the iOS audio session cleanly when entering background while not playing
+    /// (unless temporarily paused by headphone ear-detection waiting for automatic ear-in resume).
+    static func shouldDeactivateOnBackground(
+        isPlaying: Bool,
+        hasPendingHeadphoneAutoResume: Bool
+    ) -> Bool {
+        !isPlaying && !hasPendingHeadphoneAutoResume
+    }
+
+    /// Automatic car/Bluetooth metadata refreshes may only re-activate `AVAudioSession` while
+    /// actively playing and uninterrupted; user-initiated refreshes require foreground and no active mic route.
+    static func shouldActivateOnCarRefresh(
+        userInitiated: Bool,
+        isPlaying: Bool,
+        isInterrupted: Bool,
+        isAppActive: Bool,
+        hasVoiceMicRoute: Bool
+    ) -> Bool {
+        guard !isInterrupted, !hasVoiceMicRoute else { return false }
+        if userInitiated {
+            return isAppActive
+        }
+        return isPlaying
+    }
+
+    /// Guard interruption-end resumption against active secondary-audio silence hints or active voice-mic routes.
+    static func shouldResumeAfterInterruptionEnd(
+        smartCoexistence: Bool,
+        wasPlayingBeforeInterruption: Bool,
+        hasShouldResumeOption: Bool,
+        interruptionDuration: TimeInterval,
+        otherAudioPlaying: Bool,
+        secondaryAudioShouldBeSilenced: Bool,
+        hasVoiceMicRoute: Bool
+    ) -> Bool {
+        guard !secondaryAudioShouldBeSilenced, !hasVoiceMicRoute else { return false }
+        return AudioInterruptionRecoveryPolicy.shouldAutoResume(
+            smartCoexistence: smartCoexistence,
+            wasPlayingBeforeInterruption: wasPlayingBeforeInterruption,
+            hasShouldResumeOption: hasShouldResumeOption,
+            interruptionDuration: interruptionDuration,
+            otherAudioPlaying: otherAudioPlaying
+        )
+    }
 }
 
 /// Pure policy governing automatic resume when AirPods / Bluetooth / wired headphones

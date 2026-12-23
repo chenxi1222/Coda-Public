@@ -10,11 +10,32 @@ struct ListeningReportShareSheet: View {
     let label: String
     let palette: ArtworkColors
     @Environment(\.dismiss) private var dismiss
+    @ObservedObject private var settings = SettingsManager.shared
     @State private var rendered: PlatformImage?
 
     var body: some View {
         NavigationStack {
             VStack(spacing: Theme.Spacing.group) {
+                VStack(alignment: .leading, spacing: 6) {
+                    HStack {
+                        Label("自定义海报署名", systemImage: "signature")
+                            .font(.caption.weight(.semibold))
+                            .foregroundStyle(.secondary)
+                        Spacer()
+                        if settings.effectiveReportPosterAuthorName != "7obu" {
+                            Button("恢复 7obu") {
+                                settings.reportPosterAuthorName = "7obu"
+                            }
+                            .font(.caption.weight(.medium))
+                            .buttonStyle(.bordered)
+                            .controlSize(.mini)
+                        }
+                    }
+                    TextField("输入你的署名（默认 7obu）", text: $settings.reportPosterAuthorName)
+                        .textFieldStyle(.roundedBorder)
+                }
+                .frame(maxWidth: 340)
+
                 Group {
                     if let rendered {
                         Image(platformImage: rendered)
@@ -51,7 +72,7 @@ struct ListeningReportShareSheet: View {
         #if os(macOS)
         .frame(width: 460, height: 760)
         #endif
-        .task { rendered = await render() }
+        .task(id: settings.effectiveReportPosterAuthorName) { rendered = await render() }
     }
 
     @ViewBuilder
@@ -92,7 +113,8 @@ struct ListeningReportShareSheet: View {
             for url in Set(urls) { group.addTask { (url, await ImageCache.shared.image(for: url)) } }
             for await (url, image) in group { images[url] = image }
         }
-        let card = ListeningReportShareCard(report: report, label: label, palette: palette, images: images)
+        let card = ListeningReportShareCard(report: report, label: label, palette: palette, images: images,
+                                            authorName: settings.effectiveReportPosterAuthorName)
             .environment(\.colorScheme, .dark)
         let renderer = ImageRenderer(content: card)
         renderer.scale = 3
@@ -126,6 +148,7 @@ struct ListeningReportShareCard: View {
     let label: String
     let palette: ArtworkColors
     let images: [URL: PlatformImage]
+    var authorName: String = SettingsManager.shared.effectiveReportPosterAuthorName
 
     private func image(_ string: String?) -> PlatformImage? {
         string?.resizedImageURL(240).flatMap { images[$0] }
@@ -239,9 +262,15 @@ struct ListeningReportShareCard: View {
                     }
                 }
                 Spacer()
-                Text("由 Coda 生成")
-                    .font(.system(size: 10, weight: .medium))
-                    .foregroundStyle(.white.opacity(0.55))
+                VStack(alignment: .trailing, spacing: 2) {
+                    Text(authorName)
+                        .font(.system(size: 12, weight: .semibold))
+                        .foregroundStyle(.white.opacity(0.85))
+                        .lineLimit(1)
+                    Text("由 Coda 生成")
+                        .font(.system(size: 10, weight: .medium))
+                        .foregroundStyle(.white.opacity(0.55))
+                }
             }
         }
         .foregroundStyle(.white)

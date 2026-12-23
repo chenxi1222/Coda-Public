@@ -163,6 +163,7 @@ enum Destination: Hashable {
     case playRanking
     case listeningReport
     case collections
+    case recentCollections
     case librarySection(LibrarySection)
     case cloud
     case search(String)
@@ -173,6 +174,7 @@ enum Destination: Hashable {
     case platformPlaylists(MusicProvider)
     case neteasePodcasts
     case neteasePodcast(NeteasePodcastRadio)
+    case mergedCollection
 }
 
 extension Destination {
@@ -288,6 +290,8 @@ struct DestinationsModifier: ViewModifier {
             ListeningReportView()
         case .collections:
             CollectionsView()
+        case .recentCollections:
+            RecentCollectionsView()
         case .librarySection(let section):
             LibrarySectionView(section: section)
         case .cloud:
@@ -308,6 +312,8 @@ struct DestinationsModifier: ViewModifier {
             NeteasePodcastsPageView()
         case .neteasePodcast(let radio):
             NeteasePodcastDetailView(radio: radio)
+        case .mergedCollection:
+            MergedCollectionDetailView()
         }
     }
 }

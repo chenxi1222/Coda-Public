@@ -1,12 +1,12 @@
 import Foundation
 
-enum StorageCategory: String, CaseIterable, Hashable {
+enum StorageCategory: String, CaseIterable, Hashable, Sendable {
     case imageCache, musicCache, downloads, appData
 }
 
 /// What sits inside the "应用数据" total, so the page can say what each part is
 /// and offer to delete the parts that are safe to rebuild.
-enum AppDataKind: String, CaseIterable, Hashable {
+enum AppDataKind: String, CaseIterable, Hashable, Sendable {
     case temporary, library, networkCache, analysis, models, diagnostics, offlineIndex, account, application, other
 
     /// Removing these only costs a refetch, a re-analysis or a re-download.
@@ -45,16 +45,16 @@ enum StorageItem: Hashable {
     }
 }
 
-struct AppDataLocation: Hashable {
+struct AppDataLocation: Hashable, Sendable {
     let kind: AppDataKind
     let url: URL
 }
 
-struct AudioStorageFile {
+struct AudioStorageFile: Sendable {
     let url: URL
 }
 
-struct DeviceStorageCapacity: Equatable {
+struct DeviceStorageCapacity: Equatable, Sendable {
     let total: Int64
     let available: Int64
     var used: Int64 { max(0, total - max(0, min(total, available))) }
@@ -68,7 +68,7 @@ struct DeviceStorageCapacity: Equatable {
     }
 }
 
-struct StorageUsageSnapshot {
+struct StorageUsageSnapshot: Sendable {
     var bytes: [StorageCategory: Int64] = [:]
     var appData: [AppDataKind: Int64] = [:]
     var device: DeviceStorageCapacity?
@@ -78,6 +78,39 @@ struct StorageUsageSnapshot {
 
     subscript(_ category: StorageCategory) -> Int64 { bytes[category] ?? 0 }
     var appBytes: Int64 { bytes.values.reduce(0, +) }
+
+    func bytes(for category: StorageLimitCategory) -> Int64? {
+        switch category {
+        case .musicCache:
+            return unavailableCategories.contains(.musicCache) ? nil : self[.musicCache]
+        case .imageCache:
+            return unavailableCategories.contains(.imageCache) ? nil : self[.imageCache]
+        case .downloads:
+            return unavailableCategories.contains(.downloads) ? nil : self[.downloads]
+        case .temporary:
+            return unavailableCategories.contains(.appData) ? nil : (appData[.temporary] ?? 0)
+        case .library:
+            return unavailableCategories.contains(.appData) ? nil : (appData[.library] ?? 0)
+        case .networkCache:
+            return unavailableCategories.contains(.appData) ? nil : (appData[.networkCache] ?? 0)
+        case .diagnostics:
+            return unavailableCategories.contains(.appData) ? nil : (appData[.diagnostics] ?? 0)
+        case .offlineIndex:
+            return unavailableCategories.contains(.appData) ? nil : (appData[.offlineIndex] ?? 0)
+        case .account:
+            return unavailableCategories.contains(.appData) ? nil : (appData[.account] ?? 0)
+        case .application:
+            return unavailableCategories.contains(.appData) ? nil : (appData[.application] ?? 0)
+        case .other:
+            return unavailableCategories.contains(.appData) ? nil : (appData[.other] ?? 0)
+        }
+    }
+
+    func includedBytes(for categories: Set<StorageLimitCategory>) -> Int64 {
+        categories.reduce(Int64(0)) { total, category in
+            total + max(0, bytes(for: category) ?? 0)
+        }
+    }
 }
 
 /// Scans only the app's own roots and bundle, never the global Caches folder.

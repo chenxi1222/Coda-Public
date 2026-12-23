@@ -52,6 +52,16 @@ enum CacheExportService {
         return candidate
     }
 
+    nonisolated static func stemRoleDisplayName(for filename: String) -> String {
+        let lower = (filename as NSString).deletingPathExtension.lowercased()
+        if lower.contains("vocal") { return "人声" }
+        if lower.contains("accompaniment") || lower.contains("inst") || lower.contains("no_vocals") { return "伴奏" }
+        if lower.contains("drum") { return "鼓组" }
+        if lower.contains("bass") { return "贝斯" }
+        if lower.contains("other") { return "其他乐器" }
+        return sanitizedFilename(lower, fallback: "分轨")
+    }
+
     static func exportAudioCacheInteractive() async {
         do {
             let entries = try await AudioCache.shared.allCompletedEntries()
@@ -111,12 +121,77 @@ enum CacheExportService {
         }
     }
 
+    static func exportStemCacheInteractive() async {
+        do {
+            let root = StemModelManager.shared.stemCacheDirectory
+            let items = collectStemCacheFiles(in: root)
+            guard !items.isEmpty else {
+                ToastCenter.shared.show("当前没有可导出的分轨伴奏缓存")
+                return
+            }
+            guard let targetDir = await chooseExportDirectory(folderName: exportFolderName(prefix: "Coda AI分轨缓存")) else {
+                return
+            }
+            let outcome = try copyStemCacheFiles(items, to: targetDir)
+            presentExportCompletion(outcome, kindLabel: "伴奏与分轨音频")
+        } catch {
+            ToastCenter.shared.show("导出失败：\(error.localizedDescription)")
+        }
+    }
+
     // MARK: - Core File Copy Helpers (Testable)
 
     struct ExportItem: Sendable {
         let sourceURL: URL
         let suggestedBaseName: String
         let ext: String
+    }
+
+    struct StemExportItem: Sendable {
+        let sourceURL: URL
+        let suggestedBaseName: String
+        let ext: String
+    }
+
+    nonisolated static func collectStemCacheFiles(in rootDirectory: URL) -> [StemExportItem] {
+        let fm = FileManager.default
+        guard let subdirs = try? fm.contentsOfDirectory(
+            at: rootDirectory,
+            includingPropertiesForKeys: [.isDirectoryKey],
+            options: [.skipsHiddenFiles]
+        ) else { return [] }
+        let audioExts: Set<String> = ["m4a", "wav", "mp3", "flac", "aac", "caf", "aiff", "ogg"]
+        var items: [StemExportItem] = []
+
+        for subdir in subdirs.sorted(by: { $0.lastPathComponent < $1.lastPathComponent }) {
+            let isDir = (try? subdir.resourceValues(forKeys: [.isDirectoryKey]).isDirectory) ?? false
+            guard isDir else { continue }
+            var title = subdir.lastPathComponent
+            var artist = ""
+            let metaURL = subdir.appendingPathComponent("meta.json")
+            if let data = try? Data(contentsOf: metaURL),
+               let json = try? JSONSerialization.jsonObject(with: data) as? [String: Any] {
+                if let t = json["title"] as? String, !t.isEmpty { title = t }
+                if let a = json["artist"] as? String, !a.isEmpty { artist = a }
+            }
+            guard let files = try? fm.contentsOfDirectory(
+                at: subdir,
+                includingPropertiesForKeys: [.isRegularFileKey],
+                options: [.skipsHiddenFiles]
+            ) else { continue }
+            for file in files.sorted(by: { $0.lastPathComponent < $1.lastPathComponent }) {
+                let ext = file.pathExtension.lowercased()
+                guard audioExts.contains(ext) else { continue }
+                let role = stemRoleDisplayName(for: file.lastPathComponent)
+                let label = artist.isEmpty ? "\(title) - \(role)" : "\(title) - \(artist) - \(role)"
+                items.append(StemExportItem(
+                    sourceURL: file,
+                    suggestedBaseName: sanitizedFilename(label, fallback: "stem-\(role)"),
+                    ext: ext
+                ))
+            }
+        }
+        return items
     }
 
     nonisolated static func copyAudioCacheEntries(
@@ -154,6 +229,23 @@ enum CacheExportService {
 
     nonisolated static func copyExportItems(
         _ items: [ExportItem],
+        to directory: URL
+    ) throws -> ExportOutcome {
+        let fm = FileManager.default
+        try fm.createDirectory(at: directory, withIntermediateDirectories: true)
+        var exported: [URL] = []
+        for item in items {
+            guard fm.fileExists(atPath: item.sourceURL.path) else { continue }
+            let dest = uniqueDestinationURL(in: directory, baseName: item.suggestedBaseName, ext: item.ext)
+            try fm.copyItem(at: item.sourceURL, to: dest)
+            exported.append(dest)
+        }
+        guard !exported.isEmpty else { throw ExportError.empty }
+        return ExportOutcome(exportedCount: exported.count, folderURL: directory, fileURLs: exported)
+    }
+
+    nonisolated static func copyStemCacheFiles(
+        _ items: [StemExportItem],
         to directory: URL
     ) throws -> ExportOutcome {
         let fm = FileManager.default

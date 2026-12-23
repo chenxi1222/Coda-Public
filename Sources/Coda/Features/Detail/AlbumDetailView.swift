@@ -39,7 +39,7 @@ struct AlbumDetailView: View {
     #if os(iOS)
     private var motionCoverEnabled: Bool {
         UIDevice.current.userInterfaceIdiom == .phone && usesPlaylistStyle
-            && settings.enhancedFeaturesEnabled && settings.motionCoverEnabled
+            && settings.enhancedFeaturesEnabled && settings.motionCoverEnabled && settings.detailMotionCoversEnabled
             && !settings.lowPowerMode && !reduceMotion
     }
     #endif
@@ -71,6 +71,12 @@ struct AlbumDetailView: View {
         }
         .phoneCoverFlow(title: album?.name ?? "", tracks: displayedTracks, isLoading: isLoading && errorMessage == nil, cover: album?.picUrl, source: .album(albumID),
                         context: album.map { .album(id: albumID, name: $0.name) })
+        .onAppear {
+            RecentCollectionHistory.shared.rememberCover(kind: .album, id: albumID, coverURL: album?.picUrl)
+        }
+        .onChange(of: album?.picUrl) { cover in
+            RecentCollectionHistory.shared.rememberCover(kind: .album, id: albumID, coverURL: cover)
+        }
         #if os(iOS)
         .task(id: "\(albumID):\(album?.name ?? ""):\(tracks.first?.id ?? 0):\(motionCoverEnabled)") {
             guard motionCoverEnabled, let album else {
@@ -300,6 +306,7 @@ struct AlbumDetailView: View {
                 onPlayAll: {
                     player.play(tracks: displayedTracks, source: .album(albumID),
                                 context: .album(id: albumID, name: album.name))
+                    RecentCollectionHistory.shared.updateCover(kind: .album, id: albumID, coverURL: album.picUrl)
                 },
                 saveAccessibilityLabel: isSavedState ? String(localized: "取消收藏专辑") : (canCloudSave ? String(localized: "收藏专辑") : String(localized: "本地收藏专辑")),
                 saveAccessibilityIdentifier: "albumSubscribe"

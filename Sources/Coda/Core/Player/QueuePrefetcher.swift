@@ -66,7 +66,20 @@ final class QueuePrefetcher {
     /// thrown away either, so a seek or a song change does not restart it.
     private var held = false
     private var resolutions: [ResolutionKey: Resolution] = [:]
+    private var activeTrackID: Int?
     private(set) var completedTrackIDs: [Int] = []
+
+    /// Tracks currently being prefetched or in the active prefetch window;
+    /// automatic cache eviction skips these so upcoming playback stays ready.
+    var protectedTrackIDs: Set<Int> {
+        var ids = Set(completedTrackIDs)
+        if let activeTrackID { ids.insert(activeTrackID) }
+        if let request {
+            ids.insert(request.currentTrackID)
+            for track in request.tracks { ids.insert(track.id) }
+        }
+        return ids
+    }
 
     private struct ResolutionKey: Hashable {
         let trackID: Int
@@ -88,7 +101,7 @@ final class QueuePrefetcher {
     static let missingLifetime: TimeInterval = 10 * 60
 
     init(cache: AudioCache = .shared, limits: PrefetchLimits = .init(),
-         cacheLimitMB: @escaping () async -> Int = { await SettingsManager.shared.effectiveAudioCacheSizeMB() },
+         cacheLimitMB: @escaping () async -> Int = { await SettingsManager.shared.effectiveSingleAudioFileLimitMB() },
          isDownloaded: @escaping @MainActor (Int) -> Bool = { DownloadManager.shared.isDownloaded(trackID: $0) },
          resolver: @escaping Resolver = QueuePrefetcher.resolveSongURL,
          download: @escaping Downloader = { try await URLSession.shared.download(for: $0) },
@@ -138,6 +151,7 @@ final class QueuePrefetcher {
     func cancel() {
         generation += 1
         request = nil
+        activeTrackID = nil
         worker?.cancel()
         worker = nil
     }
@@ -208,6 +222,8 @@ final class QueuePrefetcher {
             guard !held else { return }
             visitedTrackIDs.insert(track.id)
             if isDownloaded(track.id) { continue }
+            activeTrackID = track.id
+            defer { if activeTrackID == track.id { activeTrackID = nil } }
             do {
                 if let cached = try await cache.entry(for: track.id, goal: Self.goal(request.quality)) {
                     guard isCurrent(ticket) else { return }

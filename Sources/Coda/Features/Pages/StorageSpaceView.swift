@@ -86,6 +86,18 @@ struct StorageSpaceSections: View {
                 }
                 .accessibilityIdentifier("storageDownloadQuality")
 
+                if settings.enhancedFeaturesEnabled {
+                    Toggle(isOn: $settings.unifiedMP3Download) {
+                        VStack(alignment: .leading, spacing: Theme.Spacing.tight) {
+                            Label("统一 MP3 格式下载", systemImage: "music.note")
+                            Text("下载时优先请求 320k / 128k MP3 格式，体积更小、车机与各设备兼容性更好；关闭后按所选无损/母带原格式下载")
+                                .font(Theme.Typography.caption)
+                                .foregroundStyle(.secondary)
+                        }
+                    }
+                    .tint(Theme.accent)
+                }
+
                 ForEach(StorageItem.visible, id: \.self) { item in
                     itemRow(item)
                 }
@@ -109,18 +121,45 @@ struct StorageSpaceSections: View {
                 Toggle(isOn: $settings.enableAudioCache) {
                     Label("歌曲缓存", systemImage: "slider.horizontal.3")
                 }
-                if settings.enableAudioCache {
-                    Picker(selection: cacheLimitSelection) {
-                        if let automaticLimitMB {
-                            Text("自动（\(format(Int64(automaticLimitMB) * 1_000_000))）").tag(0)
-                        } else {
-                            Text("自动").tag(0)
+                .tint(Theme.accent)
+
+                if settings.enableAudioCache, settings.enhancedFeaturesEnabled {
+                    Stepper(value: $settings.wifiPrefetchCount, in: 0...5) {
+                        VStack(alignment: .leading, spacing: 2) {
+                            Text("Wi-Fi 自动预缓存：\(settings.wifiPrefetchCount == 0 ? "关闭" : "后 \(settings.wifiPrefetchCount) 首")")
+                            Text("Wi-Fi 环境下自动提前缓存队列中的后续歌曲，切歌秒开")
+                                .font(Theme.Typography.caption)
+                                .foregroundStyle(.secondary)
                         }
-                        ForEach(manualCacheLimitsMB, id: \.self) { megabytes in
-                            Text(format(Int64(megabytes) * 1_000_000)).tag(megabytes)
+                    }
+
+                    Stepper(value: $settings.cellularPrefetchCount, in: 0...3) {
+                        VStack(alignment: .leading, spacing: 2) {
+                            Text("蜂窝网络自动预缓存：\(settings.cellularPrefetchCount == 0 ? "关闭（省流量）" : "后 \(settings.cellularPrefetchCount) 首")")
+                            Text("使用手机流量时控制是否提前缓存后续歌曲，默认关闭省流量")
+                                .font(Theme.Typography.caption)
+                                .foregroundStyle(.secondary)
                         }
+                    }
+                }
+
+                if settings.enhancedFeaturesEnabled {
+                    Toggle(isOn: $settings.homeSnapshotCacheEnabled) {
+                        VStack(alignment: .leading, spacing: Theme.Spacing.tight) {
+                            Label("首页本地秒开缓存", systemImage: "bolt.fill")
+                            Text("将首页推荐模块缓存到本地，退出重进软件瞬间呈现内容不再白屏等待，同时后台静默刷新最新推荐")
+                                .font(Theme.Typography.caption)
+                                .foregroundStyle(.secondary)
+                        }
+                    }
+                    .tint(Theme.accent)
+
+                    Button {
+                        HomeSnapshotCache.clearAll()
+                        ToastCenter.shared.show("已清空首页本地快照缓存")
                     } label: {
-                        Label("上限", systemImage: "arrow.up.to.line")
+                        Label("清空首页快照缓存", systemImage: "trash")
+                            .foregroundStyle(.secondary)
                     }
                 }
 
@@ -136,6 +175,39 @@ struct StorageSpaceSections: View {
                 .font(Theme.Typography.caption)
                 .foregroundStyle(.secondary)
                 .frame(maxWidth: .infinity, alignment: .leading)
+            }
+
+            Section {
+                Picker(selection: cacheLimitSelection) {
+                    if let automaticLimitMB {
+                        Text("自动（\(format(Int64(automaticLimitMB) * 1_000_000))）").tag(0)
+                    } else {
+                        Text("自动").tag(0)
+                    }
+                    ForEach(manualCacheLimitsMB, id: \.self) { megabytes in
+                        Text(format(Int64(megabytes) * 1_000_000)).tag(megabytes)
+                    }
+                } label: {
+                    Label("总占用上限", systemImage: "arrow.up.to.line")
+                }
+                .accessibilityIdentifier("storageTotalLimitPicker")
+
+                storageLimitSummaryRow
+            } header: {
+                Text("总占用上限")
+            }
+
+            Section {
+                ForEach(StorageLimitCategory.visibleCases) { category in
+                    limitCategoryRow(category)
+                }
+            } header: {
+                Text("计入上限判定")
+            } footer: {
+                Text("当已计入项目的总占用超过上限时，将按「临时文件 → 网络缓存与诊断记录 → 歌单与曲库快照 → 图片缓存 → 歌曲缓存」顺序仅清理已勾选的可自动清理项；正在播放或预缓存的歌曲、近期临时文件及不可自动删除项会始终保留。")
+                    .font(Theme.Typography.caption)
+                    .foregroundStyle(.secondary)
+                    .frame(maxWidth: .infinity, alignment: .leading)
             }
         }
     }
@@ -193,6 +265,98 @@ struct StorageSpaceSections: View {
         case .appData(let kind): model.clearingAppData == kind
         }
     }
+    private var effectiveLimitMB: Int? {
+        settings.audioCacheAutomatic ? automaticLimitMB : settings.audioCacheSizeMB
+    }
+    private var effectiveLimitBytes: Int64? {
+        effectiveLimitMB.map { Int64($0) * 1_000_000 }
+    }
+    private var includedBytes: Int64? {
+        model.snapshot?.includedBytes(for: settings.storageLimitIncludedCategories)
+    }
+    private var nonEvictableIncludedBytes: Int64 {
+        guard let snapshot = model.snapshot else { return 0 }
+        return settings.storageLimitIncludedCategories
+            .filter { !$0.isAutoEvictable }
+            .reduce(Int64(0)) { $0 + max(0, snapshot.bytes(for: $1) ?? 0) }
+    }
+    private var storageLimitSummaryRow: some View {
+        let includedText = includedBytes.map(format) ?? "—"
+        let limitText = effectiveLimitBytes.map(format) ?? String(localized: "自动")
+        let isOverLimit: Bool = {
+            guard let includedBytes, let effectiveLimitBytes else { return false }
+            return includedBytes > effectiveLimitBytes
+        }()
+        let nonEvictableOverLimit: Bool = {
+            guard let effectiveLimitBytes else { return false }
+            return nonEvictableIncludedBytes > effectiveLimitBytes
+        }()
+
+        return VStack(alignment: .leading, spacing: Theme.Spacing.tight) {
+            HStack(alignment: .firstTextBaseline, spacing: Theme.Spacing.small) {
+                Text("已计入 \(includedText) / 上限 \(limitText)")
+                    .font(Theme.Typography.secondary.weight(.medium))
+                    .foregroundStyle(isOverLimit ? Theme.accent : .secondary)
+                    .monospacedDigit()
+                Spacer(minLength: Theme.Spacing.small)
+                if model.isEnforcingLimit {
+                    ProgressView().controlSize(.small)
+                }
+            }
+            if !settings.hasAutoEvictableStorageLimitCategory {
+                HStack(alignment: .firstTextBaseline, spacing: Theme.Spacing.tight) {
+                    Image(systemName: "info.circle")
+                    Text("当前未勾选可自动清理项，超出上限时不会自动释放空间。")
+                }
+                .font(Theme.Typography.caption)
+                .foregroundStyle(.secondary)
+            } else if nonEvictableOverLimit {
+                HStack(alignment: .firstTextBaseline, spacing: Theme.Spacing.tight) {
+                    Image(systemName: "info.circle")
+                    Text("不可自动删除项之和已超出上限，仅会清理其余已勾选的缓存项。")
+                }
+                .font(Theme.Typography.caption)
+                .foregroundStyle(.secondary)
+            }
+        }
+        .padding(.vertical, Theme.Spacing.micro)
+        .accessibilityElement(children: .combine)
+        .accessibilityIdentifier("storageLimitSummary")
+    }
+    private func limitCategoryRow(_ category: StorageLimitCategory) -> some View {
+        let isChecked = settings.storageLimitIncludedCategories.contains(category)
+        let sizeBytes = model.snapshot?.bytes(for: category)
+        return Button {
+            settings.setStorageLimitCategory(category, included: !isChecked)
+        } label: {
+            HStack(alignment: .center, spacing: Theme.Spacing.control) {
+                Image(systemName: isChecked ? "checkmark.square.fill" : "square")
+                    .font(.system(size: 19, weight: .medium))
+                    .foregroundStyle(isChecked ? Theme.accent : Color.secondary.opacity(0.65))
+                    .frame(width: 22, height: 22)
+                VStack(alignment: .leading, spacing: Theme.Spacing.micro) {
+                    Text(category.title)
+                        .foregroundStyle(.primary)
+                    if let notice = category.nonEvictableNotice {
+                        Text(notice)
+                            .font(Theme.Typography.caption)
+                            .foregroundStyle(.secondary)
+                            .fixedSize(horizontal: false, vertical: true)
+                    }
+                }
+                Spacer(minLength: Theme.Spacing.small)
+                Text(sizeBytes.map(format) ?? "—")
+                    .monospacedDigit()
+                    .foregroundStyle(.secondary)
+            }
+            .padding(.vertical, Theme.Spacing.micro)
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .accessibilityElement(children: .combine)
+        .accessibilityAddTraits(isChecked ? .isSelected : [])
+        .accessibilityIdentifier("storageLimitCategory.\(category.rawValue)")
+    }
     private func itemRow(_ item: StorageItem) -> some View {
         let size = bytes(item)
         return HStack(alignment: .firstTextBaseline, spacing: Theme.Spacing.control) {
@@ -244,6 +408,12 @@ struct StorageSpaceSections: View {
     }
 }
 
+private struct StorageLimitTriggerID: Hashable {
+    let isAutomatic: Bool
+    let manualMB: Int
+    let included: Set<StorageLimitCategory>
+}
+
 /// Hosts the storage deletion dialog and refresh work on the enclosing Form.
 @MainActor
 private struct StorageSpaceHost: ViewModifier {
@@ -253,6 +423,14 @@ private struct StorageSpaceHost: ViewModifier {
     @Binding var automaticLimitMB: Int?
     @EnvironmentObject private var settings: SettingsManager
     @Environment(\.scenePhase) private var scenePhase
+
+    private var limitTriggerID: StorageLimitTriggerID {
+        StorageLimitTriggerID(
+            isAutomatic: settings.audioCacheAutomatic,
+            manualMB: settings.audioCacheSizeMB,
+            included: settings.storageLimitIncludedCategories
+        )
+    }
 
     func body(content: Content) -> some View {
         content
@@ -276,13 +454,16 @@ private struct StorageSpaceHost: ViewModifier {
                     await model.reload()
                 }
             }
-            .task(id: [settings.enableAudioCache ? (settings.audioCacheAutomatic ? -1 : settings.audioCacheSizeMB) : 0]) {
-                guard settings.enableAudioCache else { await DownloadManager.shared.refreshCachedTracks(); return }
+            .task(id: settings.enableAudioCache) {
+                await DownloadManager.shared.refreshCachedTracks()
+            }
+            .task(id: limitTriggerID) {
                 let limit = await settings.effectiveAudioCacheSizeMB(refresh: true)
                 automaticLimitMB = settings.audioCacheAutomatic ? limit : nil
-                try? await AudioCache.shared.enforce(maximumSizeMB: limit)
-                await DownloadManager.shared.refreshCachedTracks()
-                await model.reload()
+                await model.enforceStorageLimit(
+                    limitMB: limit,
+                    included: settings.storageLimitIncludedCategories
+                )
             }
     }
 }

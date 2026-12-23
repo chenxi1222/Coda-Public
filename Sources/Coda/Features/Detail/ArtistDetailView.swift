@@ -35,7 +35,7 @@ struct ArtistDetailView: View {
     #if os(iOS)
     private var motionCoverEnabled: Bool {
         UIDevice.current.userInterfaceIdiom == .phone && usesPhoneHeader
-            && settings.enhancedFeaturesEnabled && settings.motionCoverEnabled
+            && settings.enhancedFeaturesEnabled && settings.motionCoverEnabled && settings.detailMotionCoversEnabled
             && !settings.lowPowerMode && !reduceMotion
     }
     #endif

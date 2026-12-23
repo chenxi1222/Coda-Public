@@ -31,18 +31,31 @@ extension SettingsManager {
     /// the cache every time.
     @MainActor private static var automaticLimit: (megabytes: Int, at: Date)?
 
-    /// The limit the song cache is held to right now.
+    /// The limit the included storage budget is held to right now.
     func effectiveAudioCacheSizeMB(refresh: Bool = false) async -> Int {
         guard audioCacheAutomatic else { return audioCacheSizeMB }
         if !refresh, let known = Self.automaticLimit,
            Date().timeIntervalSince(known.at) < AutomaticCacheLimit.refreshInterval {
             return known.megabytes
         }
-        let used = (try? await AudioCache.shared.usage().bytes) ?? 0
+        let included = storageLimitIncludedCategories
+        let used = await StorageBudgetCoordinator.shared.recoverableBytesForAutomaticLimit(included: included)
         // A volume capacity query can block on the file system; keep it off the main actor.
         let free = await Task.detached(priority: .utility) { AutomaticCacheLimit.freeBytes() }.value
         let megabytes = AutomaticCacheLimit.megabytes(freeBytes: free, cacheBytes: used)
         Self.automaticLimit = (megabytes, Date())
         return megabytes
+    }
+
+    /// Maximum byte size allowed for a single cached audio file. When `.musicCache`
+    /// is unchecked from total-limit accounting, a small limit for other caches does
+    /// not reject individual songs (unless free disk allowance has hit 0 MB).
+    func effectiveSingleAudioFileLimitMB() async -> Int {
+        let limit = await effectiveAudioCacheSizeMB()
+        guard limit > 0 else { return 0 }
+        if storageLimitIncludedCategories.contains(.musicCache) {
+            return limit
+        }
+        return Self.audioCacheSizeRangeMB.upperBound
     }
 }

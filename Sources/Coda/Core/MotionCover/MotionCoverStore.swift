@@ -204,6 +204,57 @@ final class MotionCoverStore {
         try? FileManager.default.removeItem(at: directory)
     }
 
+    /// Evicts least-recently-used motion cover videos until at least `targetReclaimBytes`
+    /// have been freed. Returns actual bytes freed.
+    func reclaimBytes(_ targetReclaimBytes: Int64) async -> Int64 {
+        guard targetReclaimBytes > 0 else { return 0 }
+        let dir = directory
+        let indexURL = Self.index(in: dir)
+        let snapshot = entries
+        let outcome = await Task.detached(priority: .utility) { () -> (freed: Int64, removed: Set<String>) in
+            let keys: Set<URLResourceKey> = [
+                .totalFileAllocatedSizeKey, .fileAllocatedSizeKey, .fileSizeKey,
+                .contentModificationDateKey,
+            ]
+            let files = ((try? FileManager.default.contentsOfDirectory(at: dir, includingPropertiesForKeys: Array(keys))) ?? [])
+                .filter { $0.pathExtension == "mp4" }
+                .compactMap { url in
+                    (try? url.resourceValues(forKeys: keys)).map {
+                        let size = Int64(max(0, $0.totalFileAllocatedSize ?? $0.fileAllocatedSize ?? $0.fileSize ?? 0))
+                        return (url: url, size: size, used: $0.contentModificationDate ?? .distantPast)
+                    }
+                }
+            var freed: Int64 = 0
+            var removed: Set<String> = []
+            for file in files.sorted(by: { $0.used < $1.used }) where freed < targetReclaimBytes {
+                do {
+                    try FileManager.default.removeItem(at: file.url)
+                    removed.insert(file.url.lastPathComponent)
+                    freed += file.size
+                } catch {
+                    continue
+                }
+            }
+            if !removed.isEmpty {
+                let updated = snapshot.filter { entry in
+                    guard let file = entry.value.file else { return true }
+                    return !removed.contains(file)
+                }
+                try? FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+                try? JSONEncoder().encode(updated).write(to: indexURL, options: .atomic)
+            }
+            return (freed, removed)
+        }.value
+
+        if !outcome.removed.isEmpty {
+            entries = entries.filter { entry in
+                guard let file = entry.value.file else { return true }
+                return !outcome.removed.contains(file)
+            }
+        }
+        return outcome.freed
+    }
+
     private func save() {
         entries = entries.filter { $0.value.file != nil || isCurrent($0.value) }
         let snapshot = entries

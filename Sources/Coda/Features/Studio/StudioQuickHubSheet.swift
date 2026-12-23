@@ -1,9 +1,9 @@
 import SwiftUI
 
 /// Central presentation coordinator for Coda's Quick Plugin & Controls Hub.
-/// 移植自增强版（裁剪版）：仅聚合已移植功能（专业音效 / 升降调 / 聚合漫游 /
+/// 移植自增强版（裁剪版）：仅聚合已移植功能（专业音效 / 升降调 / AI 分轨伴奏 / K 歌 / 聚合漫游 /
 /// 听歌识曲 / 音源优选 / 听歌报告 / 运行日志 / 播放页功能栏自定义）；Folia 舞台与投屏、
-/// 本地音乐、锁屏/车机歌词、K 歌、省电与音源仓库更新等
+/// 本地音乐、锁屏/车机歌词、省电与音源仓库更新等
 /// 未移植项已剔除。增强版的双指长按宿主（TwoFingerLongPressHost）依赖主窗口
 /// 接线与 enhancedFeaturesEnabled 开关，本批未移植，入口走播放页更多菜单与设置。
 @MainActor
@@ -30,6 +30,8 @@ struct StudioQuickHubSheet: View {
     private enum ModalDestination: String, Identifiable {
         case effects
         case tuning
+        case accompaniment
+        case karaoke
         case recognition
         case stats
         case runLog
@@ -73,6 +75,16 @@ struct StudioQuickHubSheet: View {
                         }
                         quickTile("升降调 / 调音", subtitle: studio.tuning.pitchSummary, icon: "tuningfork", tint: .orange) {
                             activeModal = .tuning
+                        }
+                        quickTile("伴奏与 AI 分轨", subtitle: "在线伴奏 / 本地 CoreML", icon: "waveform.and.mic", tint: .pink) {
+                            activeModal = .accompaniment
+                        }
+                        quickTile("进入 K 歌房", subtitle: "伴奏 / 录音 / 混音", icon: "mic.fill", tint: .pink) {
+                            if player.currentTrack != nil {
+                                activeModal = .karaoke
+                            } else {
+                                ToastCenter.shared.show("请先播放一首歌曲后再进入 K 歌房")
+                            }
                         }
                         quickTile("音源优选", subtitle: (settings.usesCellularQuality ? settings.cellularPlaybackQuality : settings.wifiPlaybackQuality).title, icon: "waveform.badge.plus", tint: .purple) {
                             if let track = player.currentTrack {
@@ -139,6 +151,12 @@ struct StudioQuickHubSheet: View {
                 AudioStudioSheet(initialTab: .effects).environmentObject(player)
             case .tuning:
                 AudioStudioSheet(initialTab: .tuning).environmentObject(player)
+            case .accompaniment:
+                AudioStudioSheet(initialTab: .accompaniment).environmentObject(player)
+            case .karaoke:
+                if let track = player.currentTrack {
+                    KaraokeStudioView(track: track).environmentObject(player)
+                }
             case .recognition:
                 SongRecognitionSheet().environmentObject(player)
             case .stats:

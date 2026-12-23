@@ -70,6 +70,20 @@ final class AggregateMode: ObservableObject {
         Task { await adoptBase() }
     }
 
+    /// Moves `dragged` to `target`'s slot inside `order` without switching active sessions
+    /// mid-drag; call `adoptBase()` once the drop finishes.
+    @discardableResult
+    func moveProvider(dragged: MusicProvider, toTarget target: MusicProvider) -> Bool {
+        guard dragged != target else { return false }
+        var next = order
+        guard let from = next.firstIndex(of: dragged),
+              let to = next.firstIndex(of: target) else { return false }
+        let moved = next.remove(at: from)
+        next.insert(moved, at: to)
+        setOrder(next)
+        return true
+    }
+
     /// Saves a new order. The default request context follows it on the next
     /// `adoptBase()`, so a drag does not switch sessions at every step.
     func setOrder(_ providers: [MusicProvider]) {
@@ -203,9 +217,37 @@ final class AggregateMode: ObservableObject {
 
     func invalidate() { gates.values.forEach { $0.invalidate() } }
 
+    /// Hydrates cached playlists for every signed-in non-base platform immediately on launch
+    /// so library shelves render without a cold-start blank row while network refreshes run.
+    func hydrateCachedLibraries() {
+        manager.restoreInactiveSessions()
+        let active = providers.filter { $0 != account.provider }
+        var didHydrate = false
+        for provider in active {
+            guard let userID = userID(of: provider) else { continue }
+            let existing = libraries[provider]
+            if existing?.userID == userID, existing?.playlists.isEmpty == false { continue }
+            guard let cached = LibraryPlaylistsCache.shared.load(provider: provider, userID: userID) else { continue }
+            let hydratedPlaylists = provider == .netease
+                ? cached.playlists
+                : cached.playlists.map(PlatformCatalogStore.shared.applyingLikedCover)
+            libraries[provider] = Library(
+                userID: userID,
+                playlists: hydratedPlaylists,
+                likedIDs: Set(cached.likedTrackIDs),
+                error: nil
+            )
+            didHydrate = true
+        }
+        if didHydrate {
+            account.objectWillChange.send()
+        }
+    }
+
     /// Loads the other platforms side by side; a slow one never holds back the rest.
     func refresh(force: Bool = false) async {
         manager.restoreInactiveSessions()
+        hydrateCachedLibraries()
         let active = providers.filter { $0 != account.provider }
         for provider in libraries.keys where !active.contains(provider) { libraries[provider] = nil }
         await withTaskGroup(of: Void.self) { group in
@@ -215,7 +257,21 @@ final class AggregateMode: ObservableObject {
 
     private func load(_ provider: MusicProvider, force: Bool) async {
         guard let userID = userID(of: provider) else { return }
-        if libraries[provider]?.userID != userID { libraries[provider] = Library(userID: userID) }
+        if libraries[provider]?.userID != userID {
+            if let cached = LibraryPlaylistsCache.shared.load(provider: provider, userID: userID) {
+                let hydrated = provider == .netease
+                    ? cached.playlists
+                    : cached.playlists.map(PlatformCatalogStore.shared.applyingLikedCover)
+                libraries[provider] = Library(
+                    userID: userID,
+                    playlists: hydrated,
+                    likedIDs: Set(cached.likedTrackIDs),
+                    error: nil
+                )
+            } else {
+                libraries[provider] = Library(userID: userID)
+            }
+        }
         let gate = gates[provider] ?? PanelRefreshGate()
         gates[provider] = gate
         guard let ticket = gate.begin(key: "\(userID):\(MusicProviderContext.shared.ticket)", lifetime: 300, force: force) else { return }
@@ -235,7 +291,7 @@ final class AggregateMode: ObservableObject {
                 let uid = Int(userID) ?? 0
                 let playlists = try await MusicLibrary.userPlaylists(uid: uid)
                 guard accepts(ticket, gate, provider, userID) else { return }
-                libraries[provider]?.playlists = playlists.map(PlatformCatalogStore.shared.applyingLikedCover)
+                libraries[provider]?.playlists = playlists
                 account.objectWillChange.send()
                 let liked: [Int]
                 if provider == .netease || provider == .qq {
@@ -250,6 +306,14 @@ final class AggregateMode: ObservableObject {
                     if covered != current { libraries[provider]?.playlists = covered }
                 }
                 libraries[provider]?.error = nil
+                if let lib = libraries[provider] {
+                    LibraryPlaylistsCache.shared.save(
+                        provider: provider,
+                        userID: userID,
+                        playlists: lib.playlists,
+                        likedTrackIDs: lib.likedIDs
+                    )
+                }
                 success = true
             }
         } catch is CancellationError { return }
@@ -323,6 +387,13 @@ final class AggregateMode: ObservableObject {
             set(trackID, liked: !like, on: provider)
             ToastCenter.shared.show(error.localizedDescription)
         }
+        let activeTrack = PlayerService.shared.currentTrack?.id == trackID ? PlayerService.shared.currentTrack : nil
+        MergedCollectionStore.shared.notifyTrackLikeMutation(
+            track: activeTrack,
+            trackID: trackID,
+            provider: provider,
+            liked: isLiked(trackID)
+        )
         NowPlayingManager.shared.refreshLikeState()
     }
 

@@ -191,12 +191,14 @@ struct TrackRow: View {
 
     private var isCompact: Bool { true }
 
-    /// iPhone (compact width) subtitles show the artist only; the album name
-    /// joins on iPad-width (regular) layouts and on macOS.
+    /// iPhone (compact width) subtitles show the artist only when the
+    /// compact-subtitle preference is on; the album name joins on
+    /// iPad-width (regular) layouts and on macOS.
     private var displaysAlbumSubtitle: Bool {
         guard showsAlbumSubtitle, !track.album.name.isEmpty else { return false }
         #if os(iOS)
         return horizontalSizeClass == .regular
+            || !SettingsManager.shared.compactIPhoneTrackSubtitle
         #else
         return true
         #endif

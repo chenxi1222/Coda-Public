@@ -326,9 +326,28 @@ enum PlaybackSourceResolver {
         let enabled = await AudioSourceResolver.enabledPlatforms()
         let asksOwn = known != nil || (AudioSourceID(platform: track.provider).map(excluded.contains) != true
             && enabled.contains(track.provider))
+        // Optional fast-path: try the track's own platform first when user enabled "优先原平台音源".
+        var preAnswered = known
+        if SettingsManager.shared.preferOriginPlatformSource, asksOwn {
+            let ownAnswer: Official
+            if let existing = preAnswered { ownAnswer = existing } else { ownAnswer = await Self.official(track) }
+            preAnswered = ownAnswer
+            let ownURL = ownAnswer.data?.url.flatMap { track.playbackURL($0) }
+            if let ownURL, ownAnswer.data?.freeTrialInfo == nil {
+                let served = (ownAnswer.data?.resolvedAudioQuality?.rawValue ?? ownAnswer.data?.level)
+                    .flatMap(AudioQuality.init(rawValue:))
+                if goal.meetsTier(served) {
+                    PlaybackDiagnostics.note("  preferOrigin hit \(track.provider.rawValue) \(served?.rawValue ?? "?")")
+                    return Resolution(url: ownURL, data: ownAnswer.data, attemptedSources: [],
+                                      failure: PlaybackFailure(platform: platformName(track), official: nil),
+                                      official: ownAnswer)
+                }
+            }
+        }
+        let resolvedPreAnswered = preAnswered
         let officialEntries: [@Sendable () async -> QualityRace.Answer<Candidate>] = asksOwn ? [{
             let official: Official
-            if let known { official = known } else { official = await Self.official(box.track) }
+            if let resolvedPreAnswered { official = resolvedPreAnswered } else { official = await Self.official(box.track) }
             return await MainActor.run {
                 let url = official.data?.url.flatMap { box.track.playbackURL($0) }
                 guard url != nil, official.data?.freeTrialInfo == nil else {
@@ -394,7 +413,7 @@ enum PlaybackSourceResolver {
         PlaybackDiagnostics.note("  race winner=\(winner.map { names[$0] } ?? "none") unanswered=\(answers.indices.filter { answers[$0] == nil }.map { names[$0] })")
 
         // The race may end before the platform answers; then it was not asked.
-        var answered = known
+        var answered = resolvedPreAnswered
         if asksOwn, case .found(.official(let value), _)? = answers[0] { answered = value }
         if asksOwn, case .failed(_, .official(let value)?)? = answers[0] { answered = value }
         let official = answered ?? Official()

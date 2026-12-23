@@ -1,5 +1,6 @@
 #if os(iOS)
 import AVFoundation
+import os.log
 import UIKit
 #endif
 import Combine
@@ -33,11 +34,60 @@ final class NowPlayingManager {
     private var baseAlbum: String = ""
     private var appliedDisplay: DisplayFields?
     private var liveLyricBoundaryTask: Task<Void, Never>?
+    private var representedTrack: Track?
+
+    #if os(iOS)
+    // iOS 26 Lock Screen full-screen cover pipeline state (mihua17 v1.5.1,
+    // Heartbeat-style): Vision-framed static 3:4 stills via
+    // `LockScreenArtworkStore`, upgraded to the real motion-cover video
+    // when one is cached or finishes downloading.
+    private var baseArtworkImage: UIImage?
+    private var artworkData: Data?
+    private var lockScreenArtworkTask: Task<Void, Never>?
+    private var pendingSquareArtwork: MPMediaItemArtwork?
+    private var pendingSquareTrackKey: String?
+    private var prewarmTask: Task<Void, Never>?
+    private var lockScreenArtworkRequestID: UUID?
+    private var lockScreenArtworkRequest: LockScreenArtworkRequest?
+    private var preparedLockScreenArtwork: Any?
+    private var preparedLockScreenArtworkTrackKey: String?
+    private var prewarmedArtwork: [String: (data: Data, preview: UIImage, useFaceFraming: Bool)] = [:]
+    private var prewarmedArtworkOrder: [String] = []
+    private var lockScreenArtworkStopped = false
+    private var motionArtworkTask: Task<Void, Never>?
+    private var publishedMotionTrackKey: String?
+    private static let lockScreenArtworkLogger = Logger(
+        subsystem: "wow.caicai.coda",
+        category: "LockScreenArtwork"
+    )
+    #endif
 
     struct DisplayFields: Equatable {
         let title: String
         let artist: String
         let album: String?
+    }
+
+    enum LockScreenArtworkSource: Equatable, Sendable {
+        case disabled
+        case motionVideo
+        case staticFullScreen
+    }
+
+    /// Chooses whether iOS 26+ Lock Screen fullscreen artwork publishes a
+    /// real moving Apple Music motion cover video or a Vision-framed
+    /// static 3:4 still.
+    nonisolated static func resolvedLockScreenArtworkSource(
+        hasMotionVideo: Bool,
+        motionCoverEnabled: Bool,
+        lockScreenFullScreenEnabled: Bool,
+        lowPowerMode: Bool
+    ) -> LockScreenArtworkSource {
+        guard lockScreenFullScreenEnabled, !lowPowerMode else { return .disabled }
+        if hasMotionVideo && motionCoverEnabled {
+            return .motionVideo
+        }
+        return .staticFullScreen
     }
 
     struct LiveLyricContext: Equatable, Sendable {
@@ -168,6 +218,9 @@ final class NowPlayingManager {
         center.playCommand.addTarget { [weak player] _ in
             PlaybackDiagnostics.note("remote play playing=\(player?.isPlaying == true)")
             guard let player, player.hasCurrentTrack else { return .noActionableNowPlayingItem }
+            #if os(iOS)
+            player.beginRemoteCommandBackgroundGuard(reason: "remote-play")
+            #endif
             if !player.isPlaying { player.resumePlaybackReliably(reason: "remote-play") }
             return .success
         }
@@ -180,6 +233,9 @@ final class NowPlayingManager {
         center.togglePlayPauseCommand.addTarget { [weak player] _ in
             PlaybackDiagnostics.note("remote togglePlayPause playing=\(player?.isPlaying == true)")
             guard let player, player.hasCurrentTrack else { return .noActionableNowPlayingItem }
+            #if os(iOS)
+            player.beginRemoteCommandBackgroundGuard(reason: "remote-toggle")
+            #endif
             if player.isPlaying {
                 player.pauseFromRemoteCommand()
             } else {
@@ -188,10 +244,16 @@ final class NowPlayingManager {
             return .success
         }
         center.nextTrackCommand.addTarget { [weak player] _ in
+            #if os(iOS)
+            player?.beginRemoteCommandBackgroundGuard(reason: "remote-next")
+            #endif
             player?.next()
             return .success
         }
         center.previousTrackCommand.addTarget { [weak player] _ in
+            #if os(iOS)
+            player?.beginRemoteCommandBackgroundGuard(reason: "remote-previous")
+            #endif
             player?.previous()
             return .success
         }
@@ -407,6 +469,10 @@ final class NowPlayingManager {
             liveLyricBoundaryTask?.cancel()
             liveLyricBoundaryTask = nil
         }
+        let artworkChanged = !sameTrack
+            || representedTrack?.album.picUrl != track.album.picUrl
+            || info[MPMediaItemPropertyArtwork] == nil
+        representedTrack = track
         baseTrackKey = trackKey
         baseTitle = track.name
         baseArtist = track.artistNames
@@ -430,20 +496,66 @@ final class NowPlayingManager {
             // item across metadata refreshes (#4/#25/#28).
             MPNowPlayingInfoPropertyExternalContentIdentifier: trackKey,
         ]
-        if sameTrack, let existingArt = previousInfo[MPMediaItemPropertyArtwork] {
+        if !artworkChanged, let existingArt = previousInfo[MPMediaItemPropertyArtwork] {
             // Same track (force refresh / reclaim): keep the already-pushed
             // artwork instead of dropping and re-pushing it, which flickers
             // the Dynamic Island cover.
             info[MPMediaItemPropertyArtwork] = existingArt
         }
+        var publishedPrewarmedArtwork = false
         #if os(iOS)
-        if sameTrack, #available(iOS 26.0, *) {
-            // Same for the animated artwork: dropping it here (and returning
-            // early below) left the Lock Screen motion cover frozen on the
-            // still frame after every force refresh / reclaim (#28).
-            for key in [MPNowPlayingInfoProperty3x4AnimatedArtwork,
-                        MPNowPlayingInfoProperty1x1AnimatedArtwork] {
-                if let animated = previousInfo[key] { info[key] = animated }
+        if #available(iOS 26.0, *) {
+            if artworkChanged {
+                // New cover: drop the previous song's pipeline state, but
+                // hold its fullscreen artwork across the switch instead of
+                // dropping back to square while the new 3:4 prepares.
+                baseArtworkImage = nil
+                artworkData = nil
+                prewarmTask?.cancel()
+                prewarmTask = nil
+                if track.album.picUrl == nil {
+                    removeLockScreenArtwork()
+                } else {
+                    cancelLockScreenArtworkRequest()
+                }
+                lockScreenArtworkStopped = false
+                if let animated = previousInfo[MPNowPlayingInfoProperty3x4AnimatedArtwork] {
+                    info[MPNowPlayingInfoProperty3x4AnimatedArtwork] = animated
+                }
+                let settings = SettingsManager.shared
+                if settings.lockScreenFullScreenArtworkEnabled,
+                   !settings.lowPowerMode,
+                   let picUrl = track.album.picUrl {
+                    let wantFaceFraming = settings.lockScreenFaceFramingEnabled
+                    if let prewarmed = prewarmedArtwork[picUrl],
+                       prewarmed.useFaceFraming == wantFaceFraming,
+                       let cover = UIImage(data: prewarmed.data) {
+                        // Pre-warmed while the previous song played: publish
+                        // square + 3:4 fullscreen atomically in the first
+                        // write — zero square flash.
+                        artworkData = prewarmed.data
+                        baseArtworkImage = cover
+                        info[MPMediaItemPropertyArtwork] =
+                            MPMediaItemArtwork(boundsSize: cover.size) { _ in cover }
+                        info[MPNowPlayingInfoProperty3x4AnimatedArtwork] = makeLockScreenArtwork(
+                            trackKey: trackKey,
+                            trackID: track.id,
+                            data: prewarmed.data,
+                            useFaceFraming: wantFaceFraming,
+                            previewImage: prewarmed.preview,
+                            fallbackImage: cover
+                        )
+                        publishedPrewarmedArtwork = true
+                    }
+                }
+            } else {
+                // Same artwork: keep the animated artwork too. Dropping it
+                // here left the Lock Screen motion cover frozen on the
+                // still frame after every force refresh / reclaim (#28).
+                for key in [MPNowPlayingInfoProperty3x4AnimatedArtwork,
+                            MPNowPlayingInfoProperty1x1AnimatedArtwork] {
+                    if let animated = previousInfo[key] { info[key] = animated }
+                }
             }
         }
         #endif
@@ -451,11 +563,30 @@ final class NowPlayingManager {
         publishNowPlayingInfo(elapsed: safeElapsed, rate: safeRate)
         refreshLikeState()
 
-        guard !sameTrack || info[MPMediaItemPropertyArtwork] == nil else { return }
+        guard artworkChanged else { return }
         artworkTask?.cancel()
         #if os(iOS)
         animatedArtworkTask?.cancel()
         animatedArtworkTask = nil
+        if publishedPrewarmedArtwork {
+            if #available(iOS 26.0, *), let artworkData {
+                let faceFraming = SettingsManager.shared.lockScreenFaceFramingEnabled
+                Task { await LockScreenArtworkStore.shared.noteArtworkPublished(data: artworkData, useFaceFraming: faceFraming) }
+                scheduleMotionLockScreenArtworkUpgrade(for: track, trackKey: trackKey, fallbackImage: baseArtworkImage)
+                maybePrewarmNextLockScreenArtwork()
+            }
+            return
+        }
+        if #available(iOS 26.0, *),
+           SettingsManager.shared.lockScreenFullScreenArtworkEnabled,
+           !SettingsManager.shared.lowPowerMode,
+           track.album.picUrl != nil {
+            // Full-screen pipeline owns the artwork load (static 3:4
+            // first, motion upgrade after); the square cover is held
+            // pending so the first write is atomic.
+            loadArtworkData(for: track, expectedTrackKey: trackKey)
+            return
+        }
         if #available(iOS 26.0, *), SettingsManager.shared.motionCoverEnabled {
             startAnimatedArtworkTask(for: track)
         }
@@ -466,6 +597,9 @@ final class NowPlayingManager {
         artworkTask = Task { [weak self] in
             let apply: ImageCache.CachedImageHandler = { [weak self] image in
                 guard let self, !Task.isCancelled, self.baseTrackKey == trackKey else { return }
+                #if os(iOS)
+                self.baseArtworkImage = image
+                #endif
                 let artwork = MPMediaItemArtwork(boundsSize: image.size) { _ in image }
                 self.info[MPMediaItemPropertyArtwork] = artwork
                 self.publishNowPlayingInfo()
@@ -499,10 +633,28 @@ final class NowPlayingManager {
                 return
             }
         }
+        #if os(iOS)
+        if #available(iOS 26.0, *), clock.rate > 0, lockScreenArtworkStopped {
+            lockScreenArtworkStopped = false
+            if let prepared = preparedLockScreenArtwork,
+               preparedLockScreenArtworkTrackKey == baseTrackKey {
+                info[MPNowPlayingInfoProperty3x4AnimatedArtwork] = prepared
+            } else if lockScreenArtworkTask == nil, representedTrack != nil {
+                prepareLockScreenArtwork()
+            }
+        }
+        #endif
         // Resolve any lyric-line change into `info` first, then publish
         // once with the explicit clock (no duplicate XPC push).
         refreshBluetoothLyricsState(immediate: true, publish: false)
         publishNowPlayingInfo(elapsed: clock.elapsed, rate: clock.rate)
+        #if os(iOS)
+        if #available(iOS 26.0, *), clock.rate == 0 {
+            // Paused: stop pending encodes without removing the published
+            // fullscreen cover (no square flash on pause/scrub).
+            stopLockScreenArtwork()
+        }
+        #endif
     }
 
     func clear() {
@@ -513,7 +665,17 @@ final class NowPlayingManager {
         #if os(iOS)
         animatedArtworkTask?.cancel()
         animatedArtworkTask = nil
+        if #available(iOS 26.0, *) {
+            prewarmTask?.cancel()
+            prewarmTask = nil
+            prewarmedArtwork = [:]
+            prewarmedArtworkOrder = []
+            removeLockScreenArtwork()
+        }
+        baseArtworkImage = nil
+        artworkData = nil
         #endif
+        representedTrack = nil
         baseTrackKey = nil
         baseTitle = ""
         baseArtist = ""
@@ -800,6 +962,448 @@ final class NowPlayingManager {
             return output
         } catch {
             return nil
+        }
+    }
+
+    private func loadArtworkData(for track: Track, expectedTrackKey: String) {
+        guard let picUrl = track.album.picUrl else { return }
+        let isNeteaseCover = URLComponents(string: picUrl)?.host?.lowercased()
+            .hasSuffix(".music.126.net") == true
+        guard let requestURL = isNeteaseCover
+            ? picUrl.resizedImageURL(2048) : picUrl.resizedImageURL(1024) else {
+            loadSquareArtwork(for: track, expectedTrackKey: expectedTrackKey)
+            return
+        }
+        artworkTask?.cancel()
+        artworkTask = Task { [weak self, requestURL] in
+            do {
+                var request = URLRequest(url: requestURL)
+                request.cachePolicy = .returnCacheDataElseLoad
+                let (data, _) = try await URLSession.shared.data(for: request)
+                try Task.checkCancellation()
+                guard let self,
+                      self.baseTrackKey == expectedTrackKey,
+                      self.representedTrack?.album.picUrl == picUrl else { return }
+                guard let image = UIImage(data: data) else {
+                    self.loadSquareArtwork(for: track, expectedTrackKey: expectedTrackKey)
+                    return
+                }
+                self.artworkData = data
+                self.baseArtworkImage = image
+                let artwork = MPMediaItemArtwork(boundsSize: image.size) { _ in image }
+                // Square + fullscreen in ONE atomic write: publishing the new square cover
+                // while the previous song's animated artwork is still attached makes iOS 26
+                // drop to the square first! Hold it in `pendingSquareArtwork` until ready.
+                self.pendingSquareArtwork = artwork
+                self.pendingSquareTrackKey = expectedTrackKey
+                if !self.prepareLockScreenArtwork(fallbackImage: image) {
+                    self.pendingSquareArtwork = nil
+                    self.pendingSquareTrackKey = nil
+                    self.info[MPMediaItemPropertyArtwork] = artwork
+                    self.publishNowPlayingInfo()
+                }
+            } catch {
+                guard !Task.isCancelled, let self,
+                      self.baseTrackKey == expectedTrackKey else { return }
+                self.loadSquareArtwork(for: track, expectedTrackKey: expectedTrackKey)
+            }
+        }
+    }
+
+
+    /// Square-cover fallback load (full-screen pipeline unavailable or
+    /// its data fetch failed).
+    @available(iOS 26.0, *)
+    private func loadSquareArtwork(for track: Track, expectedTrackKey: String) {
+        artworkTask?.cancel()
+        guard let url = track.album.picUrl?.resizedImageURL(1024) else { return }
+        artworkTask = Task { [weak self] in
+            let apply: ImageCache.CachedImageHandler = { [weak self] image in
+                guard let self, !Task.isCancelled, self.baseTrackKey == expectedTrackKey else { return }
+                self.baseArtworkImage = image
+                self.info[MPMediaItemPropertyArtwork] =
+                    MPMediaItemArtwork(boundsSize: image.size) { _ in image }
+                self.publishNowPlayingInfo()
+            }
+            if let image = await ImageCache.shared.image(for: url, onCachedImage: apply) {
+                apply(image)
+            }
+        }
+    }
+
+    @available(iOS 26.0, *)
+    func applyLockScreenArtworkPreference() {
+        prewarmTask?.cancel()
+        prewarmTask = nil
+        prewarmedArtwork = [:]
+        prewarmedArtworkOrder = []
+        removeLockScreenArtwork()
+        guard !lockScreenArtworkStopped,
+              let track = representedTrack,
+              let trackKey = baseTrackKey else { return }
+        artworkTask?.cancel()
+        animatedArtworkTask?.cancel()
+        animatedArtworkTask = nil
+        if SettingsManager.shared.lockScreenFullScreenArtworkEnabled,
+           !SettingsManager.shared.lowPowerMode,
+           track.album.picUrl != nil {
+            loadArtworkData(for: track, expectedTrackKey: trackKey)
+        } else {
+            // Full-screen off: square cover plus the motion-cover task.
+            if SettingsManager.shared.motionCoverEnabled {
+                startAnimatedArtworkTask(for: track)
+            }
+            loadSquareArtwork(for: track, expectedTrackKey: trackKey)
+        }
+    }
+
+    /// Marks animated artwork as paused without removing the already-published fullscreen cover
+    /// so pausing or scrubbing on the Lock Screen never flashes back to a square thumbnail.
+    @available(iOS 26.0, *)
+    private func stopLockScreenArtwork() {
+        lockScreenArtworkStopped = true
+        lockScreenArtworkTask?.cancel()
+        lockScreenArtworkTask = nil
+    }
+
+    @available(iOS 26.0, *)
+    private func cancelLockScreenArtworkRequest() {
+        lockScreenArtworkTask?.cancel()
+        lockScreenArtworkTask = nil
+        motionArtworkTask?.cancel()
+        motionArtworkTask = nil
+        publishedMotionTrackKey = nil
+        pendingSquareArtwork = nil
+        pendingSquareTrackKey = nil
+        lockScreenArtworkRequest?.cancel()
+        lockScreenArtworkRequest = nil
+        lockScreenArtworkRequestID = nil
+    }
+
+    @available(iOS 26.0, *)
+    private func removeLockScreenArtwork() {
+        lockScreenArtworkTask?.cancel()
+        lockScreenArtworkTask = nil
+        motionArtworkTask?.cancel()
+        motionArtworkTask = nil
+        publishedMotionTrackKey = nil
+        pendingSquareArtwork = nil
+        pendingSquareTrackKey = nil
+        lockScreenArtworkRequest?.cancel()
+        lockScreenArtworkRequest = nil
+        preparedLockScreenArtwork = nil
+        preparedLockScreenArtworkTrackKey = nil
+        Task { await LockScreenArtworkStore.shared.noteArtworkRemoved() }
+        info.removeValue(forKey: MPNowPlayingInfoProperty3x4AnimatedArtwork)
+        info.removeValue(forKey: MPNowPlayingInfoProperty1x1AnimatedArtwork)
+        lockScreenArtworkRequestID = nil
+        if baseTrackKey != nil {
+            publishNowPlayingInfo()
+        }
+    }
+
+    @available(iOS 26.0, *)
+    private func makeMotionLockScreenArtwork(
+        trackKey: String,
+        trackID: Int,
+        videoURL: URL,
+        previewImage: UIImage?,
+        fallbackImage: UIImage
+    ) -> MPMediaItemAnimatedArtwork {
+        let requestID = UUID()
+        lockScreenArtworkRequestID = requestID
+        Self.lockScreenArtworkLogger.notice("Publishing real motion Lock Screen artwork for song \(trackID, privacy: .public), request \(requestID, privacy: .public)")
+        let request = LockScreenArtworkRequest(id: requestID, motionVideoURL: videoURL)
+        let artwork = MPMediaItemAnimatedArtwork(
+            artworkID: LockScreenArtworkStore.motionIdentifier(videoURL: videoURL),
+            previewImageRequestHandler: { _ in
+                if let previewImage { return previewImage }
+                guard let preview = try? await LockScreenArtworkStore.shared.motionPreviewData(from: videoURL),
+                      let image = UIImage(data: preview) else {
+                    return fallbackImage
+                }
+                return image
+            },
+            videoAssetFileURLRequestHandler: { _ in await request.fileURL() }
+        )
+        lockScreenArtworkRequest = request
+        preparedLockScreenArtwork = artwork
+        preparedLockScreenArtworkTrackKey = trackKey
+        publishedMotionTrackKey = trackKey
+        return artwork
+    }
+
+    /// Upgrades the Lock Screen 3:4 artwork slot to the real Apple Music animated video cover
+    /// whenever one is cached or finishes downloading (#28), instead of leaving it frozen.
+    @available(iOS 26.0, *)
+    private func scheduleMotionLockScreenArtworkUpgrade(
+        for track: Track,
+        trackKey: String,
+        fallbackImage: UIImage?
+    ) {
+        let settings = SettingsManager.shared
+        guard settings.motionCoverEnabled,
+              settings.lockScreenFullScreenArtworkEnabled,
+              !settings.lowPowerMode,
+              !lockScreenArtworkStopped,
+              publishedMotionTrackKey != trackKey,
+              MPNowPlayingInfoCenter.supportedAnimatedArtworkKeys.contains(
+                MPNowPlayingInfoProperty3x4AnimatedArtwork
+              ) else { return }
+
+        motionArtworkTask?.cancel()
+        motionArtworkTask = Task { [weak self] in
+            let videoURL: URL?
+            if let cached = MotionCoverStore.shared.cached(for: track) {
+                videoURL = cached
+            } else {
+                videoURL = await MotionCoverStore.shared.video(for: track)
+            }
+            guard !Task.isCancelled,
+                  let self,
+                  let videoURL,
+                  self.baseTrackKey == trackKey,
+                  !self.lockScreenArtworkStopped,
+                  SettingsManager.shared.motionCoverEnabled,
+                  SettingsManager.shared.lockScreenFullScreenArtworkEnabled,
+                  !SettingsManager.shared.lowPowerMode else { return }
+
+            let previewData = try? await LockScreenArtworkStore.shared.motionPreviewData(from: videoURL)
+            guard !Task.isCancelled,
+                  self.baseTrackKey == trackKey,
+                  !self.lockScreenArtworkStopped else { return }
+
+            let fallback = fallbackImage ?? self.baseArtworkImage ?? (previewData.flatMap(UIImage.init(data:)))
+            guard let fallback else { return }
+            let preview = previewData.flatMap(UIImage.init(data:)) ?? fallback
+            self.mergePendingSquareArtwork(for: trackKey)
+            self.info[MPNowPlayingInfoProperty3x4AnimatedArtwork] = self.makeMotionLockScreenArtwork(
+                trackKey: trackKey,
+                trackID: track.id,
+                videoURL: videoURL,
+                previewImage: preview,
+                fallbackImage: fallback
+            )
+            self.publishNowPlayingInfo()
+            Task { await LockScreenArtworkStore.shared.noteMotionArtworkPublished(videoURL: videoURL) }
+        }
+    }
+
+    @available(iOS 26.0, *)
+    private func makeLockScreenArtwork(
+        trackKey: String,
+        trackID: Int,
+        data: Data,
+        useFaceFraming: Bool,
+        previewImage: UIImage?,
+        fallbackImage: UIImage
+    ) -> MPMediaItemAnimatedArtwork {
+        let requestID = UUID()
+        lockScreenArtworkRequestID = requestID
+        Self.lockScreenArtworkLogger.notice("Publishing Lock Screen fullscreen artwork for song \(trackID, privacy: .public), request \(requestID, privacy: .public)")
+        let request = LockScreenArtworkRequest(id: requestID, data: data, useFaceFraming: useFaceFraming)
+        let artwork = MPMediaItemAnimatedArtwork(
+            artworkID: LockScreenArtworkStore.identifier(data: data, useFaceFraming: useFaceFraming),
+            previewImageRequestHandler: { _ in
+                if let previewImage { return previewImage }
+                guard let preview = try? await LockScreenArtworkStore.shared.previewData(from: data, useFaceFraming: useFaceFraming),
+                      let image = UIImage(data: preview) else {
+                    return fallbackImage
+                }
+                return image
+            },
+            videoAssetFileURLRequestHandler: { _ in await request.fileURL() }
+        )
+        lockScreenArtworkRequest = request
+        preparedLockScreenArtwork = artwork
+        preparedLockScreenArtworkTrackKey = trackKey
+        return artwork
+    }
+
+    @available(iOS 26.0, *)
+    @discardableResult
+    private func prepareLockScreenArtwork(fallbackImage: UIImage? = nil) -> Bool {
+        let settings = SettingsManager.shared
+        guard settings.lockScreenFullScreenArtworkEnabled,
+              !settings.lowPowerMode,
+              !lockScreenArtworkStopped,
+              MPNowPlayingInfoCenter.supportedAnimatedArtworkKeys.contains(
+                MPNowPlayingInfoProperty3x4AnimatedArtwork
+              ),
+              let track = representedTrack,
+              let trackKey = baseTrackKey,
+              let data = artworkData,
+              let fallbackImage = fallbackImage ?? UIImage(data: data) else { return false }
+        let useFaceFraming = settings.lockScreenFaceFramingEnabled
+        if let picUrl = track.album.picUrl,
+           let cached = prewarmedArtwork[picUrl],
+           cached.useFaceFraming == useFaceFraming {
+            publishLockScreenArtwork(
+                track: track,
+                trackKey: trackKey,
+                data: data,
+                useFaceFraming: useFaceFraming,
+                previewImage: cached.preview,
+                fallbackImage: fallbackImage
+            )
+            return true
+        }
+        let requestID = UUID()
+        lockScreenArtworkRequestID = requestID
+        lockScreenArtworkTask?.cancel()
+        lockScreenArtworkTask = Task { [weak self] in
+            do {
+                let previewData = try await LockScreenArtworkStore.shared.previewData(
+                    from: data,
+                    useFaceFraming: useFaceFraming
+                )
+                try Task.checkCancellation()
+                guard let self,
+                      self.lockScreenArtworkRequestID == requestID,
+                      self.baseTrackKey == trackKey,
+                      SettingsManager.shared.lockScreenFullScreenArtworkEnabled,
+                      !SettingsManager.shared.lowPowerMode,
+                      !self.lockScreenArtworkStopped else { return }
+                guard let preview = UIImage(data: previewData) else {
+                    self.mergePendingSquareArtwork(for: trackKey)
+                    self.removeLockScreenArtwork()
+                    self.maybePrewarmNextLockScreenArtwork()
+                    return
+                }
+                self.publishLockScreenArtwork(
+                    track: track,
+                    trackKey: trackKey,
+                    data: data,
+                    useFaceFraming: useFaceFraming,
+                    previewImage: preview,
+                    fallbackImage: fallbackImage
+                )
+            } catch is CancellationError {
+                // Superseded by track change or toggle-off.
+            } catch {
+                Self.lockScreenArtworkLogger.error("Failed to prepare Lock Screen artwork: \(error.localizedDescription, privacy: .public)")
+                guard let self, self.lockScreenArtworkRequestID == requestID else { return }
+                self.mergePendingSquareArtwork(for: trackKey)
+                self.removeLockScreenArtwork()
+                self.maybePrewarmNextLockScreenArtwork()
+            }
+        }
+        return true
+    }
+
+    @available(iOS 26.0, *)
+    private func mergePendingSquareArtwork(for trackKey: String) {
+        if pendingSquareTrackKey == trackKey, let pendingSquareArtwork {
+            info[MPMediaItemPropertyArtwork] = pendingSquareArtwork
+        }
+        pendingSquareArtwork = nil
+        pendingSquareTrackKey = nil
+    }
+
+    @available(iOS 26.0, *)
+    private func publishLockScreenArtwork(
+        track: Track,
+        trackKey: String,
+        data: Data,
+        useFaceFraming: Bool,
+        previewImage: UIImage,
+        fallbackImage: UIImage
+    ) {
+        let settings = SettingsManager.shared
+        // If a real Apple Music motion cover is already cached locally, publish it immediately
+        // instead of overwriting the Lock Screen with a frozen 2-frame still (#28).
+        if Self.resolvedLockScreenArtworkSource(
+            hasMotionVideo: MotionCoverStore.shared.cached(for: track) != nil,
+            motionCoverEnabled: settings.motionCoverEnabled,
+            lockScreenFullScreenEnabled: settings.lockScreenFullScreenArtworkEnabled,
+            lowPowerMode: settings.lowPowerMode
+        ) == .motionVideo, let motionURL = MotionCoverStore.shared.cached(for: track) {
+            mergePendingSquareArtwork(for: trackKey)
+            info[MPNowPlayingInfoProperty3x4AnimatedArtwork] = makeMotionLockScreenArtwork(
+                trackKey: trackKey,
+                trackID: track.id,
+                videoURL: motionURL,
+                previewImage: previewImage,
+                fallbackImage: fallbackImage
+            )
+            publishNowPlayingInfo()
+            Task { await LockScreenArtworkStore.shared.noteMotionArtworkPublished(videoURL: motionURL) }
+            lockScreenArtworkTask = nil
+            maybePrewarmNextLockScreenArtwork()
+            return
+        }
+
+        mergePendingSquareArtwork(for: trackKey)
+        info[MPNowPlayingInfoProperty3x4AnimatedArtwork] = makeLockScreenArtwork(
+            trackKey: trackKey,
+            trackID: track.id,
+            data: data,
+            useFaceFraming: useFaceFraming,
+            previewImage: previewImage,
+            fallbackImage: fallbackImage
+        )
+        publishNowPlayingInfo()
+        Task { await LockScreenArtworkStore.shared.noteArtworkPublished(data: data, useFaceFraming: useFaceFraming) }
+        lockScreenArtworkTask = nil
+        scheduleMotionLockScreenArtworkUpgrade(for: track, trackKey: trackKey, fallbackImage: fallbackImage)
+        maybePrewarmNextLockScreenArtwork()
+    }
+
+    @available(iOS 26.0, *)
+    private func maybePrewarmNextLockScreenArtwork() {
+        let settings = SettingsManager.shared
+        guard settings.lockScreenFullScreenArtworkEnabled,
+              !settings.lowPowerMode,
+              !lockScreenArtworkStopped,
+              lockScreenArtworkTask == nil,
+              let next = player?.upcomingTracks.first,
+              next.id != representedTrack?.id else { return }
+        let network = DownloadManager.shared.network
+        guard network.isKnown, network.connected, !network.expensive, !network.constrained else { return }
+        let useFaceFraming = settings.lockScreenFaceFramingEnabled
+        prewarmTask?.cancel()
+        prewarmTask = Task(priority: .utility) { [weak self] in
+            await self?.prewarmLockScreenArtwork(for: next, useFaceFraming: useFaceFraming)
+        }
+    }
+
+    @available(iOS 26.0, *)
+    private func prewarmLockScreenArtwork(for track: Track, useFaceFraming: Bool) async {
+        guard let picUrl = track.album.picUrl else { return }
+        if let existing = prewarmedArtwork[picUrl], existing.useFaceFraming == useFaceFraming { return }
+        let isNeteaseCover = URLComponents(string: picUrl)?.host?.lowercased()
+            .hasSuffix(".music.126.net") == true
+        guard let requestURL = isNeteaseCover
+            ? picUrl.resizedImageURL(2048) : picUrl.resizedImageURL(1024) else { return }
+        do {
+            try await Task.sleep(for: .seconds(3))
+            var request = URLRequest(url: requestURL)
+            request.cachePolicy = .returnCacheDataElseLoad
+            let (data, _) = try await URLSession.shared.data(for: request)
+            try Task.checkCancellation()
+            let previewData = try await LockScreenArtworkStore.shared.previewData(
+                from: data,
+                useFaceFraming: useFaceFraming
+            )
+            try Task.checkCancellation()
+            _ = try await LockScreenArtworkStore.shared.prepare(
+                data: data,
+                useFaceFraming: useFaceFraming,
+                requestID: UUID(),
+                onScreen: false
+            )
+            try Task.checkCancellation()
+            guard let preview = UIImage(data: previewData) else { return }
+            prewarmedArtwork[picUrl] = (data: data, preview: preview, useFaceFraming: useFaceFraming)
+            prewarmedArtworkOrder.removeAll { $0 == picUrl }
+            prewarmedArtworkOrder.append(picUrl)
+            while prewarmedArtworkOrder.count > 2 {
+                prewarmedArtwork.removeValue(forKey: prewarmedArtworkOrder.removeFirst())
+            }
+        } catch is CancellationError {
+            // Superseded by track change.
+        } catch {
+            Self.lockScreenArtworkLogger.error("Failed to pre-warm Lock Screen artwork for song \(track.id, privacy: .public): \(String(describing: error), privacy: .public)")
         }
     }
     #endif

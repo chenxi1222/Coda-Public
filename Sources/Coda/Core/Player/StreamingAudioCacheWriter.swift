@@ -20,7 +20,7 @@ final class StreamingAudioCacheWriter {
                      onProgress: (@MainActor @Sendable (Double) -> Void)? = nil,
                      onCompleted: (@MainActor @Sendable () -> Void)? = nil) async -> StreamingAudioCacheWriter? {
         let cache = AudioCache.shared
-        let limit = await SettingsManager.shared.effectiveAudioCacheSizeMB()
+        let limit = await SettingsManager.shared.effectiveSingleAudioFileLimitMB()
         guard SettingsManager.shared.enableAudioCache, limit > 0 else { return nil }
         do {
             // The response MIME type supplies an extension for opaque CDN URLs.

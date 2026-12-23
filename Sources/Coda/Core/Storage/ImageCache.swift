@@ -384,6 +384,65 @@ actor ImageCache {
         return CacheUsage(bytes: bytes)
     }
 
+    /// Returns cached disk usage in O(1) when already loaded, or scans `directory`
+    /// once without evicting.
+    func fastDiskBytes() throws -> Int64 {
+        if let diskBytes { return max(0, diskBytes) }
+        try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+        let resourceKeys: [URLResourceKey] = [
+            .totalFileAllocatedSizeKey, .fileAllocatedSizeKey, .fileSizeKey, .isRegularFileKey,
+        ]
+        let files = try FileManager.default.contentsOfDirectory(at: directory, includingPropertiesForKeys: resourceKeys)
+        var keys = Set<String>(minimumCapacity: files.count)
+        var total: Int64 = 0
+        for file in files {
+            let values = try file.resourceValues(forKeys: Set(resourceKeys))
+            guard values.isRegularFile == true else { continue }
+            keys.insert(file.lastPathComponent)
+            total += Int64(max(0, values.totalFileAllocatedSize ?? values.fileAllocatedSize ?? values.fileSize ?? 0))
+        }
+        diskBytes = total
+        diskKeys.withLock { $0 = keys }
+        return total
+    }
+
+    /// Evicts least-recently-used disk images until at least `targetReclaimBytes`
+    /// have been freed (or the disk cache is empty). Returns actual bytes freed.
+    /// Downloaded song artwork stored in `OfflineMetadataStore` is untouched.
+    func reclaimDiskBytes(_ targetReclaimBytes: Int64) throws -> Int64 {
+        guard targetReclaimBytes > 0 else { return 0 }
+        try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
+        let resourceKeys: [URLResourceKey] = [
+            .totalFileAllocatedSizeKey, .fileAllocatedSizeKey, .fileSizeKey,
+            .contentAccessDateKey, .contentModificationDateKey, .isRegularFileKey,
+        ]
+        let files = try FileManager.default.contentsOfDirectory(at: directory, includingPropertiesForKeys: resourceKeys)
+        let entries = try files.compactMap { url -> (url: URL, size: Int64, accessedAt: Date)? in
+            let values = try url.resourceValues(forKeys: Set(resourceKeys))
+            guard values.isRegularFile == true else { return nil }
+            let size = Int64(max(0, values.totalFileAllocatedSize ?? values.fileAllocatedSize ?? values.fileSize ?? 0))
+            let accessed = values.contentAccessDate ?? values.contentModificationDate ?? .distantPast
+            return (url, size, accessed)
+        }
+        var keys = Set<String>(minimumCapacity: entries.count)
+        for item in entries { keys.insert(item.url.lastPathComponent) }
+        var remainingTotal = entries.reduce(Int64(0)) { $0 + $1.size }
+        var reclaimed: Int64 = 0
+        for item in entries.sorted(by: { $0.accessedAt < $1.accessedAt }) where reclaimed < targetReclaimBytes {
+            do {
+                try FileManager.default.removeItem(at: item.url)
+                keys.remove(item.url.lastPathComponent)
+                remainingTotal = max(0, remainingTotal - item.size)
+                reclaimed += item.size
+            } catch {
+                continue
+            }
+        }
+        diskBytes = remainingTotal
+        diskKeys.withLock { $0 = keys }
+        return reclaimed
+    }
+
     /// Existing views may finish loading their image, but requests started
     /// before the clear cannot refill either disk or memory caches afterwards.
     func clear() throws {

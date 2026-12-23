@@ -10,7 +10,7 @@
     <!-- Song recognition: microphone listening, and picking a screen
          recording from Photos to identify. -->
     <key>NSMicrophoneUsageDescription</key>
-    <string>用于听歌识曲。</string>
+    <string>用于听歌识曲、K 歌录音、实时耳返与音准检测。</string>
     <key>NSPhotoLibraryUsageDescription</key>
     <string>用于选择录屏视频进行听歌识曲。</string>
     <!-- An empty UILaunchScreen opts the app into native full-screen rendering

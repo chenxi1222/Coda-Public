@@ -8,6 +8,7 @@ enum SettingsPage: Hashable {
     /// Enhanced-feature sub-pages reached from the general page.
     case chorus
     case roaming
+    case libraryPlaylists
     case audioStudio
     case playerActionBar
     case bluetoothDriving
@@ -92,6 +93,7 @@ struct SettingsPageView: View {
         case .general: GeneralSettingsPage()
         case .chorus: ChorusSettingsPage()
         case .roaming: RoamingSettingsPage()
+        case .libraryPlaylists: LibraryPlaylistsSettingsPage()
         case .audioStudio: AudioStudioSettingsPage()
         case .playerActionBar: PlayerActionBarSettingsPage()
         case .bluetoothDriving: BluetoothDrivingSettingsPage()
@@ -227,6 +229,9 @@ private struct GeneralSettingsPage: View {
             SettingsPageLink(page: .roaming, title: "跨平台聚合漫游") {
                 Text(settings.aggregateRoamingEnabled ? "已开启" : "已关闭")
             }
+            SettingsPageLink(page: .libraryPlaylists, title: "歌单、曲库与首页") {
+                Text(settings.mergedCollectionEnabled ? "聚合收藏已开启" : "已关闭")
+            }
             AudioStudioSettingsLink()
             SettingsPageLink(page: .playerActionBar, title: "播放页功能栏自定义") {
                 Text("已选 \(settings.playerActionBarItems.count) 项")
@@ -250,6 +255,24 @@ private struct GeneralSettingsPage: View {
                         .foregroundStyle(.secondary)
                 }
             }
+            #if os(iOS)
+            Toggle(isOn: $settings.autoSkipUnplayableInBackground) {
+                VStack(alignment: .leading, spacing: Theme.Spacing.tight) {
+                    Text("后台自动跳过无法播放的歌曲")
+                    Text("锁屏或切到后台时遇到无法播放的歌曲自动切下一首（连续多首失败才暂停）；关闭后后台遇到无法播放即暂停")
+                        .font(Theme.Typography.caption)
+                        .foregroundStyle(.secondary)
+                }
+            }
+            Toggle(isOn: $settings.backgroundTransitionKeepAlive) {
+                VStack(alignment: .leading, spacing: Theme.Spacing.tight) {
+                    Text("切歌过渡后台保活")
+                    Text("锁屏切歌、卡顿换源与远程命令期间用后台任务加静音桥保活，避免下一首还没开始就被系统挂起")
+                        .font(Theme.Typography.caption)
+                        .foregroundStyle(.secondary)
+                }
+            }
+            #endif
             Toggle(isOn: $settings.autoPlayOnLaunchEnabled) {
                 VStack(alignment: .leading, spacing: Theme.Spacing.tight) {
                     Text("打开应用自动继续播放")
@@ -279,6 +302,7 @@ private struct GeneralSettingsPage: View {
                 Text("在屏幕上悬浮显示当前歌词，可拖动调整位置")
             }
             Section {
+                Toggle("点喜欢默认收藏到歌曲所属平台", isOn: $settings.directLikeToTrackPlatform)
                 Toggle("点喜欢同步收藏到所有已登录平台", isOn: $settings.syncLikeToAllSignedInPlatforms)
             } footer: {
                 Text("默认关闭；开启后每次点击红心会在后台自动尝试同步收藏到其他已登录的音乐平台（未登录平台静默跳过）")
@@ -299,9 +323,13 @@ private struct GeneralSettingsPage: View {
                 if UIDevice.current.userInterfaceIdiom == .phone {
                     toggle("摇一摇切换横竖屏", detail: "开启系统竖排方向锁定时也可切换", isOn: $settings.shakeToRotate)
                 }
+                toggle("点喜欢默认收藏到歌曲所属平台", detail: "点击红心直接收藏到该歌曲所属平台，长按可选择任意歌单；关闭后点击红心改为选择歌单", isOn: $settings.directLikeToTrackPlatform)
                 toggle("点喜欢同步收藏到所有已登录平台", detail: "默认关闭；开启后每次点击红心会在后台自动尝试同步收藏到其他已登录的音乐平台（未登录平台静默跳过）", isOn: $settings.syncLikeToAllSignedInPlatforms)
             }
             if settings.enhancedFeaturesEnabled {
+                if UIDevice.current.userInterfaceIdiom == .phone {
+                    bottomBarSection
+                }
                 coverTransitionSection
                 enhancedFeatureLinks
             }
@@ -329,6 +357,26 @@ private struct GeneralSettingsPage: View {
     }
 
     #if os(iOS)
+    /// 底部导航栏：固定 Apple Music 滚动收缩三段对称底栏，默认即是，
+    /// 无开启开关；附属的搜索标签/实时歌词开关保留。
+    /// 仅 iPhone + 增强模式时显示。
+    private var bottomBarSection: some View {
+        Section {
+            toggle(
+                "底栏显示独立「搜索」标签",
+                detail: "默认关闭仅显示「推荐 / 探索」避免重复；开启后底栏胶囊内恢复三标签",
+                isOn: $settings.appleMusicBarShowSearchTab
+            )
+            toggle(
+                "底栏播控实时显示同步歌词",
+                detail: "默认关闭；开启后在底栏迷你播放条中实时显示当前同步歌词",
+                isOn: $settings.appleMusicBarLiveLyricsEnabled
+            )
+        } header: {
+            Text("底部导航栏")
+        }
+    }
+
     /// 切歌封面水波纹过渡：默认开启，只留一个开关（关 = 普通过渡）。
     /// No sheet is presented from this section.
     private var coverTransitionSection: some View {
@@ -406,6 +454,8 @@ private final class GeneralSettingsPresentation: ObservableObject {
     enum Sheet: String, Identifiable {
         case roamingConfig
         case audioStudio
+        case stemModels
+        case karaokeRecordings
         case quickHub
 
         var id: String { rawValue }
@@ -426,6 +476,31 @@ private struct GeneralSettingsPresenter: ViewModifier {
                     AggregateRoamingConfigSheet().environmentObject(player)
                 case .audioStudio:
                     AudioStudioSheet().environmentObject(player)
+                case .stemModels:
+                    NavigationStack {
+                        StemModelsManagementPage()
+                            .toolbar {
+                                ToolbarItem(placement: .confirmationAction) {
+                                    Button("完成") { presentation.activeSheet = nil }
+                                }
+                            }
+                    }
+                    #if os(macOS)
+                    .frame(minWidth: 520, minHeight: 460)
+                    #endif
+                case .karaokeRecordings:
+                    NavigationStack {
+                        KaraokeRecordingsListView()
+                            .environmentObject(player)
+                            .toolbar {
+                                ToolbarItem(placement: .confirmationAction) {
+                                    Button("完成") { presentation.activeSheet = nil }
+                                }
+                            }
+                    }
+                    #if os(macOS)
+                    .frame(minWidth: 520, minHeight: 460)
+                    #endif
                 case .quickHub:
                     StudioQuickHubSheet().environmentObject(player)
                 }
@@ -584,9 +659,11 @@ private struct AggregateRoamingSettingsSection: View {
     }
 }
 
-/// 专业音效与升降调设置（移植自增强版，文案与摘要一致；AI 分轨 / K 歌属后续批次）。
+/// 专业音效、AI 分轨与 K 歌设置（移植自增强版）。
 private struct AudioStudioSettingsSection: View {
     @ObservedObject private var studio = AudioStudioManager.shared
+    @ObservedObject private var stemModels = StemModelManager.shared
+    @ObservedObject private var recordings = KaraokeRecordingStore.shared
     @ObservedObject var presentation: GeneralSettingsPresentation
 
     var body: some View {
@@ -636,8 +713,44 @@ private struct AudioStudioSettingsSection: View {
                 .contentShape(Rectangle())
             }
             .buttonStyle(.plain)
+
+            Button {
+                presentation.activeSheet = .stemModels
+            } label: {
+                HStack {
+                    Label("本地 AI 分轨模型（可选）", systemImage: "cpu")
+                        .foregroundStyle(.primary)
+                    Spacer()
+                    Text(stemModels.activeInstalledModel != nil ? "已就绪" : "未下载")
+                        .font(Theme.Typography.caption)
+                        .foregroundStyle(stemModels.activeInstalledModel != nil ? .green : .secondary)
+                    Image(systemName: "chevron.right")
+                        .font(.caption.weight(.semibold))
+                        .foregroundStyle(.tertiary)
+                }
+                .contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
+
+            Button {
+                presentation.activeSheet = .karaokeRecordings
+            } label: {
+                HStack {
+                    Label("K 歌录音作品管理", systemImage: "mic.fill")
+                        .foregroundStyle(.primary)
+                    Spacer()
+                    Text("\(recordings.recordings.count) 首")
+                        .font(Theme.Typography.caption)
+                        .foregroundStyle(.secondary)
+                    Image(systemName: "chevron.right")
+                        .font(.caption.weight(.semibold))
+                        .foregroundStyle(.tertiary)
+                }
+                .contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
         } header: {
-            Label("专业音效与升降调", systemImage: "slider.vertical.3")
+            Label("专业音效、AI 分轨与 K 歌", systemImage: "slider.vertical.3")
         } footer: {
             Text("38 套音效预设与 10 段均衡器、空间声场、环境混响、设备声学优化，以及升降调、变速与 A-B 段落循环，均在「音效均衡器与专业调节」中设置。")
         }
@@ -646,10 +759,12 @@ private struct AudioStudioSettingsSection: View {
 
 private struct AudioStudioSettingsLink: View {
     @ObservedObject private var studio = AudioStudioManager.shared
+    @ObservedObject private var stemModels = StemModelManager.shared
+    @EnvironmentObject private var settings: SettingsManager
 
     var body: some View {
-        SettingsPageLink(page: .audioStudio, title: "专业音效与升降调") {
-            Text(studio.fxEnabled ? "已开启" : "原声直通")
+        SettingsPageLink(page: .audioStudio, title: "专业音效、AI 分轨与 K 歌") {
+            Text(settings.lowPowerMode ? "省电暂挂" : (studio.fxEnabled ? "已开启" : (stemModels.aiStemsEnabled ? "AI 分轨就绪" : "原声直通")))
         }
     }
 }
@@ -877,6 +992,55 @@ private struct ExperimentalFeaturesSettingsSection: View {
                        detail: "开启后蜂窝网络或低数据模式下不再下载新的动态封面，只播放已缓存的；Wi-Fi 下照常加载",
                        isOn: $settings.motionCoverDataSaverEnabled)
             }
+            if settings.motionCoverEnabled {
+                DetailedToggleRow("专辑与歌手详情页动态头图",
+                       detail: "在专辑页与歌手页顶部全幅封面自动播放动态视频封面，滚出屏幕或切入播放页时自动暂停",
+                       isOn: $settings.detailMotionCoversEnabled)
+            }
+            DetailedToggleRow("锁屏全屏封面（3:4 人脸构图）",
+                   detail: "iOS 26+ 锁屏界面铺满全屏专辑封面；静态封面自动按 3:4 人脸/主体智能构图生成高清全屏锁屏封面并预热下一首，有动态封面时优先播放动态视频",
+                   isOn: $settings.lockScreenFullScreenArtworkEnabled)
+            if settings.lockScreenFullScreenArtworkEnabled {
+                DetailedToggleRow("Vision 人脸/主体智能构图",
+                       detail: "自动识别专辑封面中的人物面部或视觉主体，避免锁屏竖版裁剪切到人脸",
+                       isOn: $settings.lockScreenFaceFramingEnabled)
+            }
+            DetailedToggleRow("长按灵动岛下拉播控",
+                   detail: "长按顶部灵动岛区域展开悬浮播控卡片（封面、实时歌词、进度与切歌），上滑或点空白收起",
+                   isOn: $settings.dynamicIslandPullDownEnabled)
+            DetailedToggleRow("对唱 / 副歌自动右对齐",
+                   detail: "解析到男女对唱或多声部标注时，自动将第二演唱者歌词靠右排列（Apple Music 风格）",
+                   isOn: $settings.duetLyricsRightAligned)
+            DetailedToggleRow("歌词页点小封面切回大封面",
+                   detail: "在播放页查看歌词时点击左上角小封面直接切回大封面视图；关闭后点小封面跳转专辑详情页",
+                   isOn: $settings.lyricsTapMiniCoverReturnsToCover)
+            DetailedToggleRow("iPhone 歌单列表精简副标题",
+                   detail: "竖屏窄屏下歌曲副标题仅显示歌手名；关闭后同时显示「歌手 - 专辑」",
+                   isOn: $settings.compactIPhoneTrackSubtitle)
+            DetailedToggleRow("锁定歌词页底部播控栏（上滑不隐藏）",
+                   detail: "默认关闭；开启后无论上下滑动歌词还是静置等待，底部进度条和播放控制栏都始终固定显示",
+                   isOn: $settings.lockPortraitLyricsControls)
+            if !settings.lockPortraitLyricsControls {
+                Picker("歌词播放页自动全屏时间", selection: $settings.lyricsAutoFullscreenSeconds) {
+                    ForEach(SettingsManager.lyricsAutoFullscreenOptions, id: \.self) { sec in
+                        Text(SettingsManager.lyricsAutoFullscreenLabel(sec)).tag(sec)
+                    }
+                }
+            }
+            DetailedToggleRow("播放页显示应用内音量条",
+                   detail: "在播放页显示带加减按钮与百分比的音量条；关闭后隐藏音量条",
+                   isOn: $settings.showInAppVolumeControl)
+            if settings.showInAppVolumeControl {
+                DetailedToggleRow("物理音量键显示系统音量条",
+                       detail: "默认开启：音量条为应用内滑杆，按物理音量键时显示系统原生音量 HUD；关闭后改用系统音量滑杆（带加减按钮），物理键不再弹系统 HUD",
+                       isOn: $settings.preferSystemVolumeHUD)
+            }
+            DetailedToggleRow("记录听歌统计",
+                   detail: "记录听歌时长生成听歌报告；关闭后暂停新增记录（省电），已有报告仍可浏览",
+                   isOn: $settings.listeningStatsEnabled)
+            DetailedToggleRow("接收开发者远程公告",
+                   detail: "启动时检查开发者公告（节日提示与重要通知），同一公告只显示一次",
+                   isOn: $settings.remoteAnnouncementsEnabled)
             DetailedToggleRow("写入标签与封面",
                    detail: "下载完成时把歌名、歌手、专辑与封面写入音频文件标签",
                    isOn: $settings.embedAudioMetadataOnDownload)
@@ -936,13 +1100,100 @@ private struct RoamingSettingsPage: View {
     }
 }
 
+/// 歌单/曲库/首页（mihua17 v1.5.1）：离线自建本地歌单、跨平台聚合收藏、
+/// 最近播放货架、隐藏首页歌单与电台、精选卡紧凑模式与排序、首页快照秒开。
+private struct LibraryPlaylistsSettingsPage: View {
+    @EnvironmentObject private var settings: SettingsManager
+    @EnvironmentObject private var player: PlayerService
+    @ObservedObject private var localPlaylists = LocalPlaylistStore.shared
+    @State private var showLocalManager = false
+
+    var body: some View {
+        SettingsPageForm {
+            Section {
+                toggle("显示离线自建本地歌单",
+                       detail: "不依赖平台账号把各平台在线/已下载歌曲自由拼成自建歌单；关闭后音乐库保持清爽隐藏",
+                       isOn: $settings.localPlaylistsEnabled)
+                if settings.localPlaylistsEnabled {
+                    Button {
+                        showLocalManager = true
+                    } label: {
+                        HStack {
+                            Label("管理离线自建歌单", systemImage: "folder.badge.plus")
+                                .foregroundStyle(.primary)
+                            Spacer()
+                            Text("\(localPlaylists.playlists.count) 个")
+                                .font(Theme.Typography.caption)
+                                .foregroundStyle(.secondary)
+                            Image(systemName: "chevron.right")
+                                .font(.caption.weight(.semibold))
+                                .foregroundStyle(.tertiary)
+                        }
+                        .contentShape(Rectangle())
+                    }
+                    .buttonStyle(.plain)
+                }
+            } header: {
+                Text("本地歌单")
+            }
+
+            MergedCollectionSettingsSections(includeChorusSection: false)
+
+            Section("界面显示与列表排版") {
+                toggle("隐藏首页推荐歌单与电台",
+                       detail: "默认关闭；开启后首页隐藏推荐歌单和电台横栏，仅保留核心歌曲推荐与专属卡片",
+                       isOn: $settings.hideHomePlaylistsAndRadios)
+                toggle("音乐库显示「最近播放」歌单/专辑栏",
+                       detail: "默认关闭，保持音乐库页面干爽；开启后在歌单上方展示最近听过的歌单与专辑卡片",
+                       isOn: $settings.showRecentCollectionsSection)
+                toggle("专属精选推荐小方块模式",
+                       detail: "将首页推荐大卡片改为紧凑小方块网格一目了然；开启或关闭状态下均支持长按卡片拖动排序",
+                       isOn: $settings.compactFeaturedCards)
+                if !settings.featuredCardOrder.isEmpty {
+                    Button("恢复专属精选推荐默认排序") {
+                        settings.resetFeaturedCardOrder()
+                        ToastCenter.shared.show("已恢复专属精选推荐默认排序")
+                    }
+                }
+                toggle("首页本地秒开缓存",
+                       detail: "将首页推荐模块缓存到本地，退出重进软件瞬间呈现内容不再白屏等待，同时后台静默刷新最新推荐",
+                       isOn: $settings.homeSnapshotCacheEnabled)
+                Button {
+                    HomeSnapshotCache.clearAll()
+                    ToastCenter.shared.show("已清空首页本地快照缓存")
+                } label: {
+                    Label("清空首页快照缓存", systemImage: "trash")
+                        .foregroundStyle(.secondary)
+                }
+            }
+        }
+        .sheet(isPresented: $showLocalManager) {
+            LocalPlaylistsManagerSheet().environmentObject(player)
+        }
+        .settingsPageTitle("歌单、曲库与首页")
+    }
+
+    private func toggle(_ title: LocalizedStringKey, detail: LocalizedStringKey, isOn: Binding<Bool>) -> some View {
+        Toggle(isOn: isOn) {
+            VStack(alignment: .leading, spacing: Theme.Spacing.tight) {
+                Text(title)
+                Text(detail)
+                    .font(Theme.Typography.caption)
+                    .foregroundStyle(.secondary)
+            }
+        }
+        .accessibilityLabel(title)
+        .accessibilityHint(detail)
+    }
+}
+
 private struct AudioStudioSettingsPage: View {
     @StateObject private var presentation = GeneralSettingsPresentation()
 
     var body: some View {
         SettingsPageForm { AudioStudioSettingsSection(presentation: presentation) }
             .modifier(GeneralSettingsPresenter(presentation: presentation))
-            .settingsPageTitle("专业音效与升降调")
+            .settingsPageTitle("专业音效、AI 分轨与 K 歌")
     }
 }
 
@@ -973,6 +1224,14 @@ private struct CustomSourcesSettingsPage: View {
                                     .foregroundStyle(.secondary)
                             }
                         }
+                        Toggle(isOn: $settings.preferOriginPlatformSource) {
+                            VStack(alignment: .leading, spacing: Theme.Spacing.tight) {
+                                Text("优先使用歌曲所属原平台音源")
+                                Text("开启后先请求歌曲原属平台的官方高清流，满足期望音质则直接秒播、不额外消耗自定义源额度；不满足时再并发竞速其他平台与自定义源")
+                                    .font(Theme.Typography.caption)
+                                    .foregroundStyle(.secondary)
+                            }
+                        }
                         if trackSourcePrefs.count > 0 {
                             Button(role: .destructive) {
                                 trackSourcePrefs.clearAll()
@@ -984,6 +1243,7 @@ private struct CustomSourcesSettingsPage: View {
                     }
                 }
                 CustomSourcesSection(presentation: presentation)
+                SourceRepositorySection()
             }
                 .filePickerHost(fileImporter)
         }

@@ -97,18 +97,24 @@ struct NowPlayingView: View {
     /// modifiers on the same view compete and flash open then close.
     private enum ActionBarSheet: Identifiable {
         case audioStudio
+        case accompaniment
+        case karaoke
         case sleepTimer
         case similarSongs(Track)
 
         var id: String {
             switch self {
             case .audioStudio: return "audioStudio"
+            case .accompaniment: return "accompaniment"
+            case .karaoke: return "karaoke"
             case .sleepTimer: return "sleepTimer"
             case .similarSongs(let track): return "similar-\(track.id)"
             }
         }
     }
     @State private var activeActionSheet: ActionBarSheet?
+    @State private var aiStemsPillOffset: CGSize = .zero
+    @State private var aiStemsPillDragDelta: CGSize = .zero
     @State private var manualDrivingMode = false
     /// Connection session the user manually exited Driving Mode from; auto
     /// entry stays suppressed for that whole connection (no focus stealing
@@ -173,6 +179,11 @@ struct NowPlayingView: View {
                     regularLayout(size: geo.size)
                 }
                 #endif
+                }
+                // Draggable floating AI Stems accompaniment pill (gated by Settings).
+                if settings.enhancedFeaturesEnabled && settings.aiStemsEnabled && settings.aiStemsFloatingButtonEnabled
+                    && !isDrivingModeActive {
+                    aiStemsFloatingPill
                 }
             }
             // Pin to the screen width so an intrinsically-wide child can never
@@ -281,6 +292,15 @@ struct NowPlayingView: View {
                 AudioStudioSheet(initialTab: .effects)
                     .environmentObject(player)
                     .preferredColorScheme(.dark)
+            case .accompaniment:
+                AudioStudioSheet(initialTab: .accompaniment)
+                    .environmentObject(player)
+                    .preferredColorScheme(.dark)
+            case .karaoke:
+                if let track = player.currentTrack {
+                    KaraokeStudioView(track: track)
+                        .environmentObject(player)
+                }
             case .sleepTimer:
                 CustomSleepTimerSheet(player: player)
             case .similarSongs(let track):
@@ -309,6 +329,44 @@ struct NowPlayingView: View {
             close()
         }
         #endif
+    }
+
+    private var aiStemsFloatingPill: some View {
+        Button {
+            activeActionSheet = .accompaniment
+        } label: {
+            HStack(spacing: 5) {
+                Image(systemName: StemMixerPlayer.shared.isLoaded ? "waveform.circle.fill" : "music.mic")
+                    .font(.system(size: 13, weight: .bold))
+                Text(StemMixerPlayer.shared.isLoaded ? "双轨伴奏" : "AI 伴奏")
+                    .font(.caption.weight(.semibold))
+            }
+            .foregroundStyle(.white)
+            .padding(.horizontal, 12)
+            .padding(.vertical, 8)
+            .background(
+                (StemMixerPlayer.shared.isLoaded ? Theme.accent : Color.black.opacity(0.62)),
+                in: Capsule()
+            )
+            .overlay(Capsule().stroke(.white.opacity(0.26), lineWidth: 0.8))
+            .shadow(color: .black.opacity(0.32), radius: 10, y: 4)
+        }
+        .buttonStyle(.plain)
+        .offset(
+            x: aiStemsPillOffset.width + aiStemsPillDragDelta.width,
+            y: aiStemsPillOffset.height + aiStemsPillDragDelta.height
+        )
+        .gesture(
+            DragGesture(minimumDistance: 6)
+                .onChanged { value in aiStemsPillDragDelta = value.translation }
+                .onEnded { value in
+                    aiStemsPillOffset.width += value.translation.width
+                    aiStemsPillOffset.height += value.translation.height
+                    aiStemsPillDragDelta = .zero
+                }
+        )
+        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .trailing)
+        .padding(.trailing, 14)
     }
 
     private var hasLyricsColumn: Bool {
@@ -648,6 +706,10 @@ struct NowPlayingView: View {
             .onChange(of: player.currentTrack?.id) { _ in restartPortraitControlsIdleTimer() }
             .onChange(of: player.isPlaying) { _ in registerPortraitControlsActivity() }
             .onChange(of: playerVoiceOverEnabled) { _ in registerPortraitControlsActivity() }
+            .onChange(of: settings.lyricsAutoFullscreenSeconds) { _ in registerPortraitControlsActivity() }
+            .onChange(of: settings.lockPortraitLyricsControls) { locked in
+                if locked { registerPortraitControlsActivity() }
+            }
             .onChange(of: qualityMenu.isPresented) { isOpen in
                 if isOpen {
                     portraitControlsActivityGeneration &+= 1
@@ -656,12 +718,19 @@ struct NowPlayingView: View {
                 }
             }
             .task(id: portraitControlsActivityGeneration) {
-                guard !showsArtwork, player.isPlaying, usesPortraitLyricsInterface, !portraitControlsCollapsed,
+                // Idle delay before the controls collapse into full-screen
+                // lyrics; 0 = never, and the lock switch pins them open.
+                let delaySeconds = settings.enhancedFeaturesEnabled
+                    ? settings.lyricsAutoFullscreenSeconds : 3
+                guard delaySeconds > 0,
+                      !(settings.enhancedFeaturesEnabled && settings.lockPortraitLyricsControls),
+                      !showsArtwork, player.isPlaying, usesPortraitLyricsInterface, !portraitControlsCollapsed,
                       !playerVoiceOverEnabled, !portraitControlsInteractionActive,
                       !qualityMenu.isPresented else { return }
-                do { try await Task.sleep(for: .seconds(3)) }
+                do { try await Task.sleep(for: .seconds(delaySeconds)) }
                 catch { return }
                 guard !Task.isCancelled, usesPortraitLyricsInterface,
+                      !(settings.enhancedFeaturesEnabled && settings.lockPortraitLyricsControls),
                       !qualityMenu.isPresented else { return }
                 setPortraitControlsVisible(false)
             }
@@ -904,8 +973,28 @@ struct NowPlayingView: View {
     @ViewBuilder
     private func portraitArtworkLink(size: CGFloat, expanded: Bool) -> some View {
         // Anti-mistap: tapping the large cover collapses the player instead of
-        // jumping to the album page; the small header cover keeps the album link.
-        if expanded || (player.currentTrack?.album.id ?? 0) != 0 {
+        // jumping to the album page; the small header cover keeps the album link,
+        // unless the mini-cover preference sends it back to the large cover.
+        if !expanded && settings.enhancedFeaturesEnabled && settings.lyricsTapMiniCoverReturnsToCover {
+            Button {
+                var transaction = Transaction(animation: nil)
+                transaction.disablesAnimations = true
+                withTransaction(transaction) {
+                    portraitControlsCollapsed = false
+                }
+                playlistTrack = nil
+                iPadPanel = .lyrics
+                showsSingleColumnLyrics = false
+            } label: {
+                Color.clear
+                    .frame(width: size, height: size)
+                    .contentShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
+            }
+            .buttonStyle(.plain)
+            .noFocusRing()
+            .accessibilityLabel("切换回大封面视图")
+            .accessibilityIdentifier("portraitSmallArtwork")
+        } else if expanded || (player.currentTrack?.album.id ?? 0) != 0 {
             Button {
                 if expanded {
                     close()
@@ -997,7 +1086,8 @@ struct NowPlayingView: View {
     /// A tap on blank lyric space toggles the controls. Hiding by hand also
     /// works while paused; VoiceOver keeps them visible.
     private func togglePortraitControlsFromTap() {
-        guard !portraitControlsCollapsed, usesPortraitLyricsInterface, !playerVoiceOverEnabled,
+        guard !(settings.enhancedFeaturesEnabled && settings.lockPortraitLyricsControls),
+              !portraitControlsCollapsed, usesPortraitLyricsInterface, !playerVoiceOverEnabled,
               !portraitControlsInteractionActive else {
             registerPortraitControlsActivity()
             return
@@ -1111,7 +1201,7 @@ struct NowPlayingView: View {
         #if os(macOS)
         let allowsHidingVolume = true
         #else
-        let allowsHidingVolume = false
+        let allowsHidingVolume = settings.enhancedFeaturesEnabled && !settings.showInAppVolumeControl
         #endif
         // Cover, controls and gaps are solved together so tall viewports
         // scale and center the column instead of leaving a hole above the footer.
@@ -1577,24 +1667,39 @@ struct NowPlayingView: View {
         .frame(width: columnWidth)
     }
 
+    @ViewBuilder
     private func volumeControl(rowHeight: CGFloat,
                                trackHeight: CGFloat = NowPlayingSliderStyle.trackHeight) -> some View {
-        HStack(spacing: Theme.Spacing.control) {
-            Image(systemName: "speaker.fill").font(.system(size: 13))
-            #if os(iOS) && !targetEnvironment(simulator)
-            IOSSystemVolumeSlider(trackHeight: trackHeight, showsLevelIcon: true).frame(height: rowHeight)
-            #else
-            // The simulator has no system volume route (MPVolumeView shows
-            // "No Volume Available"), so drive the in-app gain there instead.
-            PlayerSlider(fraction: Double(player.volume), trackHeight: trackHeight,
-                         onChanged: { player.volume = Float($0) },
-                         onEnded: { player.volume = Float($0) })
-                .frame(height: rowHeight)
-            PlayerVolumeIcon(volume: Double(player.volume))
-            #endif
+        if settings.enhancedFeaturesEnabled && !settings.showInAppVolumeControl {
+            EmptyView()
+        } else if settings.enhancedFeaturesEnabled && settings.preferSystemVolumeHUD {
+            // In-app bar only (no MPVolumeView mounted), so hardware volume
+            // keys keep showing the native system HUD.
+            InAppVolumeControlBar(
+                player: player,
+                trackHeight: trackHeight,
+                buttonSize: min(30, max(24, rowHeight - 2))
+            )
+            .frame(height: rowHeight)
+        } else {
+            HStack(spacing: Theme.Spacing.control) {
+                Image(systemName: "speaker.fill").font(.system(size: 13))
+                #if os(iOS) && !targetEnvironment(simulator)
+                IOSSystemVolumeSlider(trackHeight: trackHeight, showsLevelIcon: true, showsStepButtons: true)
+                    .frame(height: rowHeight)
+                #else
+                // The simulator has no system volume route (MPVolumeView shows
+                // "No Volume Available"), so drive the in-app gain there instead.
+                PlayerSlider(fraction: Double(player.volume), trackHeight: trackHeight,
+                             onChanged: { player.volume = Float($0) },
+                             onEnded: { player.volume = Float($0) })
+                    .frame(height: rowHeight)
+                PlayerVolumeIcon(volume: Double(player.volume))
+                #endif
+            }
+            .foregroundStyle(.white.opacity(0.6))
+            .frame(height: rowHeight)
         }
-        .foregroundStyle(.white.opacity(0.6))
-        .frame(height: rowHeight)
     }
 
     private func desktopRegularLayout(size: CGSize) -> some View {
@@ -1801,6 +1906,7 @@ struct LyricMainText: View {
     let size: CGFloat
     let weight: Font.Weight
     let verbatim: Bool
+    var alignment: NSTextAlignment = .left
     var inactiveOpacity: Double = 0.45
 
     var body: some View {
@@ -1814,12 +1920,13 @@ struct LyricMainText: View {
         LyricText(
             line: line, size: size, weight: weight,
             color: .white.opacity(isActive && !wordTimed ? 1 : (verbatim ? min(inactiveOpacity, 0.25) : inactiveOpacity)),
+            alignment: alignment,
             coreTextLayout: wordTimed
         )
         .opacity(karaoke ? 0 : 1)
-        .overlay(alignment: .topLeading) {
+        .overlay(alignment: alignment == .right ? .topTrailing : .topLeading) {
             if karaoke {
-                ActiveKaraokeLyricText(line: line, words: words, size: size, weight: weight)
+                ActiveKaraokeLyricText(line: line, words: words, size: size, weight: weight, alignment: alignment)
                     .allowsHitTesting(false)
                     .accessibilityHidden(true)
             }
@@ -1852,6 +1959,7 @@ private struct ActiveKaraokeLyricText: View {
     let words: [LyricWord]
     let size: CGFloat
     let weight: Font.Weight
+    var alignment: NSTextAlignment = .left
     @EnvironmentObject private var player: PlayerService
     @ObservedObject private var cursor = PlayerService.shared.lyricsCursor
     @ObservedObject private var windowVisibility = MainWindowVisibility.shared
@@ -1875,7 +1983,7 @@ private struct ActiveKaraokeLyricText: View {
         // Native display-link drawing on iOS too: SwiftUI never receives a
         // playback tick or re-lays out LazyVStack during a karaoke wipe.
         KaraokeLyricLine(
-            line: line, words: words, size: size, weight: weight,
+            line: line, words: words, size: size, weight: weight, alignment: alignment,
             revision: cursor.seekRevision,
             playing: lyricsPresented && player.isPlaying && windowVisibility.isVisible && allowsAnimation
         )
@@ -2029,6 +2137,8 @@ struct NowPlayingTrackMoreMenu: View {
         case similarSongs
         case songRecognition
         case audioStudio
+        case accompaniment
+        case karaoke
         case quickHub
 
         var id: String { rawValue }
@@ -2051,6 +2161,12 @@ struct NowPlayingTrackMoreMenu: View {
                         .environmentObject(player)
                 case .audioStudio:
                     AudioStudioSheet(initialTab: .effects)
+                        .environmentObject(player)
+                case .accompaniment:
+                    AudioStudioSheet(initialTab: .accompaniment)
+                        .environmentObject(player)
+                case .karaoke:
+                    KaraokeStudioView(track: track)
                         .environmentObject(player)
                 case .quickHub:
                     StudioQuickHubSheet()
@@ -2184,6 +2300,22 @@ struct NowPlayingTrackMoreMenu: View {
             #if os(macOS)
             showsMorePopover = false
             #endif
+            activeSheet = .accompaniment
+        } label: {
+            Label("伴奏与 AI 分轨", systemImage: "waveform.and.mic")
+        }
+        Button {
+            #if os(macOS)
+            showsMorePopover = false
+            #endif
+            activeSheet = .karaoke
+        } label: {
+            Label("进入 K 歌房", systemImage: "mic.fill")
+        }
+        Button {
+            #if os(macOS)
+            showsMorePopover = false
+            #endif
             activeSheet = .quickHub
         } label: {
             Label("快捷插件面板", systemImage: "puzzlepiece.extension.fill")
@@ -2265,6 +2397,22 @@ struct NowPlayingTrackMoreMenu: View {
             activeSheet = .audioStudio
         } label: {
             Label("专业音效与均衡器", systemImage: "slider.vertical.3")
+        }
+        Button {
+            #if os(macOS)
+            showsMorePopover = false
+            #endif
+            activeSheet = .accompaniment
+        } label: {
+            Label("伴奏与 AI 分轨", systemImage: "waveform.and.mic")
+        }
+        Button {
+            #if os(macOS)
+            showsMorePopover = false
+            #endif
+            activeSheet = .karaoke
+        } label: {
+            Label("进入 K 歌房", systemImage: "mic.fill")
         }
         Button {
             #if os(macOS)

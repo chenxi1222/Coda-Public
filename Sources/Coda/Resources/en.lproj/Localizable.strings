@@ -819,3 +819,10 @@
 "已开启" = "On";
 "已关闭" = "Off";
 "需要处理" = "Needs Attention";
+"总占用上限" = "Total Storage Limit";
+"计入上限判定" = "Included in Storage Limit";
+"仅计入占用统计，不会自动删除" = "Counted toward limit only; never deleted automatically";
+"已计入 %@ / 上限 %@" = "Included %@ / Limit %@";
+"当前未勾选可自动清理项，超出上限时不会自动释放空间。" = "No auto-evictable items are selected; space won’t be freed automatically when over limit.";
+"不可自动删除项之和已超出上限，仅会清理其余已勾选的缓存项。" = "Non-evictable items alone exceed the limit; only other selected caches will be cleared.";
+"当已计入项目的总占用超过上限时，将按「临时文件 → 网络缓存与诊断记录 → 歌单与曲库快照 → 图片缓存 → 歌曲缓存」顺序仅清理已勾选的可自动清理项；正在播放或预缓存的歌曲、近期临时文件及不可自动删除项会始终保留。" = "When total included usage exceeds the limit, only selected auto-evictable caches are reclaimed in order: Temporary Files → Network Cache & Diagnostics → Playlist & Catalog Snapshots → Image Cache → Song Cache. Playing/prefetched songs, recent temporary files, and non-evictable items are always preserved.";

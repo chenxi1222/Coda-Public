@@ -14,6 +14,7 @@ enum ListeningReportSourceFilter: String, CaseIterable, Identifiable {
 /// device) listened in a week, month, year or all time, with a shareable card.
 struct ListeningReportView: View {
     @ObservedObject private var log: ListeningLog
+    @ObservedObject private var settings = SettingsManager.shared
     @ObservedObject private var importer = ListeningHistoryImporter.shared
     @State private var period: ListeningReportPeriod = .month
     @State private var sourceFilter: ListeningReportSourceFilter = .all
@@ -77,6 +78,32 @@ struct ListeningReportView: View {
         ScrollView {
             VStack(alignment: .leading, spacing: Theme.Spacing.section) {
                 header(report)
+                if !settings.listeningStatsEnabled {
+                    HStack(spacing: 12) {
+                        Image(systemName: "leaf.fill")
+                            .font(.title3)
+                            .foregroundStyle(.green)
+                        VStack(alignment: .leading, spacing: 2) {
+                            Text("听歌统计当前已暂停（省电）")
+                                .font(.subheadline.weight(.semibold))
+                                .foregroundStyle(.primary)
+                            Text("暂停期间不记录新增听歌时长；已有报告仍可浏览、点播与生成分享海报")
+                                .font(.caption)
+                                .foregroundStyle(.secondary)
+                        }
+                        Spacer()
+                        Button("重新开启") {
+                            settings.listeningStatsEnabled = true
+                            ToastCenter.shared.show("已重新开启听歌时长统计")
+                        }
+                        .font(.caption.weight(.semibold))
+                        .buttonStyle(.borderedProminent)
+                        .tint(Theme.accent)
+                        .controlSize(.small)
+                    }
+                    .padding(14)
+                    .background(Color.primary.opacity(0.05), in: RoundedRectangle(cornerRadius: 14, style: .continuous))
+                }
                 if !log.isLoaded {
                     ProgressView().frame(maxWidth: .infinity, minHeight: 320)
                 } else if report.isEmpty {
@@ -218,6 +245,9 @@ struct ListeningReportView: View {
     private var moreActions: some View {
         Button { showImportSheet = true } label: {
             Label("导入各平台真实听歌数据", systemImage: "square.and.arrow.down.on.square")
+        }
+        Toggle(isOn: $settings.listeningStatsEnabled) {
+            Label("记录听歌统计", systemImage: settings.listeningStatsEnabled ? "chart.bar.fill" : "leaf")
         }
         if log.devices.count > 1 {
             Picker("设备", selection: $deviceID) {

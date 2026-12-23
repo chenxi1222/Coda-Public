@@ -143,6 +143,12 @@ struct PlaylistDetailView: View {
         .phoneCoverFlow(title: displayedDetail?.name ?? "", tracks: model.loadedScope == account.offlineScope ? playable : [],
                         isLoading: model.isLoading, cover: displayedDetail?.coverURL, source: displayedDetail?.playSource ?? .playlist(playlistID),
                         context: displayedDetail.map { .playlist(id: playlistID, name: $0.name) })
+        .onAppear {
+            RecentCollectionHistory.shared.rememberCover(kind: .playlist, id: playlistID, coverURL: displayedDetail?.coverURL)
+        }
+        .onChange(of: displayedDetail?.coverURL) { cover in
+            RecentCollectionHistory.shared.rememberCover(kind: .playlist, id: playlistID, coverURL: cover)
+        }
         .confirmationDialog("删除歌单？", isPresented: $confirmDelete, titleVisibility: .visible) {
             Button("删除歌单", role: .destructive) { deletePlaylist() }
             Button("取消", role: .cancel) {}
@@ -385,6 +391,7 @@ struct PlaylistDetailView: View {
             onPlayAll: {
                 player.play(tracks: playable, source: detail.playSource,
                             context: .playlist(id: playlistID, name: detail.name))
+                RecentCollectionHistory.shared.updateCover(kind: .playlist, id: playlistID, coverURL: detail.coverURL)
             },
             saveAccessibilityLabel: isSaved ? String(localized: "取消收藏歌单") : (canCloud ? String(localized: "收藏歌单") : String(localized: "本地收藏歌单")),
             horizontalPadding: horizontalPadding

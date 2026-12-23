@@ -677,6 +677,7 @@ final class SongRecognitionService: ObservableObject {
             if (try? session.setCategory(.playback, mode: .default, policy: .longFormAudio, options: [])) == nil {
                 try? session.setCategory(.playback, mode: .default, options: [])
             }
+            NowPlayingManager.shared.reassertRemoteCommands()
         }
         #endif
     }
