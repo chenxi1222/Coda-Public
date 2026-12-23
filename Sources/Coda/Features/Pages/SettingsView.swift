@@ -316,6 +316,17 @@ private struct GeneralSettingsPage: View {
         #else
         SettingsPageForm {
             Section { themePicker }
+            if UIDevice.current.userInterfaceIdiom == .phone {
+                Section {
+                    toggle("Apple Music 底栏样式", detail: "默认关闭，使用之前的底栏样式；开启后切换为 Apple Music 三段式底栏（滚动收缩）", isOn: $settings.appleMusicBottomBarEnabled)
+                    if settings.appleMusicBottomBarEnabled {
+                        toggle("底栏独立搜索标签", detail: "在三段式底栏左侧多显示一个搜索标签", isOn: $settings.appleMusicBarShowSearchTab)
+                        toggle("底栏实时歌词", detail: "在三段式底栏迷你播放器里显示实时歌词行", isOn: $settings.appleMusicBarLiveLyricsEnabled)
+                    }
+                } header: {
+                    Text("底部导航栏")
+                }
+            }
             Section {
                 toggle("播放页常亮", detail: "停留在播放页时屏幕不会自动锁定", isOn: $settings.keepNowPlayingAwake)
                 toggle("锁屏歌词", detail: "在锁屏、控制中心与车载歌名位置实时显示当前歌词", isOn: $settings.showLockScreenLyrics)
@@ -1114,21 +1125,9 @@ private struct LibraryPlaylistsSettingsPage: View {
             MergedCollectionSettingsSections(includeChorusSection: false)
 
             Section("界面显示与列表排版") {
-                toggle("隐藏首页推荐歌单与电台",
-                       detail: "默认关闭；开启后首页隐藏推荐歌单和电台横栏，仅保留核心歌曲推荐与专属卡片",
-                       isOn: $settings.hideHomePlaylistsAndRadios)
                 toggle("音乐库显示「最近播放」歌单/专辑栏",
                        detail: "默认关闭，保持音乐库页面干爽；开启后在歌单上方展示最近听过的歌单与专辑卡片",
                        isOn: $settings.showRecentCollectionsSection)
-                toggle("专属精选推荐小方块模式",
-                       detail: "将首页推荐大卡片改为紧凑小方块网格一目了然；开启或关闭状态下均支持长按卡片拖动排序",
-                       isOn: $settings.compactFeaturedCards)
-                if !settings.featuredCardOrder.isEmpty {
-                    Button("恢复专属精选推荐默认排序") {
-                        settings.resetFeaturedCardOrder()
-                        ToastCenter.shared.show("已恢复专属精选推荐默认排序")
-                    }
-                }
                 toggle("首页本地秒开缓存",
                        detail: "将首页推荐模块缓存到本地，退出重进软件瞬间呈现内容不再白屏等待，同时后台静默刷新最新推荐",
                        isOn: $settings.homeSnapshotCacheEnabled)

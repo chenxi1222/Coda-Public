@@ -821,11 +821,13 @@ public struct IOSMainWindow: View {
         UIDevice.current.userInterfaceIdiom == .phone && verticalSizeClass == .compact
     }
 
-    /// The custom Apple Music three-piece bottom bar is retired: the
-    /// previous bar is back (iOS 26 native `TabView` bar with its mini
-    /// player accessory, `GlassTabBar` before that). Kept as a constant
-    /// so the custom-bar code paths below stay compiled but never run.
-    private var usesCustomBottomBar: Bool { false }
+    /// Bottom bar style setting: default off keeps the previous (1.1.9)
+    /// bar (iOS 26 native `TabView` bar with its mini player accessory,
+    /// `GlassTabBar` before that); on shows the custom Apple Music
+    /// three-piece bar in portrait.
+    private var usesCustomBottomBar: Bool {
+        settings.enhancedFeaturesEnabled && settings.appleMusicBottomBarEnabled && !isPhoneLandscape
+    }
 
     /// Bottom content margin reserving room for the custom bar over the
     /// iOS 26 `TabView` (whose own bar is hidden then). Zero when the

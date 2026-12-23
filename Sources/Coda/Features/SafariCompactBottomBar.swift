@@ -210,17 +210,20 @@ final class SafariBarScrollController: ObservableObject {
         let s = SettingsManager.shared
         let sync: () -> Void = { [weak self] in
             guard let self else { return }
-            // The custom collapsible bottom bar is retired (previous bar
-            // restored), so scroll-collapse tracking stays off entirely:
-            // no KVO-driven publishing on the explore page's many shelves.
-            _ = s
-            self.isCollapseTrackingEnabled = false
-            if self.isCollapsed {
+            // Scroll-collapse tracking only while the custom bottom bar
+            // style is enabled in Settings (default off = 1.1.9 bar):
+            // no KVO-driven publishing on the explore page's many shelves
+            // in the default style.
+            self.isCollapseTrackingEnabled = s.enhancedFeaturesEnabled && s.appleMusicBottomBarEnabled
+            if !self.isCollapseTrackingEnabled, self.isCollapsed {
                 self.expand()
             }
         }
         sync()
         s.$enhancedFeaturesEnabled.removeDuplicates()
+        .sink { _ in sync() }
+        .store(in: &cancellables)
+        s.$appleMusicBottomBarEnabled.removeDuplicates()
         .sink { _ in sync() }
         .store(in: &cancellables)
     }

@@ -556,6 +556,7 @@ final class SettingsManager: ObservableObject {
         static let showRecentCollectionsSection = "settings.showRecentCollectionsSection"
         static let hideHomePlaylistsAndRadios = "settings.hideHomePlaylistsAndRadios"
         // MARK: 底部导航栏（mihua17 v1.5.1）
+        static let appleMusicBottomBarEnabled = "settings.appleMusicBottomBarEnabled"
         static let appleMusicBarShowSearchTab = "settings.appleMusicBarShowSearchTab"
         static let appleMusicBarLiveLyricsEnabled = "settings.appleMusicBarLiveLyricsEnabled"
     }
@@ -915,6 +916,15 @@ final class SettingsManager: ObservableObject {
     }
 
     // MARK: - 底部导航栏
+
+    /// Apple Music three-piece bottom bar style. Default OFF: the previous
+    /// (1.1.9) bar is used — iOS 26 native TabView bar with its mini player
+    /// accessory, GlassTabBar before that. Turn on for the custom bar.
+    @Published var appleMusicBottomBarEnabled: Bool {
+        didSet {
+            UserDefaults.standard.set(appleMusicBottomBarEnabled, forKey: Keys.appleMusicBottomBarEnabled)
+        }
+    }
 
     /// Shows the third "搜索" tab inside the Apple Music collapsible bottom
     /// bar (default OFF so 推荐/探索 don't duplicate Search; upstream Issue #17).
@@ -1782,8 +1792,9 @@ final class SettingsManager: ObservableObject {
         embedAudioMetadataOnDownload = defaults.object(forKey: Keys.embedAudioMetadataOnDownload) as? Bool ?? true
         titleMarqueeEnabled = defaults.object(forKey: Keys.titleMarqueeEnabled) as? Bool ?? true
 
-        // Bottom bar: fixed Apple Music three-piece bar, always on
-        // (portrait iPhone, enhanced features) — no enable switch.
+        // Bottom bar: default OFF keeps the previous (1.1.9) bar style;
+        // the Apple Music three-piece bar is opt-in from Settings.
+        appleMusicBottomBarEnabled = defaults.object(forKey: Keys.appleMusicBottomBarEnabled) as? Bool ?? false
         appleMusicBarShowSearchTab = defaults.object(forKey: Keys.appleMusicBarShowSearchTab) as? Bool ?? false
         appleMusicBarLiveLyricsEnabled = defaults.object(forKey: Keys.appleMusicBarLiveLyricsEnabled) as? Bool ?? false
         Keys.legacyAutoMixKeys.forEach(defaults.removeObject(forKey:))

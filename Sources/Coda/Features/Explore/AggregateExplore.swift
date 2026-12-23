@@ -92,7 +92,21 @@ final class ExploreCatalog: ObservableObject {
         return AccountStore.shared.hasAuthCookie ? [] : [AccountStore.shared.provider]
     }
 
-    var categories: [ExploreCategory] { ExploreCategory.all(of: Self.providers) }
+    private var cachedCategories: (key: String, revision: Int, value: [ExploreCategory])?
+
+    /// Cached: recomputing in every `body` pass re-reads every plugin
+    /// platform's shelf registration and rebuilds the category list while
+    /// the explore page is being built, amplifying the first-open load.
+    var categories: [ExploreCategory] {
+        let providers = Self.providers
+        let key = providers.map(\.rawValue).joined(separator: "|")
+        if let cachedCategories, cachedCategories.key == key, cachedCategories.revision == revision {
+            return cachedCategories.value
+        }
+        let value = ExploreCategory.all(of: providers)
+        cachedCategories = (key, revision, value)
+        return value
+    }
 
     func category(titled title: String) -> ExploreCategory? { categories.first { $0.title == title } }
 
