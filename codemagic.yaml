@@ -26,7 +26,7 @@ workflows:
           find "$DD/Build/Products" -maxdepth 2 -print || true
           APP="$DD/Build/Products/Release-iphoneos/CodaIOS.app"
           if [ ! -d "$APP" ]; then
-            APP=$(find "$DD/Build/Products" -maxdepth 2 -name 'CodaIOS.app' -type d | head -n 1)
+            APP=$(find "$DD/Build/Products" -maxdepth 2 -name 'CodaIOS.app' -type d -print -quit)
           fi
           test -n "${APP:-}" && test -d "$APP"
           test -f "$APP/CodaIOS"
@@ -43,6 +43,7 @@ workflows:
             echo "ERROR: IPA is only $SIZE bytes, packaging failed" >&2
             exit 1
           fi
-          unzip -l "$ROOT/dist/Coda-iOS-$VERSION.ipa" | head -n 30
+          unzip -l "$ROOT/dist/Coda-iOS-$VERSION.ipa" > "$ROOT/dist/ipa-contents.txt"
+          head -n 30 "$ROOT/dist/ipa-contents.txt"
     artifacts:
       - dist/*.ipa
