@@ -1,4 +1,6 @@
 import AVFoundation
+import Combine
+import Darwin
 import Foundation
 
 enum StemListeningMode: String, CaseIterable, Identifiable, Sendable {

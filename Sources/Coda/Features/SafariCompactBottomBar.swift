@@ -257,3 +257,4 @@ final class SafariBarScrollController: ObservableObject {
     }
 }
 
+#endif

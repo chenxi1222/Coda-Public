@@ -403,7 +403,7 @@ actor AudioCache {
             let modDate = (try? modificationDate(of: finalFileURL)) ?? Date()
             let key = finalFileURL.standardizedFileURL.path
             insertIndexed(
-                IndexedEntry(entry: entry, metadataURL: targetMetadataURL, allocatedBytes: bytes, modifiedAt: modDate),
+                IndexedEntry(entry: entry, metadataURL: metadataURL(for: session.trackID), allocatedBytes: bytes, modifiedAt: modDate),
                 key: key
             )
         }
@@ -562,10 +562,7 @@ actor AudioCache {
         metadata.bestFor = goal
         metadata.bestCheckedAt = .now
         let key = entry.fileURL.standardizedFileURL.path
-        let targetURL = index?[key]?.metadataURL ?? metadataURL(
-            for: metadata.trackID,
-            qualityKey: Self.qualityKey(served: metadata.servedQuality, requested: metadata.requestedQuality)
-        )
+        let targetURL = index?[key]?.metadataURL ?? metadataURL(for: metadata.trackID)
         try JSONEncoder().encode(metadata).write(to: targetURL, options: .atomic)
         if var existing = index?[key] {
             existing.entry = AudioCacheEntry(fileURL: entry.fileURL, metadata: metadata)
@@ -725,9 +722,10 @@ actor AudioCache {
         if fileManager.fileExists(atPath: metadataURL.path) {
             try fileManager.removeItem(at: metadataURL)
         }
-        if let removed = index?.removeValue(forKey: entry.metadata.trackID) {
-            totalIndexedBytes = max(0, totalIndexedBytes - removed.allocatedBytes)
-        }
+        removeIndexKey(
+            entry.fileURL.standardizedFileURL.path,
+            trackID: entry.metadata.trackID
+        )
     }
 
     private func removeCompletedFile(at fileURL: URL) throws {

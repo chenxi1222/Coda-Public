@@ -1,5 +1,6 @@
 import Accelerate
 import AVFoundation
+import CoreMedia
 import Foundation
 import os
 
