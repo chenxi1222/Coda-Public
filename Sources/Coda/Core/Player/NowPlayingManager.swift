@@ -965,6 +965,7 @@ final class NowPlayingManager {
         }
     }
 
+    @available(iOS 26.0, *)
     private func loadArtworkData(for track: Track, expectedTrackKey: String) {
         guard let picUrl = track.album.picUrl else { return }
         let isNeteaseCover = URLComponents(string: picUrl)?.host?.lowercased()
