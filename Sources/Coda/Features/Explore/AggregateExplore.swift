@@ -229,11 +229,16 @@ final class ExploreCategoryModel: ObservableObject {
                     guard generation == request else { continue }
                     switch result {
                     case .success(let page):
+                        // A page with no new playlists ends this source even
+                        // if the plugin still claims hasMore (empty page, or
+                        // the same page repeated ignoring the offset), so
+                        // the shelf's auto-paging sentinel cannot loop
+                        // loadMore forever and grow rounds without bound.
+                        var seenIDs = Set(rounds.enumerated().filter { $0.offset != round }
+                            .flatMap { $0.element.values.flatMap { $0.map(\.id) } })
+                        let newCount = page.playlists.filter { seenIDs.insert($0.id).inserted }.count
                         rounds[round][key] = page.playlists
-                        // An empty page ends this source even if the plugin
-                        // still claims hasMore, so the shelf's auto-paging
-                        // sentinel cannot loop loadMore forever.
-                        states[key]?.next = page.playlists.isEmpty ? nil : page.next
+                        states[key]?.next = newCount == 0 ? nil : page.next
                         mix()
                     case .failure(let error):
                         states[key]?.error = error.localizedDescription

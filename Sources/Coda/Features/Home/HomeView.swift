@@ -198,9 +198,10 @@ final class HomeViewModel: ObservableObject {
         toplistProviders = Dictionary(zip(providers, groups).flatMap { provider, charts in
             charts.map { ($0.id, provider) }
         }, uniquingKeysWith: { first, _ in first })
+        var seenChartIDs = Set<Int>()
         toplists = (0..<(groups.map(\.count).max() ?? 0)).flatMap { index in
             groups.compactMap { $0.indices.contains(index) ? $0[index] : nil }
-        }
+        }.filter { seenChartIDs.insert($0.id).inserted }
     }
 
     func reload(loggedIn: Bool) async {

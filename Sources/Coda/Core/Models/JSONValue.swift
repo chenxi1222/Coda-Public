@@ -67,7 +67,11 @@ enum JSONValue: Hashable, Sendable, Codable {
     var string: String? {
         switch self {
         case .string(let value): return value
-        case .number(let value): return value.rounded() == value ? String(Int64(value)) : String(value)
+        case .number(let value):
+            // Plugin data can carry extreme numbers; Int64(value) traps
+            // beyond its range (and on infinity/NaN).
+            return value.isFinite && value.rounded() == value && abs(value) < 9.0e18
+                ? String(Int64(value)) : String(value)
         default: return nil
         }
     }
@@ -88,7 +92,7 @@ extension JSONValue {
         default: nil
         }
     }
-    var int: Int? { double.flatMap { $0.isFinite ? Int($0) : nil } }
+    var int: Int? { double.flatMap { $0.isFinite && abs($0) < 9.0e18 ? Int($0) : nil } }
     var isNull: Bool { self == .null }
 
     subscript(key: String) -> JSONValue? { object?[key] }
