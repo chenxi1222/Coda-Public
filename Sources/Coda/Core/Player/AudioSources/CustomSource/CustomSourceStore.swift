@@ -161,6 +161,9 @@ final class CustomSourceStore: ObservableObject {
 
     private var measurements: [String: Task<Void, Never>] = [:]
     private var runtimes: [String: LXScriptRuntime] = [:]
+    /// Capabilities from the live load, kept beside the runtime so a
+    /// persisted copy cleared by a script update cannot read as empty.
+    private var loadedCapabilities: [String: LXScriptRuntime.Capabilities] = [:]
     /// Finishes only once the runtime is registered, so every waiter can use it.
     private var loading: [String: (token: UUID, task: Task<LXScriptRuntime.Capabilities, Error>)] = [:]
     private let fileURL: URL
@@ -246,7 +249,9 @@ final class CustomSourceStore: ObservableObject {
             sourceURL: sourceURL,
             isEnabled: isEnabled ?? existing.map { sources[$0].isEnabled } ?? true,
             importedAt: Date(),
-            capabilities: nil,
+            // Keep the last declared platforms until the new script loads,
+            // so entries and cached capabilities never read as empty.
+            capabilities: existing.flatMap { sources[$0].capabilities },
             lastLatencyMs: existing.flatMap { sources[$0].lastLatencyMs })
         if let existing {
             sources[existing] = source
@@ -540,7 +545,17 @@ final class CustomSourceStore: ObservableObject {
     private func capabilities(of id: String) async throws -> LXScriptRuntime.Capabilities {
         if let pending = loading[id] { return try await pending.task.value }
         guard let source = sources.first(where: { $0.id == id }) else { throw LXScriptRuntime.RuntimeError.notLoaded }
-        if runtimes[id] != nil { return source.capabilities ?? [:] }
+        if runtimes[id] != nil {
+            if let cached = loadedCapabilities[id], !cached.isEmpty { return cached }
+            if let persisted = source.capabilities, !persisted.isEmpty {
+                loadedCapabilities[id] = persisted
+                return persisted
+            }
+            // Runtime without capabilities is a stale half-state (a script
+            // update cleared them): drop it and load fresh below instead
+            // of answering an empty platform list.
+            unload(id)
+        }
 
         let runtime = LXScriptRuntime(name: source.name)
         runtime.onUpdateNotice = { [weak self] notice in
@@ -561,6 +576,7 @@ final class CustomSourceStore: ObservableObject {
             guard loading[id]?.token == token else { throw LXScriptRuntime.RuntimeError.notLoaded }
             loading[id] = nil
             runtimes[id] = runtime
+            loadedCapabilities[id] = capabilities
             statuses[id] = capabilities.isEmpty ? .failed(String(localized: "脚本没有声明可用的平台")) : .ready
             if capabilities.isEmpty {
                 RunLog.warning(.source, "音源 \(source.name) 已加载，但没有声明可用的平台")
@@ -595,6 +611,7 @@ final class CustomSourceStore: ObservableObject {
         loading[id]?.task.cancel()
         loading[id] = nil
         runtimes.removeValue(forKey: id)?.close()
+        loadedCapabilities[id] = nil
         statuses[id] = .idle
         updateNotices[id] = nil
     }

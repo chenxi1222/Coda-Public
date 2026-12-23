@@ -222,33 +222,37 @@ struct CustomAudioSource: AudioSource {
     /// entry asks; a script that fails to load, or a platform it does not
     /// serve, answers no round.
     private static func prepare(_ states: [EntryState], goal: QualityRace.Goal, store: CustomSourceStore) async {
-        let scripts = Array(Set(states.map(\.entry.scriptID)))
-        let loaded: [String: Result<(LXScriptRuntime, LXScriptRuntime.Capabilities), Error>] = await withTaskGroup(
-            of: (String, Result<(LXScriptRuntime, LXScriptRuntime.Capabilities), Error>).self) { group in
-            for id in scripts {
-                group.addTask {
-                    do { return (id, .success(try await store.runtime(for: id))) } catch { return (id, .failure(error)) }
-                }
-            }
-            var loaded: [String: Result<(LXScriptRuntime, LXScriptRuntime.Capabilities), Error>] = [:]
-            for await (id, result) in group { loaded[id] = result }
-            return loaded
+        // Load sequentially, in first-seen order: few scripts, and a result
+        // collected through a task group was lost in the field (every entry
+        // silently done, rounds empty, empty failure), while the direct
+        // runtime call used by latency measuring kept working.
+        var scripts: [String] = []
+        for state in states where !scripts.contains(state.entry.scriptID) {
+            scripts.append(state.entry.scriptID)
+        }
+        var loaded: [String: Result<(LXScriptRuntime, LXScriptRuntime.Capabilities), Error>] = [:]
+        for id in scripts {
+            do { loaded[id] = .success(try await store.runtime(for: id)) }
+            catch { loaded[id] = .failure(error) }
         }
         for state in states {
             switch loaded[state.entry.scriptID] {
             case .success(let (runtime, capabilities))?:
-                guard let declared = capabilities[state.entry.platform] else {
-                    state.firstError = AudioSourceMiss.noStream(String(localized: "不支持\(platformName(state.entry.platform))"))
-                    state.done = true
-                    continue
-                }
                 state.runtime = runtime
+                // A platform missing from the live capabilities (stale or
+                // cleared declarations) is still asked in basic tiers: the
+                // script's own answer decides, not an empty round list.
+                let declared = capabilities[state.entry.platform] ?? []
                 state.tokens = tokens(for: goal.wanted, declared: declared, spatial: goal.spatial)
+                if state.tokens.isEmpty { state.tokens = basicTokens }
             case .failure(let error)?:
                 state.firstError = error
                 state.done = true
             case nil:
+                // Never silent: a lost load result must surface as a reason.
+                state.firstError = LXScriptRuntime.RuntimeError.notLoaded
                 state.done = true
+                PlaybackDiagnostics.note("    prepare lost load result for \(state.entry.label)")
             }
         }
     }
@@ -335,7 +339,12 @@ struct CustomAudioSource: AudioSource {
     private static func failure(_ states: [EntryState]) -> Failure {
         let all = states.compactMap { state in state.reason.map { (script: state.entry.script, reason: $0) } }
         let meaningful = all.filter { !$0.reason.contains(String(localized: "不支持")) }
-        return Failure(reasons: meaningful.isEmpty ? all : meaningful)
+        let reasons = meaningful.isEmpty ? all : meaningful
+        guard !reasons.isEmpty else {
+            return Failure(reasons: [(script: states.first?.entry.script ?? String(localized: "自定义音源"),
+                                      reason: LXScriptRuntime.RuntimeError.notLoaded.localizedDescription)])
+        }
+        return Failure(reasons: reasons)
     }
 
     // MARK: - One request
