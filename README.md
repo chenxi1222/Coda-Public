@@ -6,18 +6,14 @@
 
 <h3 align="center">好的音乐，没有“围墙”</h3>
 
-<p align="center">面向 Mac、iPhone 与 iPad 的原生 SwiftUI 音乐客户端。</p>
+<p align="center">面向 iPhone 与 iPad 的原生 SwiftUI 音乐客户端。</p>
 
 <p align="center">
-  macOS 15+ · iOS / iPadOS 16+ · 开源免费
+  iOS / iPadOS 16+ · 开源免费
 </p>
 
 <p align="center">
   <a href="https://t.me/+pn4N_e-CBCZiMTc9">加入 Telegram 交流群</a>
-</p>
-
-<p align="center">
-  <img src="docs/assets/screenshots/mac/player.png" width="88%" alt="Mac 正在播放：同步歌词与流动背景">
 </p>
 
 <p align="center">
@@ -132,24 +128,6 @@ iPhone 横屏时，音乐库、歌单与专辑变成带倒影的封面流，滑�
 </p>
 <p align="center"><sub>iPadOS 26 · 推荐 · 探索 · 正在播放 · 评论 · 歌单 · 歌手 · 搜索 · 音乐库</sub></p>
 
-### Mac
-
-为桌面而生的大画布。侧边栏一目了然，悬浮播放条安静地停在底部，点开即放大为全屏播放页，把歌词变成整面墙的风景。
-
-<p align="center">
-  <img src="docs/assets/screenshots/mac/home.png" width="48%" alt="Mac 推荐页与侧边栏、悬浮播放条">
-  <img src="docs/assets/screenshots/mac/explore.png" width="48%" alt="Mac 探索页">
-</p>
-<p align="center">
-  <img src="docs/assets/screenshots/mac/lyrics.png" width="48%" alt="Mac 正在播放与同步歌词">
-  <img src="docs/assets/screenshots/mac/comments.png" width="48%" alt="Mac 正在播放与歌曲评论">
-</p>
-<p align="center">
-  <img src="docs/assets/screenshots/mac/album.png" width="48%" alt="Mac 专辑页">
-  <img src="docs/assets/screenshots/mac/artist.png" width="48%" alt="Mac 歌手页">
-</p>
-<p align="center"><sub>macOS · 推荐 · 探索 · 正在播放 · 评论 · 专辑 · 歌手</sub></p>
-
 ## 还有更多内容等你探索
 
 - **AutoMix**：在设备上分析节拍与小节，让前后两首歌自然衔接；也可改为固定交叉淡化。
@@ -162,7 +140,6 @@ iPhone 横屏时，音乐库、歌单与专辑变成带倒影的封面流，滑�
 
 前往 [Releases](https://github.com/Wow-CaiCai/Coda/releases) 获取最新版本，更新内容见 [CHANGELOG](CHANGELOG.md)。
 
-- **Mac**：使用 ad-hoc 签名，未经公证，首次打开需在「系统设置 › 隐私与安全性」中允许。支持 Apple 芯片与 Intel，应用内置自动更新。
 - **iPhone / iPad**：提供未签名 IPA，可通过 AltStore 或 SideStore 安装，并添加源以接收更新。
 - 安装后请先在「设置 › 插件」添加插件，才能搜索和播放在线内容。
 
@@ -188,7 +165,6 @@ iPhone 横屏时，音乐库、歌单与专辑变成带倒影的封面流，滑�
 | [XIaodou0416/Beans-Music](https://github.com/XIaodou0416/Beans-Music)                                                                | 平台数据模型与错误类型                           | 使用 |
 | [sodahub-org/sodam](https://github.com/sodahub-org/sodam)                                                                            | 听歌模式图标                                     | 使用 |
 | [lucide-icons/lucide](https://github.com/lucide-icons/lucide)                                                                        | 一些界面图标                                     | 使用 |
-| [sparkle-project/Sparkle](https://github.com/sparkle-project/Sparkle)                                                                | macOS 自动更新                                   | 使用 |
 | [chthollyphile/folia-major](https://github.com/chthollyphile/folia-major)                                                            | 插件能力接口与数据形状                           | 参考 |
 | [lyswhut/lx-music-mobile](https://github.com/lyswhut/lx-music-mobile)                                                                | 自定义音源脚本协议                               | 参考 |
 | [jiajia2222/Moumusic](https://github.com/jiajia2222/Moumusic)                                                                        | 自定义音源导入与 JavaScriptCore 承载             | 参考 |
