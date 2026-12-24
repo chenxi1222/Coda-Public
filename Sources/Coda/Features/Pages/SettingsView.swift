@@ -333,6 +333,7 @@ private struct GeneralSettingsPage: View {
             if UIDevice.current.userInterfaceIdiom != .phone {
                 PureVanillaSettingsSection()
             }
+            PlayerWidgetSettingsSection()
             if UIDevice.current.userInterfaceIdiom == .phone {
                 Section {
                     SettingsPageLink(page: .experimentalFeatures, title: "实验性功能") {
@@ -1243,5 +1244,68 @@ private struct AboutSettingsPage: View {
         SettingsPageForm { AboutSections(showsDisclaimer: $showsDisclaimer) }
             .sheet(isPresented: $showsDisclaimer) { DisclaimerView() }
             .settingsPageTitle("关于")
+    }
+}
+
+
+/// 播放器小组件设置：存 App Group 共享 defaults，小组件直接读取。
+/// 入口在通用页（iOS），与底栏/探索无关。
+private struct PlayerWidgetSettingsSection: View {
+    @State private var lyricsEnabled = WidgetBridge.lyricsEnabled
+    @State private var mediumSquareCover = WidgetBridge.mediumSquareCover
+    @State private var backgroundMode = WidgetBridge.backgroundMode
+    @State private var smallRotation = WidgetBridge.rotationSpeed(family: "small")
+    @State private var mediumRotation = WidgetBridge.rotationSpeed(family: "medium")
+    @State private var largeRotation = WidgetBridge.rotationSpeed(family: "large")
+
+    var body: some View {
+        Section {
+            Toggle(isOn: $lyricsEnabled) {
+                VStack(alignment: .leading, spacing: Theme.Spacing.tight) {
+                    Text("小组件歌词显示")
+                    Text("默认关闭；开启后播放时小组件标题行显示当前歌词行，关闭时显示歌名与歌手")
+                        .font(Theme.Typography.caption)
+                        .foregroundStyle(.secondary)
+                }
+            }
+            .onChange(of: lyricsEnabled) { WidgetBridge.lyricsEnabled = $0 }
+            rotationPicker("小号播放转动", selection: $smallRotation, family: "small")
+            rotationPicker("中号播放转动", selection: $mediumRotation, family: "medium")
+            if mediumRotation == .off {
+                Toggle(isOn: $mediumSquareCover) {
+                    VStack(alignment: .leading, spacing: Theme.Spacing.tight) {
+                        Text("中号组件方形封面")
+                        Text("中号转动关闭时播放封面为方形圆角；关闭后为圆形黑胶")
+                            .font(Theme.Typography.caption)
+                            .foregroundStyle(.secondary)
+                    }
+                }
+                .onChange(of: mediumSquareCover) { WidgetBridge.mediumSquareCover = $0 }
+            }
+            rotationPicker("大号播放转动", selection: $largeRotation, family: "large")
+            Picker("小组件背景", selection: $backgroundMode) {
+                ForEach(WidgetBridge.BackgroundMode.allCases, id: \.self) { mode in
+                    Text(mode.label).tag(mode)
+                }
+            }
+            .onChange(of: backgroundMode) { WidgetBridge.backgroundMode = $0 }
+        } header: {
+            Text("播放器小组件")
+        } footer: {
+            Text("转动：\(WidgetBridge.rotationSummary)。稍快档受小组件帧率限制，可能看起来有掉帧感。桌面长按添加「Coda 播放器」小组件。")
+        }
+    }
+
+    private func rotationPicker(_ title: LocalizedStringKey,
+                                selection: Binding<WidgetBridge.RotationSpeed>,
+                                family: String) -> some View {
+        Picker(title, selection: selection) {
+            ForEach(WidgetBridge.RotationSpeed.allCases, id: \.self) { speed in
+                Text(speed.label).tag(speed)
+            }
+        }
+        .onChange(of: selection.wrappedValue) {
+            WidgetBridge.setRotationSpeed($0, family: family)
+        }
     }
 }

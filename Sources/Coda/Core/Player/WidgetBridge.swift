@@ -29,6 +29,56 @@ enum WidgetBridge {
     }
 
     private static var coverTask: Task<Void, Never>?
+    private static var heartbeatTask: Task<Void, Never>?
+
+    // MARK: - Widget settings (shared with the extension)
+
+    enum RotationSpeed: Int, CaseIterable {
+        case off = 0, normal = 1, fast = 2
+        var label: String { self == .off ? "关闭" : (self == .normal ? "常规" : "稍快") }
+    }
+
+    enum BackgroundMode: Int, CaseIterable {
+        case system = 0, dark = 1, light = 2, tinted = 3
+        var label: String {
+            switch self {
+            case .system: return "跟随系统"
+            case .dark: return "深色"
+            case .light: return "浅色"
+            case .tinted: return "融色"
+            }
+        }
+    }
+
+    static var lyricsEnabled: Bool {
+        get { defaults?.bool(forKey: "widget.settings.lyrics") ?? false }
+        set { defaults?.set(newValue, forKey: "widget.settings.lyrics"); reload() }
+    }
+    static var mediumSquareCover: Bool {
+        get { defaults?.object(forKey: "widget.settings.mediumSquare") as? Bool ?? true }
+        set { defaults?.set(newValue, forKey: "widget.settings.mediumSquare"); reload() }
+    }
+    static var backgroundMode: BackgroundMode {
+        get { BackgroundMode(rawValue: defaults?.object(forKey: "widget.settings.background") as? Int ?? 3) ?? .tinted }
+        set { defaults?.set(newValue.rawValue, forKey: "widget.settings.background"); reload() }
+    }
+    static func rotationSpeed(family: String) -> RotationSpeed {
+        let fallback = family == "medium" ? 0 : 1
+        return RotationSpeed(rawValue: defaults?.object(forKey: "widget.settings.rotation.\(family)") as? Int ?? fallback) ?? .normal
+    }
+    static func setRotationSpeed(_ speed: RotationSpeed, family: String) {
+        defaults?.set(speed.rawValue, forKey: "widget.settings.rotation.\(family)")
+        reload()
+    }
+    /// "小常规 · 中关闭 · 大常规" summary for the settings row.
+    static var rotationSummary: String {
+        "小\(rotationSpeed(family: "small").label) · 中\(rotationSpeed(family: "medium").label) · 大\(rotationSpeed(family: "large").label)"
+    }
+    private static func reload() {
+        #if os(iOS)
+        WidgetCenter.shared.reloadAllTimelines()
+        #endif
+    }
     private static var lastCoverTrackID: Int?
     private static var observingCommands = false
 
@@ -49,6 +99,24 @@ enum WidgetBridge {
             updateCover(for: track)
         }
         WidgetCenter.shared.reloadAllTimelines()
+        // Heartbeat while playing: the widget treats state older than
+        // ~45 s as "app killed" and falls back to the paused cover, so
+        // refresh the timestamp (advancing the stored position with it)
+        // every 20 s without reloading timelines.
+        heartbeatTask?.cancel()
+        if isPlaying {
+            heartbeatTask = Task {
+                while !Task.isCancelled {
+                    try? await Task.sleep(nanoseconds: 20_000_000_000)
+                    guard !Task.isCancelled, let defaults else { return }
+                    let now = Date().timeIntervalSince1970
+                    let updatedAt = defaults.double(forKey: "widget.updatedAt")
+                    let position = defaults.double(forKey: "widget.position")
+                    defaults.set(position + max(0, now - updatedAt), forKey: "widget.position")
+                    defaults.set(now, forKey: "widget.updatedAt")
+                }
+            }
+        }
         #endif
     }
 
@@ -143,6 +211,7 @@ enum WidgetBridge {
         let player = PlayerService.shared
         switch command {
         case "toggle": player.togglePlayPause()
+        case "play": if !player.isPlaying { player.togglePlayPause() }
         case "next": player.next()
         case "previous": player.previous()
         default: break
