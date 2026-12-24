@@ -329,6 +329,7 @@ struct SearchView: View {
     private var phoneLayout = PhonePageLayout()
     @StateObject private var session: SearchSession
     @ObservedObject private var mode = AggregateMode.shared
+    @ObservedObject private var toplistsModel = HomeViewModel.aggregateToplists
     @ObservedObject private var history = SearchHistoryStore.shared
     @ObservedObject private var settings = SettingsManager.shared
     @EnvironmentObject private var account: AccountStore
@@ -515,6 +516,9 @@ struct SearchView: View {
                         .accessibilityLabel(searchText.isEmpty ? "热搜" : "搜索建议")
                         .accessibilityHidden(searchKeywords.isEmpty)
                 }
+                if searchText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+                    searchToplists
+                }
                 if !searchText.trimmingCharacters(in: .whitespaces).isEmpty {
                     let aggregating = !mode.searchProviders.isEmpty
                     let model = session.model(aggregating: aggregating)
@@ -526,12 +530,37 @@ struct SearchView: View {
                         .id(aggregating ? session.scope.title : "")
                         .contentCrossfade(on: session.scope)
                 }
-                // Empty query: history and hot keywords only. The 精选
-                // shelves live on the separate 探索 tab.
+                // Empty query: history, hot keywords and the song charts.
+                // Recommended playlists live on the separate 探索 tab,
+                // which has no search field.
                 PlayerClearanceSpacer()
             }
             .appTabRootTitleLift()
             .frame(maxWidth: .infinity, alignment: .leading)
+        }
+    }
+
+    /// Song charts under the search field while the query is empty:
+    /// every aggregated platform's charts in one shelf. No recommended
+    /// playlists here; those are the 探索 tab's shelves.
+    @ViewBuilder
+    private var searchToplists: some View {
+        let providers = mode.browsingProviders
+        if providers.contains(where: { $0.supports(.toplists) }) {
+            VStack(alignment: .leading, spacing: 0) {
+                HomeToplistsSection(model: toplistsModel, contentInset: phoneLayout.contentInset, providers: providers)
+                if toplistsModel.toplists.isEmpty, !toplistsModel.loadingModules.contains(.toplists) {
+                    HStack(spacing: Theme.Spacing.control) {
+                        Text("暂无内容").foregroundStyle(.secondary)
+                        Button("重试") { Task { await toplistsModel.loadToplists(of: providers, force: true) } }
+                    }
+                    .font(Theme.Typography.secondary)
+                    .frame(maxWidth: .infinity, minHeight: 64)
+                }
+            }
+            .environment(\.denseTrackRows, true)
+            .accessibilityIdentifier("searchToplists")
+            .task(id: providers) { await toplistsModel.loadToplists(of: providers) }
         }
     }
 

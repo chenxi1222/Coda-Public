@@ -1,7 +1,8 @@
 import SwiftUI
 
-/// Dedicated Explore tab root: charts and curated playlist shelves,
-/// split from Search as in zhay1's four-item bottom bar.
+/// Dedicated Explore tab root: curated playlist shelves only, no search
+/// field and no charts; split from Search as in zhay1's four-item bottom
+/// bar. The search field and song charts live on the Search tab.
 struct ExploreView: View {
     private var phoneLayout = PhonePageLayout()
 
@@ -24,31 +25,25 @@ struct ExploreView: View {
 
 /// The explore page's browse content, grouped as 精选 / 风格 / 场景 / 更多:
 /// only the chosen group's shelves are built, so each category's playlists
-/// load when its group is first opened. Charts lead the 精选 group.
+/// load when its group is first opened. Recommended playlists lead the
+/// 精选 group; there is no search field here.
 struct ExploreShelves: View {
     @EnvironmentObject private var account: AccountStore
-    @ObservedObject private var aggregate = AggregateMode.shared
     @ObservedObject private var catalog = ExploreCatalog.shared
     @State private var group: ExploreShelfGroup = .featured
     private var phoneLayout = PhonePageLayout()
 
     var body: some View {
         let categories = catalog.categories.filter { $0.group == group }
-        let showsToplists = group == .featured
-            && aggregate.browsingProviders.contains(where: { $0.supports(.toplists) })
         PageSectionStack(spacing: HomeLayout.sectionSpacing) {
             groupChips
                 .pageSection(kind: "explore-groups", estimatedHeight: 44)
                 .aboveHorizontalScroller()
-            if showsToplists {
-                ExploreToplists(providers: aggregate.browsingProviders)
-                    .pageSection(kind: "explore-toplists", estimatedHeight: 380)
-            }
             ForEach(categories) { category in
                 ExploreCategoryShelf(category: category)
                     .pageSection(kind: "explore-category", estimatedHeight: 480)
             }
-            if categories.isEmpty, !showsToplists {
+            if categories.isEmpty {
                 Text("暂无内容")
                     .foregroundStyle(.secondary)
                     .frame(maxWidth: .infinity, minHeight: 180)
@@ -78,33 +73,6 @@ struct ExploreShelves: View {
             Spacer(minLength: 0)
         }
         .padding(.horizontal, phoneLayout.contentInset)
-    }
-}
-
-/// The charts of every aggregated platform in one shelf.
-private struct ExploreToplists: View {
-    let providers: [MusicProvider]
-    private var phoneLayout = PhonePageLayout()
-    @ObservedObject private var model = HomeViewModel.aggregateToplists
-
-    init(providers: [MusicProvider]) { self.providers = providers }
-
-    var body: some View {
-        // The container keeps the shelf exactly one row of the lazy stack.
-        VStack(alignment: .leading, spacing: 0) {
-            HomeToplistsSection(model: model, contentInset: phoneLayout.contentInset, providers: providers)
-            if model.toplists.isEmpty, !model.loadingModules.contains(.toplists) {
-                HStack(spacing: Theme.Spacing.control) {
-                    Text("暂无内容").foregroundStyle(.secondary)
-                    Button("重试") { Task { await model.loadToplists(of: providers, force: true) } }
-                }
-                .font(Theme.Typography.secondary)
-                .frame(maxWidth: .infinity, minHeight: 64)
-            }
-        }
-        .environment(\.denseTrackRows, true)
-        .accessibilityIdentifier("exploreToplists")
-        .task(id: providers) { await model.loadToplists(of: providers) }
     }
 }
 

@@ -8,10 +8,10 @@ enum IOSTab: Hashable {
 extension IOSTab {
     /// Bottom navigation order shared by iPhone and compact windows.
     static let barItems: [GlassTabBar.Item] = [
-        .init(tab: .search, title: "搜索", icon: "magnifyingglass"),
         .init(tab: .home, title: "推荐", icon: "house"),
         .init(tab: .explore, title: "探索", icon: "safari"),
         .init(tab: .library, title: "音乐库", icon: NavigationSymbol.library),
+        .init(tab: .search, title: "搜索", icon: "magnifyingglass"),
     ]
 }
 
@@ -64,7 +64,7 @@ enum WindowLayout {
 }
 
 
-/// Search is the leftmost independent round button; the remaining tabs
+/// Search is the rightmost independent round button; the remaining tabs
 /// share the fully expanded navigation capsule beside it.
 struct GlassTabBar: View {
     struct Item: Identifiable {
@@ -92,14 +92,14 @@ struct GlassTabBar: View {
 
     var body: some View {
         HStack(spacing: 10) {
+            capsule(items: items.filter { $0.tab != .search })
             if let searchItem = items.first(where: { $0.tab == .search }) {
                 searchButton(searchItem)
             }
-            capsule(items: items.filter { $0.tab != .search })
         }
     }
 
-    /// The independent search key at the far left, outside the capsule.
+    /// The independent search key at the far right, outside the capsule.
     private func searchButton(_ item: Item) -> some View {
         Button {
             if selection == item.tab {
@@ -1112,7 +1112,7 @@ enum LandscapeShortcut: Hashable {
     case tab(IOSTab)
     case library(Destination)
 
-    static let leading: [LandscapeShortcut] = [.tab(.search), .tab(.home), .tab(.explore), .tab(.library)]
+    static let leading: [LandscapeShortcut] = [.tab(.home), .tab(.explore), .tab(.library), .tab(.search)]
     static let trailing: [LandscapeShortcut] = [.library(.cloud), .library(.recents), .library(.downloaded), .library(.collections)]
 
     var icon: String {

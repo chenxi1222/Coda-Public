@@ -1138,11 +1138,6 @@ public struct IOSMainWindow: View {
     @available(iOS 26.0, *)
     private var iOS26TabView: some View {
         TabView(selection: $nativeTab) {
-            // Search is the leftmost, independent (separated) tab;
-            // the search field itself lives in the page, not the bar.
-            Tab("搜索", systemImage: "magnifyingglass", value: .search, role: .search) {
-                tabStack(.search) { SearchView(query: "").id(account.sessionRevision) }
-            }
             Tab("推荐", systemImage: "house", value: .home) {
                 tabStack(.home) { HomeView() }
             }
@@ -1157,6 +1152,11 @@ public struct IOSMainWindow: View {
                 } icon: {
                     Image(uiImage: LibraryStackIcon.tabBarImage)
                 }
+            }
+            // Search is the rightmost, independent (separated) tab;
+            // the search field itself lives in the page, not the bar.
+            Tab("搜索", systemImage: "magnifyingglass", value: .search, role: .search) {
+                tabStack(.search) { SearchView(query: "").id(account.sessionRevision) }
             }
         }
         // A tap on the bar goes through `tabSelection`, so it still pushes the pages;
