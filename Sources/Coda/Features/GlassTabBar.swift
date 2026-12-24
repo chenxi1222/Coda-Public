@@ -2,14 +2,15 @@ import QuartzCore
 import SwiftUI
 
 enum IOSTab: Hashable {
-    case home, search, library
+    case home, explore, search, library
 }
 
 extension IOSTab {
     /// Bottom navigation order shared by iPhone and compact windows.
     static let barItems: [GlassTabBar.Item] = [
+        .init(tab: .search, title: "搜索", icon: "magnifyingglass"),
         .init(tab: .home, title: "推荐", icon: "house"),
-        .init(tab: .search, title: "探索", icon: "safari"),
+        .init(tab: .explore, title: "探索", icon: "safari"),
         .init(tab: .library, title: "音乐库", icon: NavigationSymbol.library),
     ]
 }
@@ -63,8 +64,8 @@ enum WindowLayout {
 }
 
 
-/// The navigation capsule stays fully expanded; every tab, search included,
-/// is a regular item in it.
+/// Search is the leftmost independent round button; the remaining tabs
+/// share the fully expanded navigation capsule beside it.
 struct GlassTabBar: View {
     struct Item: Identifiable {
         let tab: IOSTab
@@ -90,11 +91,44 @@ struct GlassTabBar: View {
     }
 
     var body: some View {
+        HStack(spacing: 10) {
+            if let searchItem = items.first(where: { $0.tab == .search }) {
+                searchButton(searchItem)
+            }
+            capsule(items: items.filter { $0.tab != .search })
+        }
+    }
+
+    /// The independent search key at the far left, outside the capsule.
+    private func searchButton(_ item: Item) -> some View {
+        Button {
+            if selection == item.tab {
+                onReselect(item.tab)
+            } else {
+                selection = item.tab
+            }
+        } label: {
+            TabBarItemLabel(title: Text(item.title), icon: item.icon,
+                            isSelected: selection == item.tab)
+                .background {
+                    if selection == item.tab { selectionPill }
+                }
+                .animation(reduceMotion ? nil : settle, value: selection == item.tab)
+        }
+        .buttonStyle(.plain)
+        .accessibilityAddTraits(selection == item.tab ? .isSelected : [])
+        .frame(width: contentHeight, height: contentHeight)
+        .padding(innerInset)
+        .blocksTouchPassThrough(in: Circle())
+        .modifier(LegacyTabSurface())
+    }
+
+    private func capsule(items: [Item]) -> some View {
         GeometryReader { geo in
             let count = max(items.count, 1)
             let cellW = max(geo.size.width, 1) / CGFloat(count)
-            let selectedIndex = items.firstIndex { $0.tab == selection } ?? 0
-            let restX = cellW * (CGFloat(selectedIndex) + 0.5)
+            let selectedIndex = items.firstIndex { $0.tab == selection }
+            let restX = cellW * (CGFloat(selectedIndex ?? 0) + 0.5)
             let pillX = isDragging
                 ? min(max(dragX ?? restX, cellW / 2), geo.size.width - cellW / 2)
                 : restX
@@ -103,6 +137,7 @@ struct GlassTabBar: View {
                 selectionPill
                     .frame(width: cellW, height: contentHeight)
                     .position(x: pillX, y: geo.size.height / 2)
+                    .opacity(selectedIndex == nil ? 0 : 1)
                     .animation(isDragging ? nil : settle, value: selection)
                     .animation(settle, value: isDragging)
 
@@ -124,7 +159,7 @@ struct GlassTabBar: View {
                 }
             }
             .contentShape(Rectangle())
-            .simultaneousGesture(dragGesture(cellW: cellW, count: count))
+            .simultaneousGesture(dragGesture(items: items, cellW: cellW, count: count))
         }
         .frame(height: contentHeight)
         .padding(innerInset)
@@ -142,7 +177,7 @@ struct GlassTabBar: View {
         min(max(Int(x / cellW), 0), count - 1)
     }
 
-    private func dragGesture(cellW: CGFloat, count: Int) -> some Gesture {
+    private func dragGesture(items: [Item], cellW: CGFloat, count: Int) -> some Gesture {
         DragGesture(minimumDistance: 8)
             .onChanged { value in
                 // Wait for a clear horizontal intent before "lifting" the pill,
@@ -1077,14 +1112,15 @@ enum LandscapeShortcut: Hashable {
     case tab(IOSTab)
     case library(Destination)
 
-    static let leading: [LandscapeShortcut] = [.tab(.home), .tab(.search), .tab(.library)]
+    static let leading: [LandscapeShortcut] = [.tab(.search), .tab(.home), .tab(.explore), .tab(.library)]
     static let trailing: [LandscapeShortcut] = [.library(.cloud), .library(.recents), .library(.downloaded), .library(.collections)]
 
     var icon: String {
         switch self {
         case .tab(.home): return "house"
-        case .tab(.search): return "safari"
+        case .tab(.explore): return "safari"
         case .tab(.library): return NavigationSymbol.library
+        case .tab(.search): return "magnifyingglass"
         case .library(.cloud): return "icloud"
         case .library(.recents): return "clock"
         case .library(.downloaded): return "arrow.down"
@@ -1102,8 +1138,9 @@ enum LandscapeShortcut: Hashable {
     var title: String {
         switch self {
         case .tab(.home): return String(localized: "推荐")
-        case .tab(.search): return String(localized: "探索")
+        case .tab(.explore): return String(localized: "探索")
         case .tab(.library): return String(localized: "音乐库")
+        case .tab(.search): return String(localized: "搜索")
         case .library(.cloud): return String(localized: "云盘")
         case .library(.recents): return String(localized: "最近")
         case .library(.downloaded): return String(localized: "下载")

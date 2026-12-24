@@ -364,7 +364,7 @@ struct SearchView: View {
             session.setQuery(newValue)
         }
         .appTabRootNavigationTitle(searchText.isEmpty
-                                ? String(localized: "探索")
+                                ? String(localized: "搜索")
                                 : String(localized: "搜索：\(searchText)"))
         .onChange(of: mode.searchProviders) { session.platformsChanged(to: $0) }
         .task(id: "\(MusicProviderContext.shared.current.rawValue):keywords:\(searchText)") {
@@ -525,10 +525,9 @@ struct SearchView: View {
                                       source: resultsSource(aggregating: aggregating))
                         .id(aggregating ? session.scope.title : "")
                         .contentCrossfade(on: session.scope)
-                } else {
-                    // 探索 has no separate 精选 page in any layout: browse here.
-                    ExploreShelves()
                 }
+                // Empty query: history and hot keywords only. The 精选
+                // shelves live on the separate 探索 tab.
                 PlayerClearanceSpacer()
             }
             .appTabRootTitleLift()

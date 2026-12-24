@@ -1,5 +1,27 @@
 import SwiftUI
 
+/// Dedicated Explore tab root: charts and curated playlist shelves,
+/// split from Search as in zhay1's four-item bottom bar.
+struct ExploreView: View {
+    private var phoneLayout = PhonePageLayout()
+
+    var body: some View {
+        ScenePreservingScrollView {
+            VStack(alignment: .leading, spacing: Theme.Spacing.section) {
+                #if os(iOS)
+                AppTabRootTitleHeader(pageGapBelow: Theme.Spacing.section + 8)
+                #endif
+                ExploreShelves()
+                    .pageHeaderTopPadding(8)
+                PlayerClearanceSpacer()
+            }
+            .appTabRootTitleLift()
+            .frame(maxWidth: .infinity, alignment: .leading)
+        }
+        .appTabRootNavigationTitle(String(localized: "探索"))
+    }
+}
+
 /// The explore page's browse content, grouped as 精选 / 风格 / 场景 / 更多:
 /// only the chosen group's shelves are built, so each category's playlists
 /// load when its group is first opened. Charts lead the 精选 group.

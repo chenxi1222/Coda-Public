@@ -74,8 +74,8 @@ struct MainWindow: View {
 #endif
     @State private var destinationRouter = DestinationRouter()
     @State private var loginRouter = ActionRouter()
-    @State private var popRouters: [IOSTab: ActionRouter] = [.home: ActionRouter(), .search: ActionRouter(), .library: ActionRouter()]
-    @State private var tabVisibility: [IOSTab: TabVisibility] = [.home: TabVisibility(), .search: TabVisibility(), .library: TabVisibility()]
+    @State private var popRouters: [IOSTab: ActionRouter] = [.home: ActionRouter(), .explore: ActionRouter(), .search: ActionRouter(), .library: ActionRouter()]
+    @State private var tabVisibility: [IOSTab: TabVisibility] = [.home: TabVisibility(), .explore: TabVisibility(), .search: TabVisibility(), .library: TabVisibility()]
     @Environment(\.colorScheme) private var colorScheme
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     #if os(iOS)
@@ -120,6 +120,7 @@ struct MainWindow: View {
     @State private var leavingTabCoveredByCoverFlow = false
     @State private var slideCount = 0
     @State private var homePath: [Destination] = []
+    @State private var explorePath: [Destination] = []
     @State private var searchPath: [Destination] = []
     @State private var libraryPath: [Destination] = []
     @State private var searchFocusRequested = false
@@ -139,6 +140,7 @@ struct MainWindow: View {
     private func binding(for tab: IOSTab) -> Binding<[Destination]> {
         switch tab {
         case .home: return $homePath
+        case .explore: return $explorePath
         case .search: return $searchPath
         case .library: return $libraryPath
         }
@@ -203,6 +205,7 @@ struct MainWindow: View {
         stageWithLifecycle
             .onChange(of: accountSession.sessionRevision) { _ in
                 homePath = []
+                explorePath = []
                 searchPath = []
                 libraryPath = []
                 selectedTab = .home
@@ -505,6 +508,7 @@ struct MainWindow: View {
         ZStack {
             ZStack {
                 tabPage(.home, width: size.width) { HomeView() }
+                tabPage(.explore, width: size.width) { ExploreView().id(accountSession.sessionRevision) }
                 tabPage(.search, width: size.width) {
                     SearchView(query: "", focusRequested: $searchFocusRequested).id(accountSession.sessionRevision)
                 }
@@ -608,6 +612,7 @@ struct MainWindow: View {
         let path = binding(for: tab)
         let scrollSection: SidebarItem = switch tab {
         case .home: .home
+        case .explore: .explore
         case .search: .search
         case .library: .account
         }
@@ -777,6 +782,7 @@ struct MainWindow: View {
     private func popToRoot(_ tab: IOSTab) {
         switch tab {
         case .home: homePath = []
+        case .explore: explorePath = []
         case .search: searchPath = []
         case .library: libraryPath = []
         }
@@ -834,6 +840,8 @@ struct MainWindow: View {
             switch item {
             case .home:
                 openShortcut(.tab(.home))
+            case .explore:
+                openShortcut(.tab(.explore))
             case .search:
                 openShortcut(.tab(.search))
             case .account:
@@ -1251,8 +1259,9 @@ struct SidebarDestinationView: View {
         case .settings:
             SettingsView()
                 .navigationTitle("设置")
+        case .explore:
+            ExploreView().id(account.sessionRevision)
         case .search:
-            // 探索 (search plus the 精选 shelves) lives in the detail column on both Mac and iPad.
             SearchView(query: "", focusRequested: searchFocusRequested).id(account.sessionRevision)
         case .likedSongs:
             if account.likedSongsPlaylist != nil || !AggregateMode.shared.providers.isEmpty {
