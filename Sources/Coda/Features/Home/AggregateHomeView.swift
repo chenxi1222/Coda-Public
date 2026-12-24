@@ -52,6 +52,8 @@ struct AggregateHomeView: View {
     }
 
     var body: some View {
+        let slots = model.featureSlots
+        let featured = Set(slots.compactMap { $0.feature?.playlistID })
         ScenePreservingScrollView {
             // The title stays outside the lazy stack: once unloaded it could no
             // longer report that it has scrolled away.
@@ -64,6 +66,12 @@ struct AggregateHomeView: View {
                         categoryChips
                             .pageSection(kind: "home-explore-groups", estimatedHeight: 44)
                             .aboveHorizontalScroller()
+                        if category == .featured {
+                            AggregateFeaturedRow(slots: slots, resetKey: providerKey)
+                                .equatable()
+                                .pageSection(kind: "home-featured", estimatedHeight: 380)
+                                .pageHeaderTopPadding(8)
+                        }
                         if category == .featured, settings.enhancedFeaturesEnabled {
                             AggregateRoamingBannerCard(showConfigSheet: $showRoamingConfig)
                                 .padding(.horizontal, phoneLayout.contentInset)
@@ -72,7 +80,7 @@ struct AggregateHomeView: View {
                         }
                         // One flat list, one view per section: platforms that expand into a
                         // changing number of rows make the lazy stack lose track of its rows.
-                        let sections = AggregateSection.all(in: model.homes, featured: [])
+                        let sections = AggregateSection.all(in: model.homes, featured: featured)
                             .filter { category.includes($0) }
                         if sections.isEmpty, category != .featured {
                             Text("暂无内容")
@@ -141,6 +149,139 @@ struct AggregateHomeView: View {
     }
 }
 
+/// 「专属精选推荐」: one row of tall cards across all platforms.
+private struct AggregateFeaturedRow: View, Equatable {
+    static func == (lhs: Self, rhs: Self) -> Bool {
+        lhs.slots == rhs.slots && lhs.resetKey == rhs.resetKey
+    }
+
+    private let slots: [AggregateFeatureSlot]
+    private let resetKey: String
+    private var phoneLayout = PhonePageLayout()
+
+    /// Before the first platform's page exists, the row is all placeholders.
+    init(slots: [AggregateFeatureSlot], resetKey: String) {
+        self.slots = slots.isEmpty ? (0..<5).map { .placeholder(id: "initial\($0)") } : slots
+        self.resetKey = resetKey
+    }
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: Theme.Spacing.control) {
+            Text("专属精选推荐")
+                .font(Theme.Typography.sectionTitle.bold())
+                .accessibilityAddTraits(.isHeader)
+                .padding(.horizontal, phoneLayout.contentInset)
+                .aboveHorizontalScroller()
+            HorizontalPagingScrollView(itemCount: slots.count, resetKey: resetKey,
+                                       pageSize: 10, horizontalInset: phoneLayout.contentInset,
+                                       spacing: Theme.Spacing.control,
+                                       paginatesLocally: false) { visibleCount in
+                LazyHStack(spacing: Theme.Spacing.control) {
+                    ForEach(slots.prefix(visibleCount)) { slot in
+                        if let feature = slot.feature {
+                            AggregateFeatureCard(feature: feature)
+                                .equatable()
+                        } else {
+                            SkeletonView(cornerRadius: Theme.Radius.cover)
+                                .frame(width: FeaturedCard.width, height: FeaturedCard.height)
+                                .accessibilityElement(children: .ignore)
+                                .accessibilityLabel("正在加载推荐卡片")
+                        }
+                    }
+                }
+                .frame(height: FeaturedCard.height)
+            } placeholder: {
+                EmptyView()
+            }
+            .compatScrollClipDisabled()
+        }
+        .accessibilityElement(children: .contain)
+        .accessibilityIdentifier("aggregateFeaturedRow")
+    }
+}
+
+private struct AggregateFeatureCard: View, Equatable {
+    static func == (lhs: Self, rhs: Self) -> Bool { lhs.feature == rhs.feature }
+
+    let feature: AggregateFeature
+    @Environment(\.openDestination) private var openDestination
+    @State private var isHovering = false
+    @State private var hoverExit: Task<Void, Never>?
+    private let player = PlayerService.shared
+
+    init(feature: AggregateFeature) { self.feature = feature }
+
+    var body: some View {
+        Button(action: open) {
+            FeaturedCard(provider: feature.provider, coverURL: feature.coverURL, headline: feature.headline,
+                         caption: feature.caption, detail: feature.detail, hidesMark: isHovering)
+                #if os(macOS)
+                // Inside the label, so the button scales with its card.
+                .overlay(alignment: .topTrailing) { playButton }
+                #endif
+        }
+        // FeaturedCard already carries its own shared cached shadow.
+        .buttonStyle(InteractiveCardStyle(showShadow: false))
+        #if os(iOS)
+        // On iOS a button inside another's label may lose its taps.
+        .overlay(alignment: .topTrailing) { playButton }
+        #endif
+        .scrollAwareHover(perform: hover)
+        .onDisappear {
+            hoverExit?.cancel()
+            isHovering = false
+        }
+        .contextMenu { Button("播放", systemImage: "play.fill", action: play) }
+        .accessibilityAction(named: "播放", play)
+    }
+
+    @ViewBuilder
+    private var playButton: some View {
+        ZStack {
+            if isHovering {
+                FeaturedCardPlayButton(provider: feature.provider, visible: true, action: play)
+                    .transition(.opacity.combined(with: .scale(scale: 0.7)))
+            }
+        }
+        .animation(AppAnimation.spring, value: isHovering)
+    }
+
+    private func hover(_ hovering: Bool) {
+        hoverExit?.cancel()
+        #if os(iOS)
+        // Pencil hovering ends as the tip touches down; the button must outlive
+        // that tap instead of letting it fall through to the card.
+        if !hovering {
+            hoverExit = Task {
+                try? await Task.sleep(nanoseconds: 400_000_000)
+                if !Task.isCancelled { isHovering = false }
+            }
+            return
+        }
+        #endif
+        isHovering = hovering
+    }
+
+    private func open() {
+        if case .open(let destination) = feature.action { openDestination(destination) } else { play() }
+    }
+
+    private func play() {
+        switch feature.action {
+        case .fm(let provider): player.startFM(provider: provider)
+        case .qqScene: player.startFM(provider: .qq, qqScene: .guessYouLike)
+        case .qishuiScene: player.playQishuiScene(.defaultRecommendation)
+        case .open:
+            if !feature.tracks.isEmpty {
+                player.play(tracks: feature.tracks, source: .none)
+            } else if let id = feature.playlistID {
+                player.play(context: .playlist(id: id, name: feature.headline))
+            }
+        }
+    }
+}
+
+/// One section of one platform, as data.
 private struct AggregateSection: Identifiable, Equatable {
     enum Content: Equatable {
         case failure(title: String, message: String)
@@ -218,10 +359,8 @@ private struct AggregateSection: Identifiable, Equatable {
         let shelves = Dictionary(home.playlistShelves(excluding: featured).map { ($0.slot, $0.playlists) },
                                  uniquingKeysWith: { first, _ in first })
         var result: [AggregateSection] = []
-        if !home.daily.isEmpty {
-            result.append(.init(id: "daily:\(home.id)", home: home,
-                                content: .songs(home.daily, title: home.dailyTitle, page: .daily(home.provider))))
-        } else if !home.isLoadingDaily, let error = home.dailyError {
+        // Daily songs live in their featured card; only a failure needs a row here.
+        if home.daily.isEmpty, !home.isLoadingDaily, let error = home.dailyError {
             result.append(.init(id: "daily:\(home.id)", home: home,
                                 content: .failure(title: home.dailyTitle, message: error)))
         }
