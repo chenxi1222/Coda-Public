@@ -821,22 +821,6 @@ public struct IOSMainWindow: View {
         UIDevice.current.userInterfaceIdiom == .phone && verticalSizeClass == .compact
     }
 
-    /// Bottom bar style setting: default off keeps the previous (1.1.9)
-    /// bar (iOS 26 native `TabView` bar with its mini player accessory,
-    /// `GlassTabBar` before that); on shows the custom Apple Music
-    /// three-piece bar in portrait.
-    private var usesCustomBottomBar: Bool {
-        settings.enhancedFeaturesEnabled && settings.appleMusicBottomBarEnabled && !isPhoneLandscape
-    }
-
-    /// Bottom content margin reserving room for the custom bar over the
-    /// iOS 26 `TabView` (whose own bar is hidden then). Zero when the
-    /// native bar is in use; callers pass `nil` in that case so SwiftUI
-    /// keeps its automatic scroll margins.
-    private var customBottomBarClearance: CGFloat {
-        usesCustomBottomBar ? 126 : 0
-    }
-
     /// The app's intended scheme, read on this ancestor so the search-active
     /// tab environment can't invert it (#31).
     private var resolvedColorScheme: ColorScheme {
@@ -1115,14 +1099,14 @@ public struct IOSMainWindow: View {
             customTabInterface
                 .modifier(MiniPlayerAccessoryModifier(
                     transitionNamespace: nowPlayingTransition,
-                    isEnabled: !isPhoneLandscape && !usesCustomBottomBar
+                    isEnabled: !isPhoneLandscape
                 ))
         }
         #else
         customTabInterface
             .modifier(MiniPlayerAccessoryModifier(
                 transitionNamespace: nowPlayingTransition,
-                isEnabled: !isPhoneLandscape && !usesCustomBottomBar
+                isEnabled: !isPhoneLandscape
             ))
         #endif
     }
@@ -1130,50 +1114,25 @@ public struct IOSMainWindow: View {
     #if compiler(>=6.2)
     @available(iOS 26.0, *)
     private var iOS26TabInterface: some View {
-        // Scroll minimization: the native bar keeps the existing
-        // always-minimize behavior. The custom three-piece bar hides the
-        // native bar instead, so it must not minimize.
-        let shouldMinimizeOnScroll = !usesCustomBottomBar
-        let hidesNativeBar = isPhoneLandscape || usesCustomBottomBar
         // Pass `nil` while the native bar is up so SwiftUI keeps automatic
         // scroll margins for `.tabBarMinimizeBehavior(.onScrollDown)`
         // instead of overriding them with 0.
         let bottomContentMargin: CGFloat? = isPhoneLandscape
             ? LandscapeChromeBar.height
-            : (usesCustomBottomBar ? customBottomBarClearance : nil)
-        return ZStack(alignment: .bottom) {
-            iOS26TabView
-                .tabBarMinimizeBehavior(shouldMinimizeOnScroll ? .onScrollDown : .never)
-                .modifier(MiniPlayerAccessoryModifier(
-                    transitionNamespace: nowPlayingTransition,
-                    isEnabled: !isPhoneLandscape && !usesCustomBottomBar
-                ))
-                // Turned, the tab bar gives way to `LandscapeChromeBar`; a custom
-                // bottom bar replaces it in portrait. Neither is done with
-                // modifiers on the tabs themselves (`.toolbar(_:for: .tabBar)`,
-                // `.safeAreaInset`): with those in place the bar's bottom accessory stopped
-                // being found as the Now Playing zoom source, so the player grew out of, and
-                // shrank back into, the middle of the screen.
-                .contentMargins(.bottom, bottomContentMargin)
-                .background(NativeTabBarVisibility(hidesBar: hidesNativeBar))
-
-            // Custom bars carry their own mini player (with live lyrics) and
-            // Now Playing transition source; the accessory above is disabled
-            // while one is up so the source ID is never registered twice.
-            // Landscape never reaches here: `usesCustomBottomBar` is false
-            // then and `LandscapeChromeBar` takes over.
-            if usesCustomBottomBar {
-                AppleMusicCollapsibleTabBar(
-                    selectedTab: tabSelection,
-                    onReselect: popToRoot,
-                    onOpenSearch: {
-                        searchPath = []
-                    },
-                    transitionNamespace: nowPlayingTransition
-                )
-                .padding(.bottom, 6)
-            }
-        }
+            : nil
+        return iOS26TabView
+            .tabBarMinimizeBehavior(.onScrollDown)
+            .modifier(MiniPlayerAccessoryModifier(
+                transitionNamespace: nowPlayingTransition,
+                isEnabled: !isPhoneLandscape
+            ))
+            // Turned, the tab bar gives way to `LandscapeChromeBar`. This is not done with
+            // modifiers on the tabs themselves (`.toolbar(_:for: .tabBar)`,
+            // `.safeAreaInset`): with those in place the bar's bottom accessory stopped
+            // being found as the Now Playing zoom source, so the player grew out of, and
+            // shrank back into, the middle of the screen.
+            .contentMargins(.bottom, bottomContentMargin)
+            .background(NativeTabBarVisibility(hidesBar: isPhoneLandscape))
     }
 
     @available(iOS 26.0, *)
@@ -1223,24 +1182,10 @@ public struct IOSMainWindow: View {
             .onChange(of: selectedTab) { pagerTab = $0 }
 
             if !isPhoneLandscape {
-                if usesCustomBottomBar {
-                    // Fixed symmetric three-piece bar (also before iOS 26,
-                    // where there is no native collapse to hand off to).
-                    AppleMusicCollapsibleTabBar(
-                        selectedTab: tabSelection,
-                        onReselect: popToRoot,
-                        onOpenSearch: {
-                            searchPath = []
-                        },
-                        transitionNamespace: nowPlayingTransition
-                    )
-                    .padding(.bottom, 8)
-                } else {
-                    GlassTabBar(items: IOSTab.barItems, selection: tabSelection, onReselect: popToRoot)
-                        .frame(height: Theme.Layout.FloatingChrome.tabBarHeight)
-                        .padding(.horizontal, Theme.Layout.FloatingChrome.horizontalMargin)
-                        .padding(.bottom, Theme.Layout.FloatingChrome.bottomMargin)
-                }
+                GlassTabBar(items: IOSTab.barItems, selection: tabSelection, onReselect: popToRoot)
+                    .frame(height: Theme.Layout.FloatingChrome.tabBarHeight)
+                    .padding(.horizontal, Theme.Layout.FloatingChrome.horizontalMargin)
+                    .padding(.bottom, Theme.Layout.FloatingChrome.bottomMargin)
             }
         }
     }

@@ -2215,10 +2215,6 @@ final class PlayerService: ObservableObject {
         }
         #endif
         if showsLyrics { return .milliseconds(33) }
-        let settings = SettingsManager.shared
-        if settings.enhancedFeaturesEnabled && settings.appleMusicBarLiveLyricsEnabled && !settings.lowPowerMode {
-            return .milliseconds(180)
-        }
         return .milliseconds(200)
     }
 

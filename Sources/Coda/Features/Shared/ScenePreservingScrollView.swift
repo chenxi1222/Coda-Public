@@ -774,17 +774,6 @@ private final class SceneScrollPosition: NSObject, ObservableObject {
                 guard !self.applying, !self.followLeadingInset(of: scroll) else { return }
                 if self.restoring { self.scheduleRestore() }
                 else if !self.suspended && !self.startsAtTop { self.offset = self.recorded(scroll) }
-                if !self.suspended {
-                    if Thread.isMainThread {
-                        MainActor.assumeIsolated {
-                            SafariBarScrollController.shared.handleScroll(scrollView: scroll)
-                        }
-                    } else {
-                        Task { @MainActor in
-                            SafariBarScrollController.shared.handleScroll(scrollView: scroll)
-                        }
-                    }
-                }
             },
             scroll.observe(\.contentSize, options: [.new]) { [weak self] _, _ in
                 if self?.restoring == true { self?.scheduleRestore() }

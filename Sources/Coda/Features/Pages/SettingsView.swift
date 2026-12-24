@@ -316,17 +316,6 @@ private struct GeneralSettingsPage: View {
         #else
         SettingsPageForm {
             Section { themePicker }
-            if UIDevice.current.userInterfaceIdiom == .phone {
-                Section {
-                    toggle("Apple Music 底栏样式", detail: "默认关闭，使用之前的底栏样式；开启后切换为 Apple Music 三段式底栏（滚动收缩）", isOn: $settings.appleMusicBottomBarEnabled)
-                    if settings.appleMusicBottomBarEnabled {
-                        toggle("底栏独立搜索标签", detail: "在三段式底栏左侧多显示一个搜索标签", isOn: $settings.appleMusicBarShowSearchTab)
-                        toggle("底栏实时歌词", detail: "在三段式底栏迷你播放器里显示实时歌词行", isOn: $settings.appleMusicBarLiveLyricsEnabled)
-                    }
-                } header: {
-                    Text("底部导航栏")
-                }
-            }
             Section {
                 toggle("播放页常亮", detail: "停留在播放页时屏幕不会自动锁定", isOn: $settings.keepNowPlayingAwake)
                 toggle("锁屏歌词", detail: "在锁屏、控制中心与车载歌名位置实时显示当前歌词", isOn: $settings.showLockScreenLyrics)

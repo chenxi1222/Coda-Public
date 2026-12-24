@@ -555,10 +555,6 @@ final class SettingsManager: ObservableObject {
         static let homeSnapshotCacheEnabled = "settings.homeSnapshotCacheEnabled"
         static let showRecentCollectionsSection = "settings.showRecentCollectionsSection"
         static let hideHomePlaylistsAndRadios = "settings.hideHomePlaylistsAndRadios"
-        // MARK: 底部导航栏（mihua17 v1.5.1）
-        static let appleMusicBottomBarEnabled = "settings.appleMusicBottomBarEnabled"
-        static let appleMusicBarShowSearchTab = "settings.appleMusicBarShowSearchTab"
-        static let appleMusicBarLiveLyricsEnabled = "settings.appleMusicBarLiveLyricsEnabled"
     }
 
     /// The tier the current network asks for. Set by the network's slider;
@@ -912,33 +908,6 @@ final class SettingsManager: ObservableObject {
     @Published var titleMarqueeEnabled: Bool {
         didSet {
             UserDefaults.standard.set(titleMarqueeEnabled, forKey: Keys.titleMarqueeEnabled)
-        }
-    }
-
-    // MARK: - 底部导航栏
-
-    /// Apple Music three-piece bottom bar style. Default OFF: the previous
-    /// (1.1.9) bar is used — iOS 26 native TabView bar with its mini player
-    /// accessory, GlassTabBar before that. Turn on for the custom bar.
-    @Published var appleMusicBottomBarEnabled: Bool {
-        didSet {
-            UserDefaults.standard.set(appleMusicBottomBarEnabled, forKey: Keys.appleMusicBottomBarEnabled)
-        }
-    }
-
-    /// Shows the third "搜索" tab inside the Apple Music collapsible bottom
-    /// bar (default OFF so 推荐/探索 don't duplicate Search; upstream Issue #17).
-    @Published var appleMusicBarShowSearchTab: Bool {
-        didSet {
-            UserDefaults.standard.set(appleMusicBarShowSearchTab, forKey: Keys.appleMusicBarShowSearchTab)
-        }
-    }
-
-    /// Displays the real-time synced lyric line inside the bottom-bar
-    /// mini-player (default OFF; upstream Issue #22).
-    @Published var appleMusicBarLiveLyricsEnabled: Bool {
-        didSet {
-            UserDefaults.standard.set(appleMusicBarLiveLyricsEnabled, forKey: Keys.appleMusicBarLiveLyricsEnabled)
         }
     }
 
@@ -1792,11 +1761,6 @@ final class SettingsManager: ObservableObject {
         embedAudioMetadataOnDownload = defaults.object(forKey: Keys.embedAudioMetadataOnDownload) as? Bool ?? true
         titleMarqueeEnabled = defaults.object(forKey: Keys.titleMarqueeEnabled) as? Bool ?? true
 
-        // Bottom bar: default OFF keeps the previous (1.1.9) bar style;
-        // the Apple Music three-piece bar is opt-in from Settings.
-        appleMusicBottomBarEnabled = defaults.object(forKey: Keys.appleMusicBottomBarEnabled) as? Bool ?? false
-        appleMusicBarShowSearchTab = defaults.object(forKey: Keys.appleMusicBarShowSearchTab) as? Bool ?? false
-        appleMusicBarLiveLyricsEnabled = defaults.object(forKey: Keys.appleMusicBarLiveLyricsEnabled) as? Bool ?? false
         Keys.legacyAutoMixKeys.forEach(defaults.removeObject(forKey:))
         #if os(iOS)
         keepNowPlayingAwake = defaults.bool(forKey: Keys.keepNowPlayingAwake)
