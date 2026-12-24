@@ -1015,9 +1015,6 @@ private struct ExperimentalFeaturesSettingsSection: View {
             DetailedToggleRow("记录听歌统计",
                    detail: "记录听歌时长生成听歌报告；关闭后暂停新增记录（省电），已有报告仍可浏览",
                    isOn: $settings.listeningStatsEnabled)
-            DetailedToggleRow("接收开发者远程公告",
-                   detail: "启动时检查开发者公告（节日提示与重要通知），同一公告只显示一次",
-                   isOn: $settings.remoteAnnouncementsEnabled)
             DetailedToggleRow("轻量省电模式",
                    detail: "开启后旁路实时音效 DSP 以省电，专业音效暂不生效；关闭后恢复常规音效配置",
                    isOn: $settings.lowPowerMode)

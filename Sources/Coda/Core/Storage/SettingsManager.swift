@@ -540,7 +540,6 @@ final class SettingsManager: ObservableObject {
         static let showInAppVolumeControl = "settings.showInAppVolumeControl"
         static let preferSystemVolumeHUD = "settings.preferSystemVolumeHUD"
         static let dynamicIslandPullDownEnabled = "settings.dynamicIslandPullDownEnabled"
-        static let remoteAnnouncementsEnabled = "settings.remoteAnnouncementsEnabled"
         static let listeningStatsEnabled = "settings.listeningStatsEnabled"
         static let reportPosterAuthorName = "settings.reportPosterAuthorName"
         // MARK: 歌单/曲库/首页（mihua17 v1.5.1）
@@ -1647,15 +1646,6 @@ final class SettingsManager: ObservableObject {
         didSet { UserDefaults.standard.set(dynamicIslandPullDownEnabled, forKey: Keys.dynamicIslandPullDownEnabled) }
     }
 
-    /// Allows checking GitHub `announcement.json` on launch for developer
-    /// greetings / notices (default ON).
-    @Published var remoteAnnouncementsEnabled: Bool {
-        didSet {
-            RunLog.setting("接收开发者远端公告与节日提示", oldValue, remoteAnnouncementsEnabled)
-            UserDefaults.standard.set(remoteAnnouncementsEnabled, forKey: Keys.remoteAnnouncementsEnabled)
-        }
-    }
-
     /// Records listening time for the listening report (default ON).
     @Published var listeningStatsEnabled: Bool {
         didSet {
@@ -1884,7 +1874,6 @@ final class SettingsManager: ObservableObject {
         #else
         dynamicIslandPullDownEnabled = defaults.object(forKey: Keys.dynamicIslandPullDownEnabled) as? Bool ?? false
         #endif
-        remoteAnnouncementsEnabled = defaults.object(forKey: Keys.remoteAnnouncementsEnabled) as? Bool ?? true
         listeningStatsEnabled = defaults.object(forKey: Keys.listeningStatsEnabled) as? Bool ?? true
         let storedReportAuthor = defaults.string(forKey: Keys.reportPosterAuthorName)?
             .trimmingCharacters(in: .whitespacesAndNewlines)

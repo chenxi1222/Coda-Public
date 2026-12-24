@@ -905,7 +905,6 @@ public struct IOSMainWindow: View {
             }
             .loginSheet(isPresented: $showLogin)
             .modifier(FirstLaunchOnboarding())
-            .modifier(RemoteAnnouncementHost())
             .background {
                 if settings.enhancedFeaturesEnabled && settings.dynamicIslandPullDownEnabled {
                     DynamicIslandPullDownHost(isEnabled: true) {
