@@ -34,6 +34,8 @@ targets:
     dependencies:
       - package: Coda
         product: CodaCore
+      - target: CodaWidget
+        embed: true
     settings:
       base:
         # CODE_SIGN_ENTITLEMENTS is deliberately NOT set here. Target-level build
@@ -46,6 +48,23 @@ targets:
           DEVELOPMENT_TEAM: 9ZGVJ862WJ
         Release:
           DEVELOPMENT_TEAM: M2DXV97G43
+  CodaWidget:
+    type: app-extension
+    platform: iOS
+    sources:
+      - path: CodaWidget/CodaWidget.swift
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: wow.caicai.coda.widget
+        INFOPLIST_FILE: CodaWidget/Info.plist
+        CODE_SIGN_ENTITLEMENTS: CodaWidget/CodaWidget.entitlements
+        GENERATE_INFOPLIST_FILE: NO
+        IPHONEOS_DEPLOYMENT_TARGET: "16.0"
+        MARKETING_VERSION: "1.2.1"
+        CURRENT_PROJECT_VERSION: "1"
+        SKIP_INSTALL: YES
+        SWIFT_VERSION: "5.0"
+        TARGETED_DEVICE_FAMILY: "1,2"
   CodaIOSCoreTests:
     type: bundle.unit-test
     platform: iOS
