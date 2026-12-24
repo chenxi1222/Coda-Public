@@ -8,8 +8,7 @@ extension AggregateMode {
         let isLiked = { (playlist: PlaylistSummary) in playlist.isLikedSongsList || playlist.id == likedID }
         let rest = all.filter { !isLiked($0) }
         let grouped = all.filter(isLiked) + rest.filter { isCreated($0, on: provider) } + rest.filter { !isCreated($0, on: provider) }
-        // Per-platform custom order (StudioSidebarPlaylistOrderSheet) wins within the platform.
-        return PlaylistOrderStore.shared.ordered(grouped, for: provider)
+        return grouped
     }
 }
 
@@ -65,11 +64,9 @@ struct PlatformPlaylistsView: View {
     let provider: MusicProvider
     @EnvironmentObject private var account: AccountStore
     @ObservedObject private var mode = AggregateMode.shared
-    @ObservedObject private var playlistOrderStore = PlaylistOrderStore.shared
     @AppStorage(LibraryPlaylistOrder.storageKey) private var storedOrder = ""
 
     var body: some View {
-        let _ = playlistOrderStore.orders
         let likedID = provider == account.provider ? account.likedSongsPlaylist?.id : nil
         let entries = mode.orderedPlaylists(of: provider, likedID: likedID)
             .map { LibraryPlaylistEntry(playlist: $0, provider: provider) }
@@ -274,7 +271,6 @@ struct AggregateLibrarySections: View {
     @ObservedObject private var collections = AggregateCollections.shared
     @ObservedObject private var recentCollections = RecentCollectionHistory.shared
     @ObservedObject private var settings = SettingsManager.shared
-    @ObservedObject private var playlistOrderStore = PlaylistOrderStore.shared
     @Environment(\.openDestination) private var openDestination
     var sectionSpacing: CGFloat = Theme.Spacing.control
     /// The enclosing List already insets its section contents.
@@ -289,12 +285,10 @@ struct AggregateLibrarySections: View {
     @State private var newPlaylistName = ""
     @State private var draggingProvider: MusicProvider?
     @State private var lastPlatformReorderStamp: (from: MusicProvider, to: MusicProvider, time: TimeInterval)?
-    @State private var reorderProvider: MusicProvider?
 
     private var inset: CGFloat { insetsHeaders ? Theme.Layout.contentInset : 0 }
 
     var body: some View {
-        let _ = playlistOrderStore.orders
         if settings.enhancedFeaturesEnabled && settings.mergedCollectionEnabled && !mode.providers.isEmpty {
             MergedCollectionLibraryBanner()
                 .padding(.horizontal, inset)
@@ -506,10 +500,6 @@ struct AggregateLibrarySections: View {
                 storedOrder = ordered.map { LibraryPlaylistOrder.encode($0.map(\.id)) } ?? ""
             }
         }
-        .sheet(item: $reorderProvider) { provider in
-            StudioSidebarPlaylistOrderSheet(provider: provider)
-                .environmentObject(account)
-        }
     }
 
     // MARK: - By platform
@@ -659,11 +649,6 @@ struct AggregateLibrarySections: View {
         } label: { Label("播放", systemImage: "play") }
         Button { openDestination(.playlist(entry.playlist.id)) } label: {
             Label("打开歌单", systemImage: "music.note.list")
-        }
-        Button {
-            reorderProvider = entry.provider
-        } label: {
-            Label("调整\(entry.provider.name)歌单排序", systemImage: "arrow.up.arrow.down")
         }
         if canRename(entry) || canDelete(entry) || canUnsubscribe(entry) { Divider() }
         if canRename(entry) {

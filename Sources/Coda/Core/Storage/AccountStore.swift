@@ -143,7 +143,6 @@ final class AccountStore: ObservableObject {
         // Plugin platforms register first, so their saved logins restore.
         await PluginManager.shared.bootstrap()
         observeLibraryNetwork()
-        AggregateMode.shared.hydrateCachedLibraries()
         // Adopting another base account bootstraps that one instead.
         if await AggregateMode.shared.adoptBase() { return }
         bootstrapGeneration += 1
@@ -234,9 +233,6 @@ final class AccountStore: ObservableObject {
         }
         libraryRevision += 1
         saveSnapshot()
-        if fetchedPlaylists != nil || fetchedLiked != nil {
-            persistLibraryCache()
-        }
         if provider.descriptor.keepsPlaylistsOffline { syncPlaylistContents() }
     }
 
@@ -323,7 +319,6 @@ final class AccountStore: ObservableObject {
         // A library fetch started before creation must not overwrite this result.
         libraryRefresh.invalidate()
         userPlaylists = [playlist] + userPlaylists.filter { $0.id != playlist.id }
-        persistLibraryCache()
     }
 
     func renameCreatedPlaylist(id: Int, name: String) {
@@ -332,7 +327,6 @@ final class AccountStore: ObservableObject {
         let owner = provider(for: id)
         guard owner == provider else { AggregateMode.shared.rename(playlistID: id, name: name, on: owner); return }
         if let index = userPlaylists.firstIndex(where: { $0.id == id }) { userPlaylists[index].name = name }
-        persistLibraryCache()
     }
 
     func removeCreatedPlaylist(id: Int) {
@@ -341,7 +335,6 @@ final class AccountStore: ObservableObject {
         let owner = provider(for: id)
         guard owner == provider else { AggregateMode.shared.remove(playlistID: id, on: owner); return }
         userPlaylists.removeAll { $0.id == id }
-        persistLibraryCache()
     }
 
     func isLiked(_ trackID: Int) -> Bool {
@@ -490,7 +483,6 @@ final class AccountStore: ObservableObject {
         }
         guard session == sessionRevision, scope == offlineScope else { return }
         saveSnapshot()
-        persistLibraryCache()
         libraryRevision += 1
         let activeTrack = PlayerService.shared.currentTrack?.id == trackID ? PlayerService.shared.currentTrack : nil
         MergedCollectionStore.shared.notifyTrackLikeMutation(
@@ -519,10 +511,8 @@ final class AccountStore: ObservableObject {
         PlayerService.shared.resetForMusicAccountChange()
         let platform = provider.platform
         let credentials = platform.sessionCredentials
-        let signedOutUserID = profile.map { String($0.userId) }
         try platform.clearSession()
         AccountSnapshotStorage.shared.clear()
-        LibraryPlaylistsCache.shared.clear(provider: provider, userID: signedOutUserID)
         // Revoked before anything else may become active; the sign-out stands either way.
         var revokeFailure: Error?
         if revoking {
@@ -550,22 +540,7 @@ final class AccountStore: ObservableObject {
             userPlaylists = []
             likedAlbums = []
             likedArtists = []
-            if let value,
-               let cached = LibraryPlaylistsCache.shared.load(provider: provider, userID: String(value.userId)) {
-                userPlaylists = cached.playlists.map(PlatformCatalogStore.shared.applyingLikedCover)
-                likedTrackIDs = Set(cached.likedTrackIDs)
-            }
         }
-    }
-
-    private func persistLibraryCache() {
-        guard let uid = profile?.userId else { return }
-        LibraryPlaylistsCache.shared.save(
-            provider: provider,
-            userID: String(uid),
-            playlists: userPlaylists,
-            likedTrackIDs: likedTrackIDs
-        )
     }
 
     /// Kept for platforms whose credentials carry a fingerprint, the only
