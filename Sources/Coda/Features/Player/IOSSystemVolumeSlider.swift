@@ -1,127 +1,23 @@
-import SwiftUI
 #if os(iOS)
 import AVFAudio
 import MediaPlayer
-#endif
+import SwiftUI
 
-/// Cross-platform in-app volume bar with explicit `-` / slider / `+`
-/// buttons and a visible percentage. On iOS this view does NOT mount an
-/// `MPVolumeView`, so pressing the physical volume buttons always
-/// displays the native system volume HUD (mihua17 v1.5.1).
-struct InAppVolumeControlBar: View {
-    @ObservedObject var player: PlayerService
-    var trackHeight: CGFloat = NowPlayingSliderStyle.trackHeight
-    var fillColor: Color = .white
-    var trackColor: Color = .white.opacity(NowPlayingSliderStyle.trackOpacity)
-    var buttonTint: Color = .white.opacity(0.88)
-    var showsPercentage = true
-    var buttonSize: CGFloat = 28
-
-    private let step: Float = 0.08
-
-    var body: some View {
-        HStack(spacing: 10) {
-            Button {
-                adjust(by: -step)
-            } label: {
-                Image(systemName: player.volume <= 0.001 ? "speaker.slash.fill" : "speaker.wave.1.fill")
-                    .font(.system(size: max(13, buttonSize * 0.48), weight: .semibold))
-                    .foregroundStyle(buttonTint)
-                    .frame(width: buttonSize, height: buttonSize)
-                    .background(fillColor.opacity(0.12), in: Circle())
-                    .contentShape(Circle())
-            }
-            .buttonStyle(.plain)
-            .accessibilityLabel("减小音量")
-
-            PlayerSlider(
-                fraction: Double(player.volume),
-                fillColor: fillColor,
-                trackColor: trackColor,
-                trackHeight: trackHeight,
-                onChanged: { value in
-                    player.volume = Float(min(max(value, 0), 1))
-                }
-            )
-            .frame(height: max(28, buttonSize))
-            .frame(maxWidth: .infinity)
-            .layoutPriority(1)
-
-            Button {
-                adjust(by: step)
-            } label: {
-                Image(systemName: "speaker.wave.3.fill")
-                    .font(.system(size: max(13, buttonSize * 0.48), weight: .semibold))
-                    .foregroundStyle(buttonTint)
-                    .frame(width: buttonSize, height: buttonSize)
-                    .background(fillColor.opacity(0.12), in: Circle())
-                    .contentShape(Circle())
-            }
-            .buttonStyle(.plain)
-            .accessibilityLabel("增大音量")
-
-            if showsPercentage {
-                Text("\(Int((player.volume * 100).rounded()))%")
-                    .font(.caption.monospacedDigit().weight(.medium))
-                    .foregroundStyle(buttonTint.opacity(0.85))
-                    .frame(minWidth: 34, alignment: .trailing)
-            }
-        }
-    }
-
-    private func adjust(by delta: Float) {
-        let clamped = min(max(player.volume + delta, 0), 1)
-        player.volume = (clamped * 100).rounded() / 100
-    }
-}
-
-#if os(iOS)
 /// Native volume interaction with the player's existing compact artwork.
-/// Mounting `MPVolumeView` replaces the system volume HUD while on
-/// screen; when `preferSystemVolumeHUD` is on, `InAppVolumeControlBar`
-/// is used instead so hardware keys always show the system HUD.
 struct IOSSystemVolumeSlider: View {
     var trackHeight: CGFloat = NowPlayingSliderStyle.trackHeight
     var showsLevelIcon = false
-    var showsStepButtons = false
     @StateObject private var volume = SystemVolume()
-    @State private var nudgeDelta: Float = 0
-    @State private var nudgeToken: Int = 0
 
     var body: some View {
         HStack(spacing: Theme.Spacing.control) {
-            if showsStepButtons {
-                stepButton(icon: "minus", label: "减小系统音量") { nudge(by: -0.0625) }
-            }
-            SystemVolumeBridge(trackHeight: trackHeight, nudgeDelta: nudgeDelta, nudgeToken: nudgeToken)
+            SystemVolumeBridge(trackHeight: trackHeight)
                 .frame(maxWidth: .infinity)
                 .layoutPriority(1)
-            if showsStepButtons {
-                stepButton(icon: "plus", label: "增大系统音量") { nudge(by: 0.0625) }
-            }
             if showsLevelIcon {
                 PlayerVolumeIcon(volume: volume.fraction)
             }
         }
-    }
-
-    private func stepButton(icon: String, label: LocalizedStringKey,
-                            action: @escaping () -> Void) -> some View {
-        Button(action: action) {
-            Image(systemName: icon)
-                .font(.system(size: 12, weight: .bold))
-                .foregroundStyle(.white.opacity(0.88))
-                .frame(width: 26, height: 26)
-                .background(.white.opacity(0.14), in: Circle())
-                .contentShape(Circle())
-        }
-        .buttonStyle(.plain)
-        .accessibilityLabel(label)
-    }
-
-    private func nudge(by delta: Float) {
-        nudgeDelta = delta
-        nudgeToken &+= 1
     }
 
     /// Observation only drives the adjacent icon. MPVolumeView owns the slider's
@@ -142,14 +38,6 @@ struct IOSSystemVolumeSlider: View {
 
     private struct SystemVolumeBridge: UIViewRepresentable {
         let trackHeight: CGFloat
-        var nudgeDelta: Float = 0
-        var nudgeToken: Int = 0
-
-        final class Coordinator {
-            var lastToken = 0
-        }
-
-        func makeCoordinator() -> Coordinator { Coordinator() }
 
         func makeUIView(context: Context) -> CompactVolumeView {
             CompactVolumeView(trackHeight: trackHeight)
@@ -157,10 +45,6 @@ struct IOSSystemVolumeSlider: View {
 
         func updateUIView(_ view: CompactVolumeView, context: Context) {
             view.applyStyle(trackHeight: trackHeight)
-            if context.coordinator.lastToken != nudgeToken {
-                context.coordinator.lastToken = nudgeToken
-                view.nudgeVolume(by: nudgeDelta)
-            }
         }
 
         func sizeThatFits(_ proposal: ProposedViewSize, uiView: CompactVolumeView,
@@ -248,16 +132,6 @@ struct IOSSystemVolumeSlider: View {
 
         private var volumeSlider: UISlider? {
             subviews.compactMap { $0 as? UISlider }.first
-        }
-
-        func nudgeVolume(by delta: Float) {
-            guard let slider = volumeSlider else { return }
-            let span = slider.maximumValue - slider.minimumValue
-            guard span > 0 else { return }
-            slider.value = min(max(slider.value + delta * span, slider.minimumValue), slider.maximumValue)
-            slider.sendActions(for: .valueChanged)
-            lastSliderChange = Date()
-            updateRail()
         }
 
         @objc private func sliderValueChanged() {

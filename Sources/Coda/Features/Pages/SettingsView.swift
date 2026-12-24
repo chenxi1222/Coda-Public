@@ -1004,14 +1004,6 @@ private struct ExperimentalFeaturesSettingsSection: View {
                     }
                 }
             }
-            DetailedToggleRow("播放页显示应用内音量条",
-                   detail: "在播放页显示带加减按钮与百分比的音量条；关闭后隐藏音量条",
-                   isOn: $settings.showInAppVolumeControl)
-            if settings.showInAppVolumeControl {
-                DetailedToggleRow("物理音量键显示系统音量条",
-                       detail: "默认开启：音量条为应用内滑杆，按物理音量键时显示系统原生音量 HUD；关闭后改用系统音量滑杆（带加减按钮），物理键不再弹系统 HUD",
-                       isOn: $settings.preferSystemVolumeHUD)
-            }
             DetailedToggleRow("记录听歌统计",
                    detail: "记录听歌时长生成听歌报告；关闭后暂停新增记录（省电），已有报告仍可浏览",
                    isOn: $settings.listeningStatsEnabled)

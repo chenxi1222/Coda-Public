@@ -1201,7 +1201,7 @@ struct NowPlayingView: View {
         #if os(macOS)
         let allowsHidingVolume = true
         #else
-        let allowsHidingVolume = settings.enhancedFeaturesEnabled && !settings.showInAppVolumeControl
+        let allowsHidingVolume = false
         #endif
         // Cover, controls and gaps are solved together so tall viewports
         // scale and center the column instead of leaving a hole above the footer.
@@ -1667,39 +1667,24 @@ struct NowPlayingView: View {
         .frame(width: columnWidth)
     }
 
-    @ViewBuilder
     private func volumeControl(rowHeight: CGFloat,
                                trackHeight: CGFloat = NowPlayingSliderStyle.trackHeight) -> some View {
-        if settings.enhancedFeaturesEnabled && !settings.showInAppVolumeControl {
-            EmptyView()
-        } else if settings.enhancedFeaturesEnabled && settings.preferSystemVolumeHUD {
-            // In-app bar only (no MPVolumeView mounted), so hardware volume
-            // keys keep showing the native system HUD.
-            InAppVolumeControlBar(
-                player: player,
-                trackHeight: trackHeight,
-                buttonSize: min(30, max(24, rowHeight - 2))
-            )
-            .frame(height: rowHeight)
-        } else {
-            HStack(spacing: Theme.Spacing.control) {
-                Image(systemName: "speaker.fill").font(.system(size: 13))
-                #if os(iOS) && !targetEnvironment(simulator)
-                IOSSystemVolumeSlider(trackHeight: trackHeight, showsLevelIcon: true, showsStepButtons: true)
-                    .frame(height: rowHeight)
-                #else
-                // The simulator has no system volume route (MPVolumeView shows
-                // "No Volume Available"), so drive the in-app gain there instead.
-                PlayerSlider(fraction: Double(player.volume), trackHeight: trackHeight,
-                             onChanged: { player.volume = Float($0) },
-                             onEnded: { player.volume = Float($0) })
-                    .frame(height: rowHeight)
-                PlayerVolumeIcon(volume: Double(player.volume))
-                #endif
-            }
-            .foregroundStyle(.white.opacity(0.6))
-            .frame(height: rowHeight)
+        HStack(spacing: Theme.Spacing.control) {
+            Image(systemName: "speaker.fill").font(.system(size: 13))
+            #if os(iOS) && !targetEnvironment(simulator)
+            IOSSystemVolumeSlider(trackHeight: trackHeight, showsLevelIcon: true).frame(height: rowHeight)
+            #else
+            // The simulator has no system volume route (MPVolumeView shows
+            // "No Volume Available"), so drive the in-app gain there instead.
+            PlayerSlider(fraction: Double(player.volume), trackHeight: trackHeight,
+                         onChanged: { player.volume = Float($0) },
+                         onEnded: { player.volume = Float($0) })
+                .frame(height: rowHeight)
+            PlayerVolumeIcon(volume: Double(player.volume))
+            #endif
         }
+        .foregroundStyle(.white.opacity(0.6))
+        .frame(height: rowHeight)
     }
 
     private func desktopRegularLayout(size: CGSize) -> some View {

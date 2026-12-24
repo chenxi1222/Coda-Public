@@ -537,8 +537,6 @@ final class SettingsManager: ObservableObject {
         static let lyricsTapMiniCoverReturnsToCover = "settings.lyricsTapMiniCoverReturnsToCover"
         static let lockPortraitLyricsControls = "settings.lockPortraitLyricsControls"
         static let lyricsAutoFullscreenSeconds = "settings.lyricsAutoFullscreenSeconds"
-        static let showInAppVolumeControl = "settings.showInAppVolumeControl"
-        static let preferSystemVolumeHUD = "settings.preferSystemVolumeHUD"
         static let dynamicIslandPullDownEnabled = "settings.dynamicIslandPullDownEnabled"
         static let listeningStatsEnabled = "settings.listeningStatsEnabled"
         static let reportPosterAuthorName = "settings.reportPosterAuthorName"
@@ -1628,18 +1626,6 @@ final class SettingsManager: ObservableObject {
         }
     }
 
-    /// Shows the in-app volume bar on the Now Playing page (default ON).
-    @Published var showInAppVolumeControl: Bool {
-        didSet { UserDefaults.standard.set(showInAppVolumeControl, forKey: Keys.showInAppVolumeControl) }
-    }
-
-    /// Hardware volume keys show the native system HUD: the volume bar is
-    /// the in-app slider (no `MPVolumeView` mounted). OFF mounts the
-    /// system-volume slider instead, which replaces the HUD (default ON).
-    @Published var preferSystemVolumeHUD: Bool {
-        didSet { UserDefaults.standard.set(preferSystemVolumeHUD, forKey: Keys.preferSystemVolumeHUD) }
-    }
-
     /// Long-pressing the Dynamic Island expands the floating player HUD
     /// (default ON on iOS).
     @Published var dynamicIslandPullDownEnabled: Bool {
@@ -1867,8 +1853,6 @@ final class SettingsManager: ObservableObject {
         lockPortraitLyricsControls = defaults.object(forKey: Keys.lockPortraitLyricsControls) as? Bool ?? false
         lyricsAutoFullscreenSeconds = Self.normalizedLyricsAutoFullscreenSeconds(
             defaults.object(forKey: Keys.lyricsAutoFullscreenSeconds) as? Int ?? 15)
-        showInAppVolumeControl = defaults.object(forKey: Keys.showInAppVolumeControl) as? Bool ?? true
-        preferSystemVolumeHUD = defaults.object(forKey: Keys.preferSystemVolumeHUD) as? Bool ?? true
         #if os(iOS)
         dynamicIslandPullDownEnabled = defaults.object(forKey: Keys.dynamicIslandPullDownEnabled) as? Bool ?? true
         #else
