@@ -216,18 +216,19 @@ final class ExploreCategoryModel: ObservableObject {
         isLoading = true
         for key in targets { states[key]?.error = nil }
         await Task {
-            await withTaskGroup(of: (Key, Result<ExplorePage, Error>).self) { group in
-                for key in targets {
-                    let cursor = states[key]?.next ?? .init()
-                    let fetch = fetch
-                    group.addTask { @MainActor in
-                        do { return (key, .success(try await fetch(key.source, cursor))) }
-                        catch { return (key, .failure(error)) }
-                    }
-                }
-                for await (key, result) in group {
-                    guard generation == request else { continue }
-                    switch result {
+            // Sequential per source, not a task group: on iOS 27 the
+            // MainActor-isolated task-group children crash in
+            // swift::TaskGroup::offer (EXC_BAD_ACCESS at 0x20) when a child
+            // completes, which is exactly the explore-open crash. Shelves
+            // still load in parallel with each other; only one category's
+            // few platform sources now answer one after another.
+            for key in targets {
+                let cursor = states[key]?.next ?? .init()
+                let result: Result<ExplorePage, Error>
+                do { result = .success(try await fetch(key.source, cursor)) }
+                catch { result = .failure(error) }
+                guard generation == request else { continue }
+                switch result {
                     case .success(let page):
                         // A page with no new playlists ends this source even
                         // if the plugin still claims hasMore (empty page, or
@@ -242,7 +243,6 @@ final class ExploreCategoryModel: ObservableObject {
                         mix()
                     case .failure(let error):
                         states[key]?.error = error.localizedDescription
-                    }
                 }
             }
         }.value

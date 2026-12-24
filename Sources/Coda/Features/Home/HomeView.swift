@@ -169,22 +169,19 @@ final class HomeViewModel: ObservableObject {
             failedToplistProviders = []
             mixToplists(of: providers)
             if toplists.isEmpty { loadingModules.insert(.toplists) } else { loadingModules.remove(.toplists) }
-            await withTaskGroup(of: (MusicProvider, [ToplistItem]?).self) { group in
-                for provider in providers {
-                    group.addTask { @MainActor in
-                        (provider, try? await MusicProviderContext.scope(provider) { try await fetch() })
-                    }
-                }
-                for await (provider, charts) in group {
-                    guard refreshGate.accepts(ticket) else { continue }
-                    if let charts {
-                        toplistsByProvider[provider] = Self.leadingFirst(charts)
-                        mixToplists(of: providers)
-                        if !toplists.isEmpty { loadingModules.remove(.toplists) }
-                    } else {
-                        failed.insert(provider)
-                        failedToplistProviders = failed
-                    }
+            // Sequential per provider, not a task group: same iOS 27
+            // TaskGroup::offer crash as the explore shelves (see
+            // AggregateExplore); this shelf sits at the top of explore.
+            for provider in providers {
+                let charts = try? await MusicProviderContext.scope(provider) { try await fetch() }
+                guard refreshGate.accepts(ticket) else { continue }
+                if let charts {
+                    toplistsByProvider[provider] = Self.leadingFirst(charts)
+                    mixToplists(of: providers)
+                    if !toplists.isEmpty { loadingModules.remove(.toplists) }
+                } else {
+                    failed.insert(provider)
+                    failedToplistProviders = failed
                 }
             }
             if refreshGate.isCurrent(ticket) { loadingModules.remove(.toplists) }
