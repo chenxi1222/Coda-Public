@@ -108,7 +108,7 @@ enum WidgetBridge {
             heartbeatTask = Task {
                 while !Task.isCancelled {
                     try? await Task.sleep(nanoseconds: 20_000_000_000)
-                    guard !Task.isCancelled, let defaults else { return }
+                    guard !Task.isCancelled else { return }
                     let now = Date().timeIntervalSince1970
                     let updatedAt = defaults.double(forKey: "widget.updatedAt")
                     let position = defaults.double(forKey: "widget.position")
