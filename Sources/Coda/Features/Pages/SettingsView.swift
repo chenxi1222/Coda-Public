@@ -1189,18 +1189,7 @@ private struct QualityCacheSettingsPage: View {
         SettingsPageForm {
             PlaybackSourceModeSection()
 
-            Section {
-                qualityPicker("Wi-Fi 播放音质", metered: false)
-                qualityPicker("移动网络播放音质", metered: true)
-                Toggle(isOn: $settings.preferSpatialAudio) {
-                    Label("优先全景声", systemImage: "headphones")
-                }
-                .tint(Theme.accent)
-            } header: {
-                Text("播放音质")
-            } footer: {
-                Text("按当前网络环境自动选择期望音质；音源达不到期望音质时，自动选用可播放的最高音质。")
-            }
+            PlaybackQualitySection()
 
             Section {
                 Toggle(isOn: $settings.enableAudioCache) {
@@ -1218,26 +1207,6 @@ private struct QualityCacheSettingsPage: View {
             }
         }
         .settingsPageTitle("音质与缓存")
-    }
-
-    private func qualityPicker(_ title: LocalizedStringKey, metered: Bool) -> some View {
-        Picker(title, selection: Binding(
-            get: { metered ? settings.cellularPlaybackQuality : settings.wifiPlaybackQuality },
-            set: { level in
-                let isActive = settings.usesCellularQuality == metered
-                if isActive, PlayerService.shared.currentTrack != nil {
-                    Task { await PlayerService.shared.switchAudioQuality(to: level.quality, alwaysHighest: level == .highest) }
-                } else if metered {
-                    settings.cellularPlaybackQuality = level
-                } else {
-                    settings.wifiPlaybackQuality = level
-                }
-            }
-        )) {
-            ForEach(PlaybackQualityLevel.allCases) { level in
-                Text(level.title).tag(level)
-            }
-        }
     }
 
     private func prefetchPicker(_ title: LocalizedStringKey, selection: Binding<Int>, range: ClosedRange<Int>) -> some View {

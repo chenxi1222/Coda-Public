@@ -1,7 +1,7 @@
 import SwiftUI
 
-/// 音源优选, opened from the quality badge under the scrubber: the source mode
-/// and quality preference, the tiers of the song's own platform and of every
+/// 音源优选, opened from the quality badge under the scrubber: the tiers of
+/// the song's own platform and of every
 /// other enabled platform, and, when any is enabled, every custom source's
 /// answers for the song that is playing. The platforms are asked when the page opens; the custom
 /// sources, which count against a quota, show what playback and earlier
@@ -83,12 +83,6 @@ struct PlaybackSourcePicker: View {
                     }
                     .padding(.vertical, 2)
                 }
-                // Without a custom source the mode has nothing to choose
-                // between; it stays only to undo a third-party-only setting.
-                if hasCustomSources || settings.playbackSourceMode == .custom {
-                    PlaybackSourceModeSection()
-                }
-                PlaybackQualitySection()
                 Section {
                     Button { if let best { apply(best) } } label: {
                         SourceOptionLabel(title: String(localized: "切换到最佳音源"), detail: bestDescription,
