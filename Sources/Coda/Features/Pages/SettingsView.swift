@@ -18,6 +18,7 @@ enum SettingsPage: Hashable {
     #if os(macOS)
     case shortcuts
     #endif
+    case qualityCache
     case autoMix
     case customSources
     case plugins
@@ -58,6 +59,7 @@ struct SettingsView: View {
                 #else
                 SettingsPageLink(page: .general, title: "通用", systemImage: "gearshape")
                 #endif
+                QualityCacheSettingsLink()
                 AutoMixSettingsLink()
             }
 
@@ -103,6 +105,7 @@ struct SettingsPageView: View {
         #if os(macOS)
         case .shortcuts: ShortcutSettingsView()
         #endif
+        case .qualityCache: QualityCacheSettingsPage()
         case .autoMix: AutoMixSettingsPage()
         case .customSources: CustomSourcesSettingsPage()
         case .plugins: PluginsView()
@@ -143,6 +146,16 @@ struct SettingsPageLink<Status: View>: View {
 extension SettingsPageLink where Status == EmptyView {
     init(page: SettingsPage, title: LocalizedStringKey, systemImage: String) {
         self.init(page: page, title: title, systemImage: systemImage) { EmptyView() }
+    }
+}
+
+private struct QualityCacheSettingsLink: View {
+    @EnvironmentObject private var settings: SettingsManager
+
+    var body: some View {
+        SettingsPageLink(page: .qualityCache, title: "音质与缓存", systemImage: "hifispeaker") {
+            Text(settings.activePlaybackQuality.title)
+        }
     }
 }
 
@@ -1164,6 +1177,75 @@ private struct AudioStudioSettingsPage: View {
         SettingsPageForm { AudioStudioSettingsSection(presentation: presentation) }
             .modifier(GeneralSettingsPresenter(presentation: presentation))
             .settingsPageTitle("专业音效、AI 分轨与 K 歌")
+    }
+}
+
+/// 音质与缓存：音源模式、按网络的播放音质与自动预缓存，整合原散落在
+/// 音源优选与存储空间的设置项。
+private struct QualityCacheSettingsPage: View {
+    @EnvironmentObject private var settings: SettingsManager
+
+    var body: some View {
+        SettingsPageForm {
+            PlaybackSourceModeSection()
+
+            Section {
+                qualityPicker("Wi-Fi 播放音质", metered: false)
+                qualityPicker("移动网络播放音质", metered: true)
+                Toggle(isOn: $settings.preferSpatialAudio) {
+                    Label("优先全景声", systemImage: "headphones")
+                }
+                .tint(Theme.accent)
+            } header: {
+                Text("播放音质")
+            } footer: {
+                Text("按当前网络环境自动选择期望音质；音源达不到期望音质时，自动选用可播放的最高音质。")
+            }
+
+            Section {
+                Toggle(isOn: $settings.enableAudioCache) {
+                    Label("歌曲缓存", systemImage: "slider.horizontal.3")
+                }
+                .tint(Theme.accent)
+                if settings.enableAudioCache {
+                    prefetchPicker("Wi-Fi 预缓存", selection: $settings.wifiPrefetchCount, range: 0...5)
+                    prefetchPicker("移动网络预缓存", selection: $settings.cellularPrefetchCount, range: 0...3)
+                }
+            } header: {
+                Text("自动预缓存")
+            } footer: {
+                Text("播放时按队列顺序提前缓存接下来的歌曲；关闭音频缓存或低电量模式下不触发。")
+            }
+        }
+        .settingsPageTitle("音质与缓存")
+    }
+
+    private func qualityPicker(_ title: LocalizedStringKey, metered: Bool) -> some View {
+        Picker(title, selection: Binding(
+            get: { metered ? settings.cellularPlaybackQuality : settings.wifiPlaybackQuality },
+            set: { level in
+                let isActive = settings.usesCellularQuality == metered
+                if isActive, PlayerService.shared.currentTrack != nil {
+                    Task { await PlayerService.shared.switchAudioQuality(to: level.quality, alwaysHighest: level == .highest) }
+                } else if metered {
+                    settings.cellularPlaybackQuality = level
+                } else {
+                    settings.wifiPlaybackQuality = level
+                }
+            }
+        )) {
+            ForEach(PlaybackQualityLevel.allCases) { level in
+                Text(level.title).tag(level)
+            }
+        }
+    }
+
+    private func prefetchPicker(_ title: LocalizedStringKey, selection: Binding<Int>, range: ClosedRange<Int>) -> some View {
+        Picker(title, selection: selection) {
+            ForEach(Array(range), id: \.self) { count in
+                Text(count == 0 ? String(localized: "关闭") : String(localized: "\(count) 首")).tag(count)
+            }
+        }
     }
 }
 

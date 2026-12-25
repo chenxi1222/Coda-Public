@@ -141,31 +141,6 @@ struct StorageSpaceSections: View {
                 .disabled(busy || model.clearableCacheBytes == 0)
                 .accessibilityIdentifier("storageClearAllCaches")
 
-                Toggle(isOn: $settings.enableAudioCache) {
-                    Label("歌曲缓存", systemImage: "slider.horizontal.3")
-                }
-                .tint(Theme.accent)
-
-                if settings.enableAudioCache, settings.enhancedFeaturesEnabled {
-                    Stepper(value: $settings.wifiPrefetchCount, in: 0...5) {
-                        VStack(alignment: .leading, spacing: 2) {
-                            Text("Wi-Fi 自动预缓存：\(settings.wifiPrefetchCount == 0 ? "关闭" : "后 \(settings.wifiPrefetchCount) 首")")
-                            Text("Wi-Fi 环境下自动提前缓存队列中的后续歌曲，切歌秒开")
-                                .font(Theme.Typography.caption)
-                                .foregroundStyle(.secondary)
-                        }
-                    }
-
-                    Stepper(value: $settings.cellularPrefetchCount, in: 0...3) {
-                        VStack(alignment: .leading, spacing: 2) {
-                            Text("蜂窝网络自动预缓存：\(settings.cellularPrefetchCount == 0 ? "关闭（省流量）" : "后 \(settings.cellularPrefetchCount) 首")")
-                            Text("使用手机流量时控制是否提前缓存后续歌曲，默认关闭省流量")
-                                .font(Theme.Typography.caption)
-                                .foregroundStyle(.secondary)
-                        }
-                    }
-                }
-
                 if settings.enhancedFeaturesEnabled {
                     Toggle(isOn: $settings.homeSnapshotCacheEnabled) {
                         // Icon and text on one row, detail under the title.
