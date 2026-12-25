@@ -110,72 +110,13 @@ enum RubyAttributedString {
         #endif
     }
 
-    /// Width to typeset at so a wrapped line does not strand a character or
-    /// two on its last row. Core Text (like SwiftUI's `Text`) wraps greedily:
-    /// a line one character too long for the column fills the first row and
-    /// drops that character alone onto the second — 「就算生命像尘埃 分不 / 开」.
-    /// When the last row comes out that short, narrow the measure to the
-    /// smallest width that keeps the same row count, which balances the rows
-    /// (6 + 5 instead of 10 + 1). Rows that already end reasonably full keep
-    /// the full width, so ordinary wrapping is untouched. Upstream typesets
-    /// greedily here too; this is the local fix for the orphan rows.
-    static func balancedWidth(_ string: NSAttributedString, width: CGFloat) -> CGFloat {
-        guard width.isFinite, width > 0, string.length > 0,
-              !string.string.contains("\n") else { return width }
-        let rows = lineWidths(string, width: width)
-        // Balance every wrapped line, not only orphaned ones: the 42%
-        // last-row gate this used to have never fired on device for
-        // 「就算生命像尘埃 分不 / 开」, so the greedy wrap survived.
-        guard rows.count > 1 else { return width }
-        // Binary-search the narrowest measure with the same row count.
-        var low = width / CGFloat(rows.count) * 0.5
-        var high = width
-        for _ in 0..<14 {
-            let mid = (low + high) / 2
-            if lineWidths(string, width: mid).count <= rows.count {
-                high = mid
-            } else {
-                low = mid
-            }
-        }
-        return ceil(high)
-    }
-
-    /// Typographic width of each row when typeset no wider than `width`.
-    private static func lineWidths(_ string: NSAttributedString, width: CGFloat) -> [CGFloat] {
-        let framesetter = CTFramesetterCreateWithAttributedString(string)
-        // Measure in a frame far taller than the text: Core Text keeps
-        // whole lines or none, so a path sized to the suggested height can
-        // drop the last row and report a single row, which silently
-        // disabled balancing on device.
-        let path = CGRect(x: 0, y: 0, width: width, height: 100_000)
-        let frame = CTFramesetterCreateFrame(
-            framesetter, CFRangeMake(0, 0), CGPath(rect: path, transform: nil), nil
-        )
-        return (CTFrameGetLines(frame) as! [CTLine]).map {
-            CGFloat(CTLineGetTypographicBounds($0, nil, nil, nil))
-        }
-    }
-
-    /// Horizontal origin for a balanced measure inside `rect`, keeping the
-    /// paragraph's alignment edge where the full width would have put it.
-    static func balancedOriginX(_ string: NSAttributedString, in rect: CGRect, measure: CGFloat) -> CGFloat {
-        let alignment = (string.attribute(.paragraphStyle, at: 0, effectiveRange: nil)
-            as? NSParagraphStyle)?.alignment ?? .left
-        switch alignment {
-        case .right: return rect.maxX - measure
-        case .center: return rect.midX - measure / 2
-        default: return rect.minX
-        }
-    }
-
     /// Size the text needs when laid out no wider than `width`.
     static func fittedSize(_ string: NSAttributedString, width: CGFloat) -> CGSize {
         guard width > 0, string.length > 0 else { return .zero }
         let framesetter = CTFramesetterCreateWithAttributedString(string)
         return CTFramesetterSuggestFrameSizeWithConstraints(
             framesetter, CFRangeMake(0, 0), nil,
-            CGSize(width: balancedWidth(string, width: width), height: .greatestFiniteMagnitude), nil
+            CGSize(width: width, height: .greatestFiniteMagnitude), nil
         )
     }
 
@@ -192,9 +133,7 @@ enum RubyAttributedString {
             CGSize(width: rect.width, height: .greatestFiniteMagnitude), nil
         )
         let height = max(rect.height, ceil(fitted.height))
-        let measure = balancedWidth(string, width: rect.width)
-        let path = CGRect(x: balancedOriginX(string, in: rect, measure: measure),
-                          y: rect.maxY - height, width: measure, height: height)
+        let path = CGRect(x: rect.minX, y: rect.maxY - height, width: rect.width, height: height)
         let frame = CTFramesetterCreateFrame(
             framesetter, CFRangeMake(0, 0), CGPath(rect: path, transform: nil), nil
         )

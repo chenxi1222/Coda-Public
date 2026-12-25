@@ -24,7 +24,7 @@ struct KaraokeGlyphRenderer {
             finish = timings.map { timing in
                 let span = max(timing.wordEndTime - timing.wordStartTime,
                                timing.syllableEndTime - timing.syllableStartTime, 0)
-                return max(timing.endTime, timing.syllableEndTime, timing.wordEndTime) + span * 0.55 + 1.15
+                return max(timing.endTime, timing.syllableEndTime, timing.wordEndTime) + span * 0.55 + 1.2
             }.max() ?? 0
         }
 
@@ -50,23 +50,26 @@ struct KaraokeGlyphRenderer {
         func glow(for tile: Tile, blur: CGFloat, scale: CGFloat) -> Glow? {
             if built { return value }
             built = true
-            // Soft bloom doesn't benefit from 3x retina sampling; capping at 1.5x cuts
-            // per-glyph CPU Gaussian blur cost and backing memory by ~4x on 3x phones.
-            let glowScale = min(scale, 1.5)
-            let pad = ceil(blur * 1.5 * glowScale)
-            let width = Int(ceil(tile.rect.width * glowScale) + pad * 2)
-            let height = Int(ceil(tile.rect.height * glowScale) + pad * 2)
+            let pad = ceil(blur * 1.6 * scale)
+            let width = Int(ceil(tile.rect.width * scale) + pad * 2)
+            let height = Int(ceil(tile.rect.height * scale) + pad * 2)
             guard width > 0, height > 0, width < 8192, height < 8192,
                   let bitmap = CGContext(data: nil, width: width, height: height, bitsPerComponent: 8,
                     bytesPerRow: 0, space: CGColorSpaceCreateDeviceRGB(),
                     bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue) else { return nil }
-            let drawRect = CGRect(x: pad, y: pad, width: tile.rect.width * glowScale,
-                                  height: tile.rect.height * glowScale)
-            // Single-pass pre-baked bloom at <=1.5x scale for low CPU/memory cost.
-            bitmap.setShadow(offset: .zero, blur: blur * glowScale, color: CGColor(gray: 1, alpha: 1))
+            // Drawn in place: Core Graphics culls off-canvas draws together with
+            // their shadow. The glyph ink is covered by the white glyph drawn
+            // on top, or masked with it by the wipe.
+            let drawRect = CGRect(x: pad, y: pad, width: CGFloat(tile.image.width),
+                                  height: CGFloat(tile.image.height))
+            // Two-pass pre-baked bloom (wide outer aura + tight luminous core),
+            // rendered once per tile: no extra per-frame blur cost.
+            bitmap.setShadow(offset: .zero, blur: blur * scale, color: CGColor(gray: 1, alpha: 0.85))
+            bitmap.draw(tile.image, in: drawRect)
+            bitmap.setShadow(offset: .zero, blur: blur * 0.42 * scale, color: CGColor(gray: 1, alpha: 0.90))
             bitmap.draw(tile.image, in: drawRect)
             guard let image = bitmap.makeImage() else { return nil }
-            let inset = pad / glowScale
+            let inset = pad / scale
             value = Glow(image: image, rect: tile.rect.insetBy(dx: -inset, dy: -inset))
             return value
         }
@@ -167,7 +170,7 @@ struct KaraokeGlyphRenderer {
             context.draw(tile.image, in: rect)
             if state.reveal > 0 {
                 let glow = activeGlow > 0
-                    ? tile.glow.glow(for: tile, blur: size * 0.34, scale: tileScale) : nil
+                    ? tile.glow.glow(for: tile, blur: size * 0.36, scale: tileScale) : nil
                 // Glow rect in the same translated/scaled space as `rect`.
                 let glowRect = glow.map {
                     CGRect(x: $0.rect.minX - tile.rect.midX, y: $0.rect.minY - tile.rect.midY,
@@ -193,7 +196,7 @@ struct KaraokeGlyphRenderer {
                     context.setAlpha(1)
                     context.draw(tile.image, in: rect)
                     context.setBlendMode(.destinationIn)
-                    let feather = min(rect.width * 0.50, size * 0.26)
+                    let feather = min(rect.width * 0.55, size * 0.30)
                     let front = rect.minX - feather + (rect.width + 2 * feather) * state.reveal
                     context.drawLinearGradient(Self.wipeGradient,
                         start: CGPoint(x: front - feather, y: 0), end: CGPoint(x: front + feather, y: 0),
@@ -221,13 +224,8 @@ struct KaraokeGlyphRenderer {
         bitmap.scaleBy(x: scale, y: scale)
         bitmap.textMatrix = .identity
         let framesetter = CTFramesetterCreateWithAttributedString(string)
-        // Same balanced measure as the static line underneath, or the row
-        // would rewrap the moment the karaoke overlay takes over.
-        let measure = RubyAttributedString.balancedWidth(string, width: width)
-        let originX = RubyAttributedString.balancedOriginX(
-            string, in: CGRect(x: 0, y: 0, width: width, height: height), measure: measure)
         let frame = CTFramesetterCreateFrame(framesetter, CFRangeMake(0, 0),
-            CGPath(rect: CGRect(x: originX, y: 0, width: measure, height: height), transform: nil), nil)
+            CGPath(rect: CGRect(x: 0, y: 0, width: width, height: height), transform: nil), nil)
         CTFrameDraw(frame, bitmap)
         guard let image = bitmap.makeImage() else { return [] }
         let lines = CTFrameGetLines(frame) as! [CTLine]

@@ -177,7 +177,6 @@ final class KaraokeLineView: NSView {
     }
     private var revision: UInt = 0
     private let linkTarget = MacKaraokeLineLinkTarget()
-    private var windowObservers: [NSObjectProtocol] = []
 
     override init(frame frameRect: NSRect) {
         super.init(frame: frameRect)
@@ -192,7 +191,6 @@ final class KaraokeLineView: NSView {
     required init?(coder: NSCoder) { fatalError("init(coder:) is not used") }
 
     deinit {
-        for observer in windowObservers { NotificationCenter.default.removeObserver(observer) }
         if displayLink != nil { RenderActivity.change("逐字歌词", from: true, to: false) }
         displayLink?.invalidate()
     }
@@ -259,81 +257,28 @@ final class KaraokeLineView: NSView {
                            width: CGFloat?) -> CGSize? {
         let fitted = KaraokeLineContent.fittedSize(line: line, size: size, weight: weight,
                                                    alignment: alignment, rounded: rounded,
-                                                   width: width.map { max(1, $0 - 24) })
-        return CGSize(width: fitted.width + 24, height: fitted.height + 24)
+                                                   width: width.map { max(1, $0 - 48) })
+        return CGSize(width: fitted.width + 48, height: fitted.height + 48)
     }
 
     override func viewDidMoveToWindow() {
         super.viewDidMoveToWindow()
-        for observer in windowObservers { NotificationCenter.default.removeObserver(observer) }
-        windowObservers.removeAll()
-        stopDisplayLink()
         matchBackingScale()
-        guard let window else { return }
-        let center = NotificationCenter.default
-        for name in [
-            NSWindow.didChangeScreenNotification,
-            NSWindow.didEnterFullScreenNotification,
-            NSWindow.didExitFullScreenNotification
-        ] {
-            windowObservers.append(center.addObserver(
-                forName: name,
-                object: window,
-                queue: .main
-            ) { [weak self] _ in
-                MainActor.assumeIsolated { self?.rebindDisplayLink() }
-            })
-        }
-        for name in [
-            NSWindow.didChangeOcclusionStateNotification,
-            NSWindow.didMiniaturizeNotification,
-            NSWindow.didDeminiaturizeNotification
-        ] {
-            windowObservers.append(center.addObserver(
-                forName: name,
-                object: window,
-                queue: .main
-            ) { [weak self] _ in
-                MainActor.assumeIsolated { self?.syncDisplayLinkForWindowVisibility() }
-            })
-        }
-        if playing {
-            startDisplayLink()
-            needsDisplay = true
-        }
-    }
-
-    private var isWindowVisibleOnScreen: Bool {
-        guard let window else { return false }
-        return window.isVisible && !window.isMiniaturized && window.occlusionState.contains(.visible)
-    }
-
-    private func syncDisplayLinkForWindowVisibility() {
-        if playing && isWindowVisibleOnScreen {
-            startDisplayLink()
-            needsDisplay = true
-        } else {
+        if window == nil {
             stopDisplayLink()
-        }
-    }
-
-    private func rebindDisplayLink() {
-        matchBackingScale()
-        stopDisplayLink()
-        if playing, isWindowVisibleOnScreen {
+        } else if playing {
             startDisplayLink()
         }
-        needsDisplay = true
     }
 
     override func draw(_ dirtyRect: NSRect) {
         guard let context = NSGraphicsContext.current?.cgContext else { return }
-        content.draw(in: bounds.insetBy(dx: 12, dy: 12), context: context, at: PlayerService.shared.lyricsCursor.playbackTime,
+        content.draw(in: bounds.insetBy(dx: 24, dy: 24), context: context, at: PlayerService.shared.lyricsCursor.playbackTime,
                      scale: window?.backingScaleFactor ?? 2)
     }
 
     private func startDisplayLink() {
-        guard displayLink == nil, isWindowVisibleOnScreen else { return }
+        guard displayLink == nil else { return }
         let link = displayLink(target: linkTarget, selector: #selector(MacKaraokeLineLinkTarget.step(_:)))
         // Follow ProMotion up to 120Hz when cool & on normal power; scale down
         // gracefully in eco/warm states. The link alone sets the cadence: a
@@ -455,8 +400,8 @@ final class KaraokeLineView: UIView {
                            width: CGFloat?) -> CGSize? {
         let fitted = KaraokeLineContent.fittedSize(line: line, size: size, weight: weight,
                                                    alignment: alignment, rounded: rounded,
-                                                   width: width.map { max(1, $0 - 24) })
-        return CGSize(width: fitted.width + 24, height: fitted.height + 24)
+                                                   width: width.map { max(1, $0 - 48) })
+        return CGSize(width: fitted.width + 48, height: fitted.height + 48)
     }
 
     override func didMoveToWindow() {
@@ -475,7 +420,7 @@ final class KaraokeLineView: UIView {
         // Core Text draws bottom-up; UIKit hands over a top-down context.
         context.translateBy(x: 0, y: bounds.height)
         context.scaleBy(x: 1, y: -1)
-        content.draw(in: bounds.insetBy(dx: 12, dy: 12), context: context, at: PlayerService.shared.lyricsCursor.playbackTime,
+        content.draw(in: bounds.insetBy(dx: 24, dy: 24), context: context, at: PlayerService.shared.lyricsCursor.playbackTime,
                      scale: max(2, traitCollection.displayScale))
         context.restoreGState()
     }
