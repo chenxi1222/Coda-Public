@@ -261,7 +261,7 @@ struct ArtistDetailView: View {
 
     private func detailHeader(_ artist: ArtistSummary) -> some View {
         PlaylistDetailHero(
-            artworkURL: artist.picUrl,
+            artworkURL: artist.picUrl?.resizedImageURL(1000)?.absoluteString,
             title: artist.name,
             subtitle: artist.alias.isEmpty ? String(localized: "歌手") : artist.alias.joined(separator: " / "),
             avatarURL: nil,
