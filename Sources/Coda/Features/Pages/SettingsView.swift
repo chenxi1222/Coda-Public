@@ -1197,8 +1197,8 @@ private struct QualityCacheSettingsPage: View {
                 }
                 .tint(Theme.accent)
                 if settings.enableAudioCache {
-                    prefetchPicker("Wi-Fi 预缓存", selection: $settings.wifiPrefetchCount, range: 0...5)
-                    prefetchPicker("移动网络预缓存", selection: $settings.cellularPrefetchCount, range: 0...3)
+                    prefetchPicker("Wi-Fi 预缓存", systemImage: "wifi", selection: $settings.wifiPrefetchCount, range: 0...5)
+                    prefetchPicker("移动网络预缓存", systemImage: "antenna.radiowaves.left.and.right", selection: $settings.cellularPrefetchCount, range: 0...3)
                 }
             } header: {
                 Text("自动预缓存")
@@ -1209,12 +1209,20 @@ private struct QualityCacheSettingsPage: View {
         .settingsPageTitle("音质与缓存")
     }
 
-    private func prefetchPicker(_ title: LocalizedStringKey, selection: Binding<Int>, range: ClosedRange<Int>) -> some View {
-        Picker(title, selection: selection) {
+    private func prefetchPicker(_ title: LocalizedStringKey, systemImage: String, selection: Binding<Int>, range: ClosedRange<Int>) -> some View {
+        Picker(selection: selection) {
             ForEach(Array(range), id: \.self) { count in
                 Text(count == 0 ? String(localized: "关闭") : String(localized: "\(count) 首")).tag(count)
             }
+        } label: {
+            Label {
+                Text(title)
+            } icon: {
+                Image(systemName: systemImage)
+                    .foregroundStyle(Theme.accent)
+            }
         }
+        .tint(Theme.accent)
     }
 }
 

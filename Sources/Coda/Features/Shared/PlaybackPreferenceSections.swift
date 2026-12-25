@@ -185,7 +185,12 @@ private struct QualityMenuRow: View {
             }
         } label: {
             HStack(spacing: 6) {
-                Text(title)
+                Label {
+                    Text(title)
+                } icon: {
+                    Image(systemName: metered ? "antenna.radiowaves.left.and.right" : "wifi")
+                        .foregroundStyle(Theme.accent)
+                }
                 if isActive {
                     Text("当前网络")
                         .font(.caption2.weight(.semibold))
