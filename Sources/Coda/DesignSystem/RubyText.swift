@@ -123,9 +123,12 @@ enum RubyAttributedString {
         guard width.isFinite, width > 0, string.length > 0,
               !string.string.contains("\n") else { return width }
         let rows = lineWidths(string, width: width)
-        guard rows.count > 1, let last = rows.last, last < width * 0.42 else { return width }
+        // Balance every wrapped line, not only orphaned ones: the 42%
+        // last-row gate this used to have never fired on device for
+        // 「就算生命像尘埃 分不 / 开」, so the greedy wrap survived.
+        guard rows.count > 1 else { return width }
         // Binary-search the narrowest measure with the same row count.
-        var low = width / CGFloat(rows.count) * 0.8
+        var low = width / CGFloat(rows.count) * 0.5
         var high = width
         for _ in 0..<14 {
             let mid = (low + high) / 2
@@ -141,11 +144,11 @@ enum RubyAttributedString {
     /// Typographic width of each row when typeset no wider than `width`.
     private static func lineWidths(_ string: NSAttributedString, width: CGFloat) -> [CGFloat] {
         let framesetter = CTFramesetterCreateWithAttributedString(string)
-        let fitted = CTFramesetterSuggestFrameSizeWithConstraints(
-            framesetter, CFRangeMake(0, 0), nil,
-            CGSize(width: width, height: .greatestFiniteMagnitude), nil
-        )
-        let path = CGRect(x: 0, y: 0, width: width, height: ceil(fitted.height) + 2)
+        // Measure in a frame far taller than the text: Core Text keeps
+        // whole lines or none, so a path sized to the suggested height can
+        // drop the last row and report a single row, which silently
+        // disabled balancing on device.
+        let path = CGRect(x: 0, y: 0, width: width, height: 100_000)
         let frame = CTFramesetterCreateFrame(
             framesetter, CFRangeMake(0, 0), CGPath(rect: path, transform: nil), nil
         )
