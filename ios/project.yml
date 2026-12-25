@@ -61,7 +61,7 @@ targets:
         CODE_SIGN_ENTITLEMENTS: CodaWidget/CodaWidget.entitlements
         GENERATE_INFOPLIST_FILE: NO
         IPHONEOS_DEPLOYMENT_TARGET: "16.0"
-        MARKETING_VERSION: "1.2.1"
+        MARKETING_VERSION: "1.2.2"
         CURRENT_PROJECT_VERSION: "1"
         SKIP_INSTALL: YES
         SWIFT_VERSION: "5.0"
