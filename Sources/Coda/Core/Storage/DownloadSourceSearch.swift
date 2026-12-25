@@ -323,10 +323,11 @@ final class DownloadSourceSearch: ObservableObject {
             guard loadFailures[sourceID] == nil else { return }
         }
         guard let platforms = sources.first(where: { $0.id == sourceID })?.platforms else { return }
-        await withTaskGroup(of: Void.self) { group in
-            for platform in platforms {
-                group.addTask { [weak self] in await self?.askRemaining(sourceID: sourceID, platform: platform.code) }
-            }
+        // Sequential, not a task group: iOS 27 crashes MainActor-isolated
+        // task-group children in swift::TaskGroup::offer on completion
+        // (see PlaybackSourcePicker.loadPlatforms).
+        for platform in platforms {
+            await askRemaining(sourceID: sourceID, platform: platform.code)
         }
     }
 

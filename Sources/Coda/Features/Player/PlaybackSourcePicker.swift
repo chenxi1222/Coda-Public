@@ -397,19 +397,16 @@ struct PlaybackSourcePicker: View {
     private func loadPlatforms() async {
         let ids = platformIDs
         platforms = Dictionary(uniqueKeysWithValues: ids.map { ($0, PlatformState.loading) })
-        await withTaskGroup(of: (AudioSourceID, PlatformState).self) { group in
-            for id in ids {
-                group.addTask {
-                    do {
-                        return (id, .loaded(try await AudioSourceResolver.qualityOptions(for: track, source: id)))
-                    } catch {
-                        return (id, .restricted(error.localizedDescription))
-                    }
-                }
-            }
-            for await (id, state) in group {
-                guard !Task.isCancelled else { return }
-                platforms[id] = state
+        // Sequential, not a task group: on iOS 27 MainActor-isolated
+        // task-group children crash in swift::TaskGroup::offer
+        // (EXC_BAD_ACCESS at 0x20) when a child completes — the same
+        // crash as the explore shelves, here on opening this picker.
+        for id in ids {
+            guard !Task.isCancelled else { return }
+            do {
+                platforms[id] = .loaded(try await AudioSourceResolver.qualityOptions(for: track, source: id))
+            } catch {
+                platforms[id] = .restricted(error.localizedDescription)
             }
         }
     }
