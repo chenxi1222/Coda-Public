@@ -85,6 +85,7 @@ private struct SplitDetailSidebarHeader<Actions: View>: View {
     let avatarURL: String?
     let metadataText: String
     var circularArtwork = false
+    var wordmarkAliases: [String]? = nil
     var searchText: Binding<String>? = nil
     var searchFocused: Binding<Bool>? = nil
     var searchPlaceholder: String = String(localized: "在歌单中搜索")
@@ -153,6 +154,8 @@ private struct SplitDetailSidebarHeader<Actions: View>: View {
                     if isLoading {
                         SkeletonView(cornerRadius: 4)
                             .frame(width: min(innerWidth * 0.72, 200), height: titleLineHeight)
+                    } else if let wordmarkAliases {
+                        ArtistWordmark(name: title, aliases: wordmarkAliases, maxWidth: innerWidth)
                     } else {
                         Text(title)
                             .font(Theme.Typography.detailTitle)
@@ -272,6 +275,7 @@ struct PlaylistDetailHero<Actions: View>: View {
     var showsAvatar = true
     var isLoading = false
     var fullBleedArtwork = false
+    var wordmarkAliases: [String]? = nil
     var motionCoverURL: URL? = nil
     var bottomPadding: CGFloat = Theme.Spacing.small
     @ViewBuilder var actions: () -> Actions
@@ -293,12 +297,14 @@ struct PlaylistDetailHero<Actions: View>: View {
             SplitDetailSidebarHeader(layout: sidebarLayout, artworkURL: artworkURL, title: title,
                                      subtitle: subtitle, avatarURL: showsAvatar ? avatarURL : nil,
                                      metadataText: metadataText, circularArtwork: circularArtwork,
+                                     wordmarkAliases: wordmarkAliases,
                                      isLoading: isLoading, actions: actions)
         } else if usesWideDetailHeader {
             IPadDetailHeader(artworkURL: artworkURL, title: title,
                                  subtitle: subtitle, avatarURL: avatarURL,
                                  metadataText: metadataText, circularArtwork: circularArtwork,
-                                 showsAvatar: showsAvatar, isLoading: isLoading, actions: actions)
+                                 showsAvatar: showsAvatar, isLoading: isLoading,
+                                 wordmarkAliases: wordmarkAliases, actions: actions)
         } else if fullBleedArtwork {
             fullBleedPhoneHero
         } else {
@@ -457,6 +463,9 @@ struct PlaylistDetailHero<Actions: View>: View {
             if isLoading {
                 SkeletonView(cornerRadius: 4)
                     .frame(width: min(availableWidth - 48, 220), height: titleLineHeight)
+            } else if let wordmarkAliases {
+                ArtistWordmark(name: title, aliases: wordmarkAliases,
+                               shadowColor: fullBleedArtwork ? heroTitleShadowColor : .clear)
             } else {
                 Text(title)
                     .font(Theme.Typography.detailTitle)
@@ -576,13 +585,15 @@ private struct IPadDetailHeader<Actions: View>: View {
     var searchFocused: Binding<Bool>? = nil
     var searchPlaceholder: String = String(localized: "在歌单中搜索")
     var isLoading = false
+    var wordmarkAliases: [String]? = nil
     @ViewBuilder var actions: () -> Actions
 
     var body: some View {
         MusicLibraryHeaderLayout(title: title, icon: nil, coverURL: artworkURL,
                                  circularCover: circularArtwork, isLoading: isLoading, usesPlaylistActions: true,
                                  searchText: searchText, searchFocused: searchFocused,
-                                 searchPlaceholder: searchPlaceholder) {
+                                 searchPlaceholder: searchPlaceholder,
+                                 wordmarkAliases: wordmarkAliases) {
             EmptyView()
         } metadata: {
             VStack(alignment: .leading, spacing: Theme.Spacing.small) {

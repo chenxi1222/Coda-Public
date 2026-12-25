@@ -304,6 +304,7 @@ struct MusicLibraryHeaderLayout<Eyebrow: View, Metadata: View, Actions: View>: V
     var searchText: Binding<String>? = nil
     var searchFocused: Binding<Bool>? = nil
     var searchPlaceholder: String = String(localized: "在歌单中搜索")
+    var wordmarkAliases: [String]? = nil
     @State private var showDescription = false
     @State private var measuredWidth: CGFloat = 0
     @Environment(\.musicLibraryContentWidth) private var contentWidth
@@ -457,9 +458,13 @@ struct MusicLibraryHeaderLayout<Eyebrow: View, Metadata: View, Actions: View>: V
     private var loadedInformation: some View {
         VStack(alignment: .leading, spacing: Theme.Spacing.small) {
             eyebrow()
-            Text(title).font(Theme.Typography.detailTitle)
-                .lineLimit(2).minimumScaleFactor(0.75).accessibilityAddTraits(.isHeader)
-                .appMainTitle()
+            if let wordmarkAliases {
+                ArtistWordmark(name: title, aliases: wordmarkAliases, alignment: .leading)
+            } else {
+                Text(title).font(Theme.Typography.detailTitle)
+                    .lineLimit(2).minimumScaleFactor(0.75).accessibilityAddTraits(.isHeader)
+                    .appMainTitle()
+            }
             metadata()
             if !isNarrow || hasPlaylistActions { descriptionButton }
         }

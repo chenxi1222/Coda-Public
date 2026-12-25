@@ -264,6 +264,7 @@ struct ArtistDetailView: View {
             avatarURL: nil,
             metadataText: catalogText(artist),
             circularArtwork: true, showsAvatar: false, fullBleedArtwork: true,
+            wordmarkAliases: artist.alias,
             motionCoverURL: {
                 #if os(iOS)
                 return motionCoverEnabled ? motionCoverURL : nil
