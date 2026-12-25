@@ -130,7 +130,6 @@ final class PlayerService: ObservableObject {
             lyricsTimingSteps = currentTrack.map {
                 UserDefaults.standard.integer(forKey: "lyrics.timing.\($0.id)")
             } ?? 0
-            WidgetBridge.publish(track: currentTrack, isPlaying: isPlaying, position: progress)
         }
     }
     /// Positive values display lyrics earlier; integer tenths avoid rounding drift.
@@ -175,7 +174,6 @@ final class PlayerService: ObservableObject {
                     + "app=\(Self.appStateName)")
                 // An idle clock ticks slowly; playing must not wait for its next tick.
                 if isPlaying { startClockSampling() }
-                WidgetBridge.publish(track: currentTrack, isPlaying: isPlaying, position: progress)
             }
             updateLyricsCursor(at: livePlaybackTime); samplePlaybackReporting()
         }
@@ -261,7 +259,6 @@ final class PlayerService: ObservableObject {
             lyricsRevision &+= 1
             lyricsHaveWordTiming = lyrics?.lines.contains(where: { $0.words?.isEmpty == false }) == true
             updateLyricsCursor(at: livePlaybackTime)
-            WidgetBridge.publishLyrics(lyrics)
         }
     }
     /// Lets the lyric clock, sampled many times a second, skip comparing the whole lyrics.
@@ -462,7 +459,6 @@ final class PlayerService: ObservableObject {
     }
 
     private init() {
-        WidgetBridge.startObservingCommands()
         sleepTimer.onDeadlineReached = { [weak self] in
             PlaybackDiagnostics.note("sleep timer pause")
             self?.pause()
