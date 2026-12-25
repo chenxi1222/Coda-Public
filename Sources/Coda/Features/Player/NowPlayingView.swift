@@ -1927,7 +1927,10 @@ struct LyricMainText: View {
             line: line, size: size, weight: weight,
             color: .white.opacity(isActive && !wordTimed ? 1 : (verbatim ? min(inactiveOpacity, 0.25) : inactiveOpacity)),
             alignment: alignment,
-            coreTextLayout: wordTimed
+            // Always Core Text in the lyrics column, word-timed or not:
+            // SwiftUI's Text wraps greedily and strands single characters
+            // on the last row, where the balanced Core Text measure does not.
+            coreTextLayout: true
         )
         .opacity(karaoke ? 0 : 1)
         .overlay(alignment: alignment == .right ? .topTrailing : .topLeading) {

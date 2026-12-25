@@ -221,8 +221,13 @@ struct KaraokeGlyphRenderer {
         bitmap.scaleBy(x: scale, y: scale)
         bitmap.textMatrix = .identity
         let framesetter = CTFramesetterCreateWithAttributedString(string)
+        // Same balanced measure as the static line underneath, or the row
+        // would rewrap the moment the karaoke overlay takes over.
+        let measure = RubyAttributedString.balancedWidth(string, width: width)
+        let originX = RubyAttributedString.balancedOriginX(
+            string, in: CGRect(x: 0, y: 0, width: width, height: height), measure: measure)
         let frame = CTFramesetterCreateFrame(framesetter, CFRangeMake(0, 0),
-            CGPath(rect: CGRect(x: 0, y: 0, width: width, height: height), transform: nil), nil)
+            CGPath(rect: CGRect(x: originX, y: 0, width: measure, height: height), transform: nil), nil)
         CTFrameDraw(frame, bitmap)
         guard let image = bitmap.makeImage() else { return [] }
         let lines = CTFrameGetLines(frame) as! [CTLine]
