@@ -14,6 +14,7 @@ final class AudioStudioManager: ObservableObject {
 
     private struct PersistedState: Codable {
         var fxEnabled: Bool = false
+        var eqBandMode: EqualizerBandMode = .tenBand
         var selectedPresetID: String = AudioEffectPreset.flat.id
         var eqGains: [Float] = [Float](repeating: 0, count: 10)
         var preampDB: Float = 0
@@ -36,6 +37,7 @@ final class AudioStudioManager: ObservableObject {
 
         init(
             fxEnabled: Bool = false,
+            eqBandMode: EqualizerBandMode = .tenBand,
             selectedPresetID: String = AudioEffectPreset.flat.id,
             eqGains: [Float] = [Float](repeating: 0, count: 10),
             preampDB: Float = 0,
@@ -57,6 +59,7 @@ final class AudioStudioManager: ObservableObject {
             customTuningPresets: [ProTuningPreset] = []
         ) {
             self.fxEnabled = fxEnabled
+            self.eqBandMode = eqBandMode
             self.selectedPresetID = selectedPresetID
             self.eqGains = eqGains
             self.preampDB = preampDB
@@ -81,6 +84,7 @@ final class AudioStudioManager: ObservableObject {
         init(from decoder: Decoder) throws {
             let c = try decoder.container(keyedBy: CodingKeys.self)
             fxEnabled = try c.decodeIfPresent(Bool.self, forKey: .fxEnabled) ?? false
+            eqBandMode = try c.decodeIfPresent(EqualizerBandMode.self, forKey: .eqBandMode) ?? .tenBand
             selectedPresetID = try c.decodeIfPresent(String.self, forKey: .selectedPresetID) ?? AudioEffectPreset.flat.id
             eqGains = try c.decodeIfPresent([Float].self, forKey: .eqGains) ?? [Float](repeating: 0, count: 10)
             preampDB = try c.decodeIfPresent(Float.self, forKey: .preampDB) ?? 0
@@ -108,6 +112,7 @@ final class AudioStudioManager: ObservableObject {
     // MARK: - Published FX State
 
     @Published var fxEnabled: Bool = false { didSet { persistAndBroadcast() } }
+    @Published var eqBandMode: EqualizerBandMode = .tenBand { didSet { persistAndBroadcast() } }
     @Published var selectedPresetID: String = AudioEffectPreset.flat.id
     @Published var eqGains: [Float] = [Float](repeating: 0, count: 10) { didSet { persistAndBroadcast() } }
     @Published var preampDB: Float = 0 { didSet { persistAndBroadcast() } }
@@ -159,6 +164,43 @@ final class AudioStudioManager: ObservableObject {
         AudioEffectPreset.builtInPresets + customPresets
     }
 
+    /// Smooth weight curves mapping (low, mid, high) onto the 10 bands,
+    /// matching upstream v0.1.703 `EqualizerStore.threeBandWeights`.
+    private static let threeBandWeights: [[Float]] = [
+        [1.0, 0.9, 0.6, 0.25, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0],
+        [0.0, 0.0, 0.2, 0.6, 1.0, 1.0, 0.6, 0.2, 0.0, 0.0],
+        [0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.25, 0.6, 0.9, 1.0],
+    ]
+
+    static let threeBandLabels = ["低音", "中音", "高音"]
+
+    /// Current low/mid/high values derived from the 10-band curve
+    /// (weight-normalized average per group).
+    var threeBandGains: [Float] {
+        Self.threeBandWeights.map { weights in
+            var weighted: Float = 0
+            var total: Float = 0
+            for i in 0..<min(10, eqGains.count) {
+                weighted += weights[i] * eqGains[i]
+                total += weights[i]
+            }
+            return total > 0 ? min(max(weighted / total, -12), 12) : 0
+        }
+    }
+
+    /// Sets one of low/mid/high (0/1/2), rewriting the 10-band curve as the
+    /// weighted sum of the three values (upstream v0.1.703 behavior).
+    func setThreeBandGain(_ value: Float, group: Int) {
+        guard (0..<3).contains(group) else { return }
+        var groups = threeBandGains
+        groups[group] = min(max(value, -12), 12)
+        if !fxEnabled { fxEnabled = true }
+        eqGains = (0..<10).map { band in
+            let sum = (0..<3).reduce(Float(0)) { $0 + Self.threeBandWeights[$1][band] * groups[$1] }
+            return min(max(sum, -12), 12)
+        }
+    }
+
     var isAnyEffectOrTuningActive: Bool {
         currentRenderConfiguration.hasAnyActiveNode || tuning.abLoopEnabled
     }
@@ -191,7 +233,9 @@ final class AudioStudioManager: ObservableObject {
                 varispeedRate: tuning.varispeedRate
             )
         }
-        let useFX = fxEnabled
+        // v0.1.703 experimental switch: off bypasses EQ/reverb/spatial FX
+        // (curve and presets preserved); pitch/speed tuning still honored.
+        let useFX = fxEnabled && SettingsManager.shared.equalizerFeatureEnabled
         // Combine active preset EQ + Device Optimization compensation smoothly.
         var combinedEQ = [Float](repeating: 0, count: 10)
         let devOffsets = deviceProfile.eqOffsets
@@ -498,6 +542,7 @@ final class AudioStudioManager: ObservableObject {
               let saved = try? JSONDecoder().decode(PersistedState.self, from: data) else { return }
         isBatchUpdating = true
         fxEnabled = saved.fxEnabled
+        eqBandMode = saved.eqBandMode
         selectedPresetID = saved.selectedPresetID
         eqGains = saved.eqGains.count == 10 ? saved.eqGains : [Float](repeating: 0, count: 10)
         preampDB = saved.preampDB
@@ -523,6 +568,7 @@ final class AudioStudioManager: ObservableObject {
     private func persistState() {
         let state = PersistedState(
             fxEnabled: fxEnabled,
+            eqBandMode: eqBandMode,
             selectedPresetID: selectedPresetID,
             eqGains: eqGains,
             preampDB: preampDB,

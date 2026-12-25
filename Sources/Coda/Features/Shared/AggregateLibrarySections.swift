@@ -276,7 +276,7 @@ struct AggregateLibrarySections: View {
     /// The enclosing List already insets its section contents.
     var insetsHeaders = true
     @AppStorage(LibraryPlaylistOrder.storageKey) private var storedOrder = ""
-    @AppStorage(LibraryPlaylistLayout.storageKey) private var layout = LibraryPlaylistLayout.merged
+    @AppStorage(LibraryPlaylistLayout.storageKey) private var layout = LibraryPlaylistLayout.byPlatform
     @State private var isReordering = false
     @State private var renaming: LibraryPlaylistEntry?
     @State private var renameText = ""
@@ -284,6 +284,33 @@ struct AggregateLibrarySections: View {
     @State private var creatingFor: MusicProvider?
     @State private var newPlaylistName = ""
     @State private var draggingProvider: MusicProvider?
+    @AppStorage("libraryCollapsedRecents") private var isRecentsCollapsed = false
+    #if os(iOS)
+    @Environment(\.horizontalSizeClass) private var horizontalSizeClass
+    @State private var sectionWidth: CGFloat = 0
+    #endif
+
+    /// Upstream library shelf geometry: 2.5 cards across on compact iOS so
+    /// the third card peeks in; standard card size elsewhere.
+    private var shelfCardWidth: CGFloat {
+        #if os(iOS)
+        guard horizontalSizeClass == .compact else { return Theme.Layout.cardSize }
+        guard sectionWidth > 0 else { return 136 }
+        let usable = sectionWidth - inset - Theme.Spacing.component * 2
+        return max(124, floor(usable / 2.5))
+        #else
+        return Theme.Layout.cardSize
+        #endif
+    }
+
+    /// Upstream `Theme.Radius.shelfCover` (18), inlined: local Theme has no such token.
+    private var shelfCornerRadius: CGFloat {
+        #if os(iOS)
+        horizontalSizeClass == .compact ? 18 : Theme.Radius.cover
+        #else
+        Theme.Radius.cover
+        #endif
+    }
     @State private var lastPlatformReorderStamp: (from: MusicProvider, to: MusicProvider, time: TimeInterval)?
 
     private var inset: CGFloat { insetsHeaders ? Theme.Layout.contentInset : 0 }
@@ -299,38 +326,11 @@ struct AggregateLibrarySections: View {
                     recentCollections.refreshCoversIfNeeded()
                 }
         }
-        continuePlayingSection
         playlistSection
         if layout == .merged && account.isLoggedIn(on: .netease) {
             NeteasePodcastLibraryShelf(inset: inset)
         }
         if !collections.albums.isEmpty { albumSection }
-    }
-
-    // MARK: - Continue playing
-
-    /// 「继续播放」: every platform's liked playlist in one shelf, leading the
-    /// library; the header opens the full continue-playing page.
-    @ViewBuilder
-    private var continuePlayingSection: some View {
-        let liked = defaultEntries.filter { isLiked($0) }
-        if !liked.isEmpty {
-            VStack(alignment: .leading, spacing: sectionSpacing) {
-                SectionHeader(title: "继续播放", subtitle: "\(liked.count)") {
-                    openDestination(.recents)
-                }
-                .padding(.horizontal, inset)
-                HomeCoverShelf(items: liked, cardWidth: Theme.Layout.cardSize, rows: 1) { entry in
-                    Button { openDestination(.playlist(entry.playlist.id)) } label: {
-                        PlaylistCoverCard(playlist: entry.playlist, badge: entry.provider,
-                                          badgeLabel: String(localized: "\(entry.playlist.trackCount) 首"))
-                    }
-                    .buttonStyle(.interactiveCard)
-                    .contextMenu { playlistMenu(entry) }
-                }
-            }
-            .accessibilityElement(children: .contain)
-        }
     }
 
     // MARK: - Collapsed platform shelves
@@ -343,58 +343,49 @@ struct AggregateLibrarySections: View {
         withAnimation(.easeInOut(duration: 0.25)) { settings.toggleLibraryProviderCollapsed(provider) }
     }
 
-    /// Collapsed: cover thumbnails stand in for the shelf; tapping expands it.
-    private func collapsedThumbnails(_ provider: MusicProvider, entries: [LibraryPlaylistEntry]) -> some View {
-        Button { toggleCollapsed(provider) } label: {
-            HStack(spacing: 6) {
-                ForEach(Array(entries.prefix(6).enumerated()), id: \.offset) { _, entry in
-                    CachedAsyncImage(url: entry.playlist.coverURL?.resizedImageURL(128))
-                        .frame(width: 40, height: 40)
-                        .clipShape(RoundedRectangle(cornerRadius: 8, style: .continuous))
-                }
-                if !entries.isEmpty {
-                    Text("共 \(entries.count) 个歌单")
-                        .font(Theme.Typography.secondary)
-                        .foregroundStyle(.secondary)
-                        .lineLimit(1)
-                }
-                Spacer(minLength: 0)
-            }
-            .contentShape(Rectangle())
-        }
-        .buttonStyle(.plain)
-        .padding(.horizontal, inset)
-        .accessibilityLabel("展开\(provider.name)歌单")
-    }
-
     private var recentCollectionsSection: some View {
-        VStack(alignment: .leading, spacing: sectionSpacing) {
-            SectionHeader(title: "最近播放", subtitle: "\(recentCollections.items.count)") {
-                openDestination(.recentCollections)
-            }
+        let cardWidth = shelfCardWidth
+        return VStack(alignment: .leading, spacing: sectionSpacing) {
+            LibraryCollapsibleSectionHeader(
+                icon: "play.circle",
+                title: "继续播放",
+                count: recentCollections.items.count,
+                previewItems: recentCollections.items.prefix(3).map { .image($0.coverURL?.resizedImageURL(128)) },
+                isCollapsed: isRecentsCollapsed,
+                collapseLabel: isRecentsCollapsed ? String(localized: "展开继续播放") : String(localized: "收起继续播放"),
+                onToggleCollapse: {
+                    withAnimation(AppAnimation.quick) { isRecentsCollapsed.toggle() }
+                },
+                action: { openDestination(.recentCollections) }
+            )
             .padding(.horizontal, insetsHeaders ? Theme.Layout.contentInset : 0)
-            HomeCoverShelf(items: recentCollections.items, cardWidth: Theme.Layout.cardSize, rows: 1) { item in
-                Button { openDestination(item.destination) } label: {
-                    CoverCardBody(
-                        coverURL: item.coverURL?.resizedImageURL(384),
-                        playlistID: item.kind == .playlist ? item.itemID : nil,
-                        title: item.name,
-                        subtitle: item.kindLabel,
-                        size: Theme.Layout.cardSize,
-                        cornerRadius: Theme.Radius.cover,
-                        badge: item.provider
-                    )
-                }
-                .buttonStyle(.interactiveCard)
-                .contextMenu {
-                    Button(role: .destructive) {
-                        recentCollections.remove(item)
-                    } label: {
-                        Label("从最近移除", systemImage: "trash")
+            if !isRecentsCollapsed {
+                HomeCoverShelf(items: recentCollections.items, cardWidth: cardWidth, rows: 1) { item in
+                    Button { openDestination(item.destination) } label: {
+                        CoverCardBody(
+                            coverURL: item.coverURL?.resizedImageURL(384),
+                            playlistID: item.kind == .playlist ? item.itemID : nil,
+                            title: item.name,
+                            subtitle: item.kindLabel,
+                            size: cardWidth,
+                            cornerRadius: shelfCornerRadius,
+                            badge: item.provider
+                        )
+                    }
+                    .buttonStyle(.interactiveCard)
+                    .contextMenu {
+                        Button(role: .destructive) {
+                            recentCollections.remove(item)
+                        } label: {
+                            Label("从继续播放移除", systemImage: "trash")
+                        }
                     }
                 }
             }
         }
+        #if os(iOS)
+        .onGeometryChange(for: CGFloat.self) { $0.size.width } action: { sectionWidth = $0 }
+        #endif
     }
 
     @ViewBuilder
@@ -486,6 +477,9 @@ struct AggregateLibrarySections: View {
             // Each platform's shelf says its own failure.
             if layout == .merged { failures }
         }
+        #if os(iOS)
+        .onGeometryChange(for: CGFloat.self) { $0.size.width } action: { sectionWidth = $0 }
+        #endif
         .accessibilityElement(children: .contain)
         .alert("新建歌单", isPresented: Binding(get: { creatingFor != nil },
                                              set: { if !$0 { creatingFor = nil } })) {
@@ -506,9 +500,16 @@ struct AggregateLibrarySections: View {
 
     /// One shelf per signed-in platform, keeping the user's order within each.
     /// Long-press & drag any platform header up/down to reorder platform priority.
+    /// Active platform leads right under 继续播放; others keep their order.
+    private var orderedProviders: [MusicProvider] {
+        let active = account.provider
+        guard mode.providers.contains(active) else { return mode.providers }
+        return [active] + mode.providers.filter { $0 != active }
+    }
+
     private func platformShelves(_ entries: [LibraryPlaylistEntry]) -> some View {
         VStack(alignment: .leading, spacing: Theme.Spacing.section) {
-            ForEach(mode.providers) { provider in
+            ForEach(orderedProviders) { provider in
                 platformShelf(provider, entries: entries.filter { $0.provider == provider })
                     .opacity(draggingProvider == provider ? 0.55 : 1)
                     .onDrop(
@@ -536,6 +537,7 @@ struct AggregateLibrarySections: View {
         let collapsed = isCollapsed(provider)
         return VStack(alignment: .leading, spacing: sectionSpacing) {
             PlatformSectionHeader(provider: provider, count: entries.count,
+                                  previewCovers: entries.prefix(3).map { .image($0.playlist.coverURL?.resizedImageURL(128)) },
                                   isCollapsed: collapsed,
                                   onToggleCollapse: { toggleCollapsed(provider) }) {
                 openDestination(.platformPlaylists(provider))
@@ -552,7 +554,8 @@ struct AggregateLibrarySections: View {
             }
             .padding(.horizontal, inset)
             if collapsed {
-                collapsedThumbnails(provider, entries: entries)
+                // Preview stack lives in the header (upstream); no thumbnail row.
+                EmptyView()
             } else if entries.isEmpty {
                 Group {
                     if mode.loadingProviders.contains(provider) {
@@ -570,9 +573,10 @@ struct AggregateLibrarySections: View {
                 .foregroundStyle(.secondary)
                 .frame(maxWidth: .infinity, minHeight: 120)
             } else {
-                HomeCoverShelf(items: entries, cardWidth: Theme.Layout.cardSize, rows: 1) { entry in
+                HomeCoverShelf(items: entries, cardWidth: shelfCardWidth, rows: 1) { entry in
                     Button { openDestination(.playlist(entry.playlist.id)) } label: {
-                        PlaylistCoverCard(playlist: entry.playlist, badge: entry.provider,
+                        PlaylistCoverCard(playlist: entry.playlist, size: shelfCardWidth,
+                                          cornerRadius: shelfCornerRadius, badge: entry.provider,
                                           badgeLabel: String(localized: "\(entry.playlist.trackCount) 首"))
                     }
                     .buttonStyle(.interactiveCard)
@@ -873,12 +877,12 @@ struct AggregateLibrarySections: View {
     }
 }
 
-/// A platform's name opening its playlists, nudging its chevron on hover like `SectionHeader`.
 private struct PlatformSectionHeader: View {
     let provider: MusicProvider
     let count: Int
-    var isCollapsed: Bool?
-    var onToggleCollapse: (() -> Void)?
+    var previewCovers: [LibraryPreviewThumb] = []
+    var isCollapsed: Bool = false
+    var onToggleCollapse: (() -> Void)? = nil
     let action: () -> Void
     @State private var isHovering = false
 
@@ -903,31 +907,156 @@ private struct PlatformSectionHeader: View {
             }
             .accessibilityLabel(provider.name)
             .accessibilityValue(String(localized: "\(count) 个歌单"))
-            Text("\(count)")
-                .font(Theme.Typography.secondary)
-                .foregroundStyle(.secondary)
-                .accessibilityHidden(true)
             Spacer()
-            if let isCollapsed, let onToggleCollapse {
-                Button(action: onToggleCollapse) {
-                    HStack(spacing: 3) {
-                        Text(isCollapsed ? "展开" : "收起")
-                            .font(Theme.Typography.secondary.weight(.medium))
-                        Image(systemName: isCollapsed ? "chevron.down" : "chevron.up")
-                            .font(.system(size: 11, weight: .semibold))
-                    }
-                    .foregroundStyle(.secondary)
-                    .lineLimit(1)
-                    .padding(.horizontal, 10)
-                    .frame(height: 32)
-                    .contentShape(Capsule())
-                }
-                .buttonStyle(.pressable)
-                .accessibilityLabel(isCollapsed ? "展开\(provider.name)歌单" : "收起\(provider.name)歌单")
-            }
+            LibrarySectionTrailingControls(
+                count: count,
+                previewItems: previewCovers,
+                isCollapsed: isCollapsed,
+                collapseLabel: isCollapsed
+                    ? String(localized: "展开\(provider.name)歌单")
+                    : String(localized: "收起\(provider.name)歌单"),
+                onToggleCollapse: onToggleCollapse
+            )
         }
         // iOS 16: the shelf below widens its hit area over this row.
         .aboveHorizontalScroller()
+    }
+}
+
+private enum LibraryPreviewThumb: Hashable {
+    case liked
+    case image(URL?)
+}
+
+/// Borderless library section header with red disclosure chevron and trailing preview/collapse controls.
+private struct LibraryCollapsibleSectionHeader: View {
+    var icon: String? = nil
+    let title: LocalizedStringKey
+    let count: Int
+    let previewItems: [LibraryPreviewThumb]
+    let isCollapsed: Bool
+    let collapseLabel: String
+    let onToggleCollapse: () -> Void
+    let action: () -> Void
+    @State private var isHovering = false
+
+    var body: some View {
+        HStack(alignment: .center, spacing: Theme.Spacing.small) {
+            Button(action: action) {
+                HStack(alignment: .center, spacing: Theme.Spacing.small) {
+                    if let icon {
+                        Image(systemName: icon)
+                            .font(.system(size: 18.5, weight: .medium))
+                            .foregroundStyle(.primary)
+                            .frame(width: 20, height: 20)
+                            .accessibilityHidden(true)
+                    }
+                    HStack(spacing: Theme.Spacing.tight) {
+                        Text(title)
+                            .font(Theme.Typography.sectionTitle.weight(.semibold))
+                            .foregroundStyle(.primary)
+                        DisclosureChevron()
+                            .offset(x: isHovering ? 2 : 0)
+                    }
+                }
+                .contentShape(Rectangle())
+            }
+            .buttonStyle(.headerPress)
+            .scrollAwareHover { hovering in
+                withAnimation(AppAnimation.quick) { isHovering = hovering }
+            }
+
+            Spacer()
+
+            LibrarySectionTrailingControls(
+                count: count,
+                previewItems: previewItems,
+                isCollapsed: isCollapsed,
+                collapseLabel: collapseLabel,
+                onToggleCollapse: onToggleCollapse
+            )
+        }
+        .aboveHorizontalScroller()
+    }
+}
+
+/// Trailing controls for collapsible library rows: overlapping mini covers when collapsed,
+/// fixed-width count (2 monospaced digits so cover stacks align vertically), and collapse button.
+private struct LibrarySectionTrailingControls: View {
+    let count: Int
+    let previewItems: [LibraryPreviewThumb]
+    let isCollapsed: Bool
+    let collapseLabel: String
+    let onToggleCollapse: (() -> Void)?
+
+    var body: some View {
+        HStack(spacing: 10) {
+            if isCollapsed, !previewItems.isEmpty {
+                LibraryCollapsedCoverStack(items: previewItems)
+                    .allowsHitTesting(false)
+            }
+
+            Text("\(count)")
+                .font(Theme.Typography.secondary.monospacedDigit())
+                .foregroundStyle(.secondary)
+                .frame(minWidth: 22, alignment: .trailing)
+                .accessibilityHidden(true)
+
+            if let onToggleCollapse {
+                Button(action: onToggleCollapse) {
+                    Image(systemName: "chevron.down")
+                        .font(.system(size: 12, weight: .semibold))
+                        .foregroundStyle(.secondary)
+                        .rotationEffect(.degrees(isCollapsed ? 0 : 180))
+                        .frame(width: 28, height: 28)
+                        .contentShape(Rectangle())
+                }
+                .buttonStyle(.pressable)
+                .padding(.trailing, -8)
+                .accessibilityLabel(collapseLabel)
+            }
+        }
+    }
+}
+
+/// Up to 3 compact overlapping cover thumbnails shown on collapsed library rows.
+private struct LibraryCollapsedCoverStack: View {
+    let items: [LibraryPreviewThumb]
+
+    var body: some View {
+        HStack(spacing: -6) {
+            ForEach(Array(items.prefix(3).enumerated()), id: \.offset) { index, item in
+                thumbView(item)
+                    .frame(width: 24, height: 24)
+                    .clipShape(RoundedRectangle(cornerRadius: 6, style: .continuous))
+                    .overlay(
+                        RoundedRectangle(cornerRadius: 6, style: .continuous)
+                            .strokeBorder(.background, lineWidth: 1.5)
+                    )
+                    .zIndex(Double(items.count - index))
+            }
+        }
+    }
+
+    @ViewBuilder
+    private func thumbView(_ item: LibraryPreviewThumb) -> some View {
+        switch item {
+        case .liked:
+            ZStack {
+                LinearGradient(
+                    colors: [Color(red: 1.0, green: 0.30, blue: 0.43), Color(red: 0.73, green: 0.11, blue: 0.24)],
+                    startPoint: .topLeading,
+                    endPoint: .bottomTrailing
+                )
+                Image(systemName: "heart.fill")
+                    .font(.system(size: 10, weight: .bold))
+                    .foregroundStyle(.white)
+            }
+        case .image(let url):
+            CachedAsyncImage(url: url) {
+                Rectangle().fill(.quaternary)
+            }
+        }
     }
 }
 

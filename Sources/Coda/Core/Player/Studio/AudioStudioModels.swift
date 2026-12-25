@@ -24,6 +24,15 @@ enum AudioEffectCategory: String, Codable, CaseIterable, Identifiable, Sendable 
     }
 }
 
+/// Equalizer band layout (zhay1 v0.1.703): simple 3-band low/mid/high
+/// sliders mapped onto the 10-band curve, or the full 10-band editor.
+enum EqualizerBandMode: String, Codable, CaseIterable, Identifiable, Sendable {
+    case threeBand = "3 段"
+    case tenBand = "10 段"
+
+    var id: String { rawValue }
+}
+
 enum AudioSpatialMode: String, Codable, CaseIterable, Identifiable, Sendable {
     case off = "关闭"
     case wideStage = "宽广声场"

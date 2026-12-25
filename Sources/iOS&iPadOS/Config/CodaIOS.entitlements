@@ -45,5 +45,17 @@
 	<key>com.apple.developer.carplay-audio</key>
 	<true/>
 	-->
+
+	<!--
+		Siri 权限（控制中心/锁屏歌单推荐卡片需要）：证书描述文件未开通 Siri
+		能力时，带此权限签名会失败，所以默认不启用，与上面的 CarPlay 同理。
+		使用带 Siri 权限的证书/App ID 时取消下面注释；巨魔直装可用同目录的
+		SiriMinimal.entitlements 做 ldid 伪签。未含此权限时卡片静默降级，
+		App Intents 快捷指令不受影响。设置「通用」页有当前状态诊断行。
+	-->
+	<!--
+	<key>com.apple.developer.siri</key>
+	<true/>
+	-->
 </dict>
 </plist>

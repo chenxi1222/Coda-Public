@@ -225,6 +225,7 @@ struct TrackRow: View {
                             .font(Theme.Typography.secondary)
                             .foregroundStyle(.secondary)
                             .lineLimit(1)
+                            .truncationMode(.tail)
                     } else {
                         artistLinks
                     }

@@ -329,7 +329,6 @@ struct SearchView: View {
     private var phoneLayout = PhonePageLayout()
     @StateObject private var session: SearchSession
     @ObservedObject private var mode = AggregateMode.shared
-    @ObservedObject private var toplistsModel = HomeViewModel.aggregateToplists
     @ObservedObject private var history = SearchHistoryStore.shared
     @ObservedObject private var settings = SettingsManager.shared
     @EnvironmentObject private var account: AccountStore
@@ -431,6 +430,7 @@ struct SearchView: View {
                     Image(systemName: "xmark.circle.fill")
                         .foregroundStyle(.secondary)
                         .frame(width: 44, height: 44)
+                        .contentShape(Rectangle())
                 }
                 .buttonStyle(.pressable)
                 .accessibilityLabel("清除搜索")
@@ -459,11 +459,15 @@ struct SearchView: View {
             }
         }
         .padding(.leading, Theme.Spacing.component)
-        .padding(.trailing, 8)
+        // Upstream trailing inset, widened only by the retained 听歌识曲 key.
+        .padding(.trailing, settings.enhancedFeaturesEnabled ? 8 : (searchText.isEmpty ? 16 : 4))
+        #if os(iOS)
+        .frame(minHeight: 46)
+        .libraryGlass(in: Capsule())
+        #else
         .frame(minHeight: 48)
-        .compatGlass(interactive: true, in: Capsule())
-        .contentShape(Capsule())
-        .onTapGesture { searchFocused = true }
+        .background(.primary.opacity(0.06), in: RoundedRectangle(cornerRadius: 12))
+        #endif
         .accessibilityElement(children: .contain)
         .accessibilityIdentifier("iPadSearchBar")
         .task(id: focusRequested) {
@@ -489,9 +493,14 @@ struct SearchView: View {
 
     private var mixedResults: some View {
         ScenePreservingScrollView {
-            VStack(alignment: .leading, spacing: Theme.Spacing.section) {
+            #if os(iOS)
+            let stackSpacing: CGFloat = phoneLayout.isEnabled ? 18 : Theme.Spacing.section
+            #else
+            let stackSpacing: CGFloat = Theme.Spacing.section
+            #endif
+            VStack(alignment: .leading, spacing: stackSpacing) {
                 #if os(iOS)
-                AppTabRootTitleHeader(pageGapBelow: Theme.Spacing.section + 8)
+                AppTabRootTitleHeader(pageGapBelow: stackSpacing + 6)
                 if UIDevice.current.userInterfaceIdiom == .pad || phoneLayout.isEnabled {
                     inlineSearchField
                         .padding(.horizontal, phoneLayout.contentInset)
@@ -506,9 +515,6 @@ struct SearchView: View {
                         .aboveHorizontalScroller()
                 }
                 #endif
-                if searchText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty, !history.entries.isEmpty {
-                    searchHistorySection
-                }
                 if MusicProviderContext.shared.current.supports(.searchSuggestions) {
                     keywordChips
                         .accessibilityElement(children: .contain)
@@ -516,8 +522,10 @@ struct SearchView: View {
                         .accessibilityLabel(searchText.isEmpty ? "热搜" : "搜索建议")
                         .accessibilityHidden(searchKeywords.isEmpty)
                 }
-                if searchText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
-                    searchToplists
+                // Retained own feature, moved below the upstream hot-keyword
+                // row: search history only while the query is empty.
+                if searchText.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty, !history.entries.isEmpty {
+                    searchHistorySection
                 }
                 if !searchText.trimmingCharacters(in: .whitespaces).isEmpty {
                     let aggregating = !mode.searchProviders.isEmpty
@@ -529,38 +537,19 @@ struct SearchView: View {
                                       source: resultsSource(aggregating: aggregating))
                         .id(aggregating ? session.scope.title : "")
                         .contentCrossfade(on: session.scope)
+                } else {
+                    // Upstream empty-query layout: per-platform chart columns.
+                    let chartProviders = mode.browsingProviders.isEmpty
+                        ? [MusicProviderContext.shared.current]
+                        : mode.browsingProviders
+                    if chartProviders.contains(where: { $0.supports(.toplists) }) {
+                        ExploreToplists(providers: chartProviders)
+                    }
                 }
-                // Empty query: history, hot keywords and the song charts.
-                // Recommended playlists live on the separate 探索 tab,
-                // which has no search field.
                 PlayerClearanceSpacer()
             }
             .appTabRootTitleLift()
             .frame(maxWidth: .infinity, alignment: .leading)
-        }
-    }
-
-    /// Song charts under the search field while the query is empty:
-    /// every aggregated platform's charts in one shelf. No recommended
-    /// playlists here; those are the 探索 tab's shelves.
-    @ViewBuilder
-    private var searchToplists: some View {
-        let providers = mode.browsingProviders
-        if providers.contains(where: { $0.supports(.toplists) }) {
-            VStack(alignment: .leading, spacing: 0) {
-                HomeToplistsSection(model: toplistsModel, contentInset: phoneLayout.contentInset, providers: providers)
-                if toplistsModel.toplists.isEmpty, !toplistsModel.loadingModules.contains(.toplists) {
-                    HStack(spacing: Theme.Spacing.control) {
-                        Text("暂无内容").foregroundStyle(.secondary)
-                        Button("重试") { Task { await toplistsModel.loadToplists(of: providers, force: true) } }
-                    }
-                    .font(Theme.Typography.secondary)
-                    .frame(maxWidth: .infinity, minHeight: 64)
-                }
-            }
-            .environment(\.denseTrackRows, true)
-            .accessibilityIdentifier("searchToplists")
-            .task(id: providers) { await toplistsModel.loadToplists(of: providers) }
         }
     }
 
@@ -572,25 +561,35 @@ struct SearchView: View {
     private var keywordChips: some View {
         ZStack(alignment: .leading) {
             // An invisible chip sizes the row while no keywords are shown.
+            #if os(iOS)
             Text("热搜")
+                .font(.system(size: 13, weight: .medium))
                 .padding(.horizontal, 14)
-                .frame(minWidth: 52, minHeight: 36)
+                .frame(minWidth: 52, minHeight: 34)
                 .hidden()
+            #else
+            Button("热搜") {}.buttonStyle(.bordered).hidden()
+            #endif
             ScenePreservingScrollView(.horizontal, showsIndicators: false) {
-                HStack(spacing: 10) {
+                HStack(spacing: 12) {
                     ForEach(searchKeywords, id: \.self) { keyword in
+                        #if os(iOS)
                         Button { applyKeyword(keyword) } label: {
                             Text(keyword)
-                                .font(Theme.Typography.secondary.weight(.medium))
+                                .font(.system(size: 13, weight: .medium))
+                                .foregroundStyle(.primary)
                                 .lineLimit(1)
-                                .truncationMode(.tail)
-                                .frame(minWidth: 52, maxWidth: 220)
                                 .padding(.horizontal, 14)
-                                .frame(height: 36)
-                                .compatGlass(interactive: true, in: Capsule())
-                                .contentShape(Capsule())
+                                .frame(minWidth: 52, minHeight: 34)
+                                .libraryGlass(in: Capsule())
                         }
                         .buttonStyle(.pressable)
+                        #else
+                        Button { applyKeyword(keyword) } label: {
+                            Text(keyword).frame(minWidth: 52)
+                        }
+                        .buttonStyle(.bordered)
+                        #endif
                     }
                 }
                 .padding(.horizontal, Theme.Layout.contentInset)
@@ -632,6 +631,7 @@ struct SearchView: View {
                 .accessibilityIdentifier("clearSearchHistoryButton")
             }
             .padding(.horizontal, Theme.Layout.contentInset)
+            .aboveHorizontalScroller()
 
             ScenePreservingScrollView(.horizontal, showsIndicators: false) {
                 HStack(spacing: 10) {
@@ -663,8 +663,7 @@ struct SearchView: View {
                             .padding(.trailing, 4)
                             .accessibilityLabel("删除历史 \(entry.query)")
                         }
-                        .compatGlass(interactive: true, in: Capsule())
-                        .contentShape(Capsule())
+                        .libraryGlass(in: Capsule())
                         .contextMenu {
                             Button(role: .destructive) {
                                 history.remove(entry.query)
@@ -784,21 +783,6 @@ private struct SearchResultsView: View {
     }
 
     private static let unused = AggregateSearch()
-
-    #if os(iOS)
-    @Environment(\.verticalSizeClass) private var verticalSizeClass
-    #endif
-
-    /// iPhone portrait: one row of large covers, two and a half across.
-    private var shelfCoverWidth: CGFloat {
-        #if os(iOS)
-        if UIDevice.current.userInterfaceIdiom == .phone, verticalSizeClass == .regular {
-            return max(96, (UIScreen.main.bounds.width - Theme.Layout.contentInset
-                            - 2 * Theme.Spacing.component) / 2.5)
-        }
-        #endif
-        return Theme.Layout.cardSize
-    }
 
     private struct LoadKey: Hashable {
         let tab: SearchViewModel.Tab
@@ -921,21 +905,21 @@ private struct SearchResultsView: View {
             if !model.artists.isEmpty {
                 Shelf(title: "歌手", seeAll: { showAll(.artists) },
                       itemCount: model.artists.count, resetKey: model.artists.first?.id,
-                      loading: model.horizontalLoading(for: .artists), cornerRadius: Theme.Radius.artist, cardWidth: SearchLayout.artistSize) { visibleCount in
+                      loading: model.horizontalLoading(for: .artists), cornerRadius: SearchLayout.artistSize / 2, cardWidth: SearchLayout.artistSize) { visibleCount in
                     artistCards(model.artists.prefix(visibleCount))
                 }
             }
             if !model.albums.isEmpty {
                 Shelf(title: "专辑", seeAll: { showAll(.albums) },
                       itemCount: model.albums.count, resetKey: model.albums.first?.id,
-                      loading: model.horizontalLoading(for: .albums), cardWidth: shelfCoverWidth) { visibleCount in
+                      loading: model.horizontalLoading(for: .albums)) { visibleCount in
                     albumCards(model.albums.prefix(visibleCount))
                 }
             }
             if !model.playlists.isEmpty {
                 Shelf(title: "歌单", seeAll: { showAll(.playlists) },
                       itemCount: model.playlists.count, resetKey: model.playlists.first?.id,
-                      loading: model.horizontalLoading(for: .playlists), cardWidth: shelfCoverWidth) { visibleCount in
+                      loading: model.horizontalLoading(for: .playlists)) { visibleCount in
                     playlistCards(model.playlists.prefix(visibleCount))
                 }
             }
@@ -952,22 +936,15 @@ private struct SearchResultsView: View {
             }
             .padding(.horizontal, Theme.Layout.contentInset)
         case .albums:
-            fullGrid { albumCards(model.albums) }
+            CardGrid {
+                albumCards(model.albums)
+            }
+            .padding(.horizontal, Theme.Layout.contentInset)
         case .playlists:
-            fullGrid { playlistCards(model.playlists) }
-        }
-    }
-
-    @ViewBuilder
-    private func fullGrid<Content: View>(@ViewBuilder content: @escaping () -> Content) -> some View {
-        if phoneLayout.isEnabled {
-            LazyVGrid(columns: CollectionsView.phoneColumns, alignment: .leading,
-                      spacing: Theme.Spacing.component) { content() }
-                .environment(\.flexibleCardWidth, true)
-                .padding(.horizontal, Theme.Layout.contentInset)
-        } else {
-            CardGrid { content() }
-                .padding(.horizontal, Theme.Layout.contentInset)
+            CardGrid {
+                playlistCards(model.playlists)
+            }
+            .padding(.horizontal, Theme.Layout.contentInset)
         }
     }
 
@@ -979,7 +956,7 @@ private struct SearchResultsView: View {
                 VStack(spacing: Theme.Spacing.small) {
                     CachedAsyncImage(url: artist.picUrl?.resizedImageURL(256))
                         .frame(width: SearchLayout.artistSize, height: SearchLayout.artistSize)
-                        .clipShape(RoundedRectangle(cornerRadius: Theme.Radius.artist, style: .continuous))
+                        .clipShape(Circle())
                     Text(artist.name)
                         .font(Theme.Typography.body.weight(.medium))
                         .foregroundStyle(.primary)
@@ -999,9 +976,7 @@ private struct SearchResultsView: View {
                 CoverCardBody(
                     coverURL: album.picUrl?.resizedImageURL(384),
                     title: album.name,
-                    subtitle: album.artistName,
-                    size: model.tab == .all ? shelfCoverWidth : Theme.Layout.cardSize,
-                    reservesTitleSpace: true
+                    subtitle: album.artistName
                 )
             }
             .buttonStyle(.cardPress)
@@ -1012,9 +987,7 @@ private struct SearchResultsView: View {
     private func playlistCards(_ items: some Collection<PlaylistSummary>) -> some View {
         ForEach(Array(items)) { playlist in
             NavigationLink(value: Destination.playlist(playlist.id)) {
-                PlaylistCoverCard(playlist: playlist,
-                                  size: model.tab == .all ? shelfCoverWidth : Theme.Layout.cardSize,
-                                  badge: merged == nil ? nil : PlatformCatalogStore.shared.provider(ofID: playlist.id))
+                PlaylistCoverCard(playlist: playlist, badge: merged == nil ? nil : PlatformCatalogStore.shared.provider(ofID: playlist.id))
             }
             .buttonStyle(.cardPress)
         }

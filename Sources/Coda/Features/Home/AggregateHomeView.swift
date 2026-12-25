@@ -9,37 +9,6 @@ struct AggregateHomeView: View {
     @ObservedObject private var accounts = MusicAccountManager.shared
     @EnvironmentObject private var player: PlayerService
     @State private var showRoamingConfig = false
-    @State private var category: ExploreGroup = .featured
-
-    /// Explore grouping: only the chosen group's sections are built (loaded on demand).
-    enum ExploreGroup: String, CaseIterable, Identifiable {
-        case featured = "精选"
-        case styles = "风格"
-        case scenes = "场景"
-        case more = "更多"
-        var id: String { rawValue }
-
-        fileprivate func includes(_ section: AggregateSection) -> Bool {
-            switch self {
-            case .featured:
-                return true
-            case .styles:
-                if case .playlists = section.content { return true }
-                if case .albums = section.content { return true }
-                return false
-            case .scenes:
-                if case .scenes = section.content { return true }
-                if case .songs = section.content { return true }
-                return false
-            case .more:
-                if case .artists = section.content { return true }
-                if case .albums = section.content { return true }
-                if case .failure = section.content { return true }
-                if case .loading = section.content { return true }
-                return false
-            }
-        }
-    }
     @ObservedObject private var settings = SettingsManager.shared
 
     private var providerKey: String {
@@ -63,16 +32,14 @@ struct AggregateHomeView: View {
                     if mode.browsingProviders.isEmpty {
                         emptyPage
                     } else {
-                        categoryChips
-                            .pageSection(kind: "home-explore-groups", estimatedHeight: 44)
-                            .aboveHorizontalScroller()
-                        if category == .featured {
-                            AggregateFeaturedRow(slots: slots, resetKey: providerKey)
-                                .equatable()
-                                .pageSection(kind: "home-featured", estimatedHeight: 380)
-                                .pageHeaderTopPadding(8)
-                        }
-                        if category == .featured, settings.enhancedFeaturesEnabled {
+                        // zhay1 v0.1.703 recommend layout: featured row first,
+                        // then every platform section in one flat list (no
+                        // 精选/风格/场景/更多 category chips filtering).
+                        AggregateFeaturedRow(slots: slots, resetKey: providerKey)
+                            .equatable()
+                            .pageSection(kind: "home-featured", estimatedHeight: 428)
+                            .pageHeaderTopPadding(8)
+                        if settings.enhancedFeaturesEnabled {
                             AggregateRoamingBannerCard(showConfigSheet: $showRoamingConfig)
                                 .padding(.horizontal, phoneLayout.contentInset)
                                 .pageSection(kind: "home-aggregate-roaming", estimatedHeight: 72)
@@ -80,15 +47,7 @@ struct AggregateHomeView: View {
                         }
                         // One flat list, one view per section: platforms that expand into a
                         // changing number of rows make the lazy stack lose track of its rows.
-                        let sections = AggregateSection.all(in: model.homes, featured: featured)
-                            .filter { category.includes($0) }
-                        if sections.isEmpty, category != .featured {
-                            Text("暂无内容")
-                                .foregroundStyle(.secondary)
-                                .frame(maxWidth: .infinity, minHeight: 180)
-                                .pageSection(kind: "home-explore-empty", estimatedHeight: 180)
-                        }
-                        ForEach(sections) { section in
+                        ForEach(AggregateSection.all(in: model.homes, featured: featured)) { section in
                             AggregateSectionView(section: section)
                                 .equatable()
                                 .pageSection(kind: section.kind, estimatedHeight: 260)
@@ -120,28 +79,6 @@ struct AggregateHomeView: View {
         }
     }
 
-    private var categoryChips: some View {
-        HStack(spacing: 8) {
-            ForEach(ExploreGroup.allCases) { group in
-                let isSelected = category == group
-                Button { category = group } label: {
-                    Text(LocalizedStringKey(group.rawValue))
-                        .font(.system(size: 14, weight: isSelected ? .semibold : .medium))
-                        .foregroundStyle(isSelected ? Theme.accent : Color.primary)
-                        .lineLimit(1)
-                        .padding(.horizontal, 16)
-                        .frame(height: 36)
-                        .compatGlass(interactive: true, in: Capsule())
-                        .contentShape(Capsule())
-                }
-                .buttonStyle(.pressable)
-                .accessibilityAddTraits(isSelected ? .isSelected : [])
-            }
-            Spacer(minLength: 0)
-        }
-        .padding(.horizontal, phoneLayout.contentInset)
-    }
-
     private var emptyPage: some View {
         Text("无内容")
             .foregroundStyle(.secondary)
@@ -166,11 +103,10 @@ private struct AggregateFeaturedRow: View, Equatable {
     }
 
     var body: some View {
-        VStack(alignment: .leading, spacing: Theme.Spacing.control) {
-            Text("专属精选推荐")
-                .font(Theme.Typography.sectionTitle.bold())
-                .accessibilityAddTraits(.isHeader)
-                .padding(.horizontal, phoneLayout.contentInset)
+        VStack(alignment: .leading, spacing: HomeLayout.headerSpacing) {
+            SectionHeader(title: "专属精选推荐")
+                .frame(maxWidth: .infinity, minHeight: HomeLayout.songHeaderHeight, alignment: .leading)
+                .padding(.horizontal, Theme.Layout.contentInset)
                 .aboveHorizontalScroller()
             HorizontalPagingScrollView(itemCount: slots.count, resetKey: resetKey,
                                        pageSize: 10, horizontalInset: phoneLayout.contentInset,
@@ -309,27 +245,6 @@ private struct AggregateSection: Identifiable, Equatable {
         return (0...4).flatMap { group in sections.filter { $0.group == group } }
     }
 
-    var itemCount: Int {
-        switch content {
-        case .failure, .loading: return 0
-        case .songs(let tracks, _, _): return tracks.count
-        case .scenes(let scenes, _): return scenes.count
-        case .playlists(let playlists, _): return playlists.count
-        case .albums(let albums): return albums.count
-        case .artists(let artists): return artists.count
-        }
-    }
-
-    var coverURLs: [String?] {
-        switch content {
-        case .failure, .loading, .scenes: return []
-        case .songs(let tracks, _, _): return tracks.map { $0.album.picUrl }
-        case .playlists(let playlists, _): return playlists.map { $0.coverURL }
-        case .albums(let albums): return albums.map { $0.picUrl }
-        case .artists(let artists): return artists.map { $0.picUrl }
-        }
-    }
-
     /// Sections of one kind are equally tall.
     var kind: String {
         switch content {
@@ -405,68 +320,13 @@ private struct AggregateSectionView: View, Equatable {
 
     let section: AggregateSection
     @Environment(\.openDestination) private var openDestination
-    @AppStorage("aggregateHome.collapsedSections") private var collapsedRaw = ""
-    #if os(iOS)
-    @Environment(\.verticalSizeClass) private var verticalSizeClass
-    #endif
 
     private var home: AggregateProviderHome { section.home }
     private var provider: MusicProvider { home.provider }
 
-    private var isCollapsed: Bool {
-        collapsedRaw.split(separator: ",").contains(Substring(section.id))
-    }
-
-    private func toggleCollapsed() {
-        var ids = Set(collapsedRaw.split(separator: ",").map(String.init))
-        if ids.contains(section.id) { ids.remove(section.id) } else { ids.insert(section.id) }
-        withAnimation(.easeInOut(duration: 0.25)) { collapsedRaw = ids.sorted().joined(separator: ",") }
-    }
-
-    private var isCollapsible: Bool {
-        switch section.content {
-        case .failure, .loading: return false
-        default: return true
-        }
-    }
-
-    private var sectionTitle: String {
-        switch section.content {
-        case .failure(let title, _), .loading(let title), .songs(_, let title, _): return title
-        case .scenes: return String(localized: "听歌模式")
-        case .playlists(_, let slot): return provider.homeTitle(for: slot)
-        case .albums: return String(localized: "新碟上架")
-        case .artists: return String(localized: "推荐歌手")
-        }
-    }
-
-    /// iPhone portrait: one row of large covers, two and a half across.
-    private var isPhonePortrait: Bool {
-        #if os(iOS)
-        UIDevice.current.userInterfaceIdiom == .phone && verticalSizeClass == .regular
-        #else
-        false
-        #endif
-    }
-
-    private var shelfCoverWidth: CGFloat {
-        #if os(iOS)
-        if isPhonePortrait {
-            let width = UIScreen.main.bounds.width
-            return max(96, (width - Theme.Layout.contentInset - 2 * Theme.Spacing.component) / 2.5)
-        }
-        #endif
-        return HomeLayout.coverSize
-    }
-
-    private var shelfRows: Int { isPhonePortrait ? 1 : 2 }
-
     var body: some View {
         // The container keeps every section exactly one row of the lazy stack.
         VStack(alignment: .leading, spacing: 0) {
-            if isCollapsed, isCollapsible {
-                collapsedSection
-            } else {
             switch section.content {
             case .scenes(let scenes, let isLoading): sceneShelf(scenes, isLoading: isLoading)
             case .failure(let title, let message): failure(title, message: message)
@@ -476,57 +336,27 @@ private struct AggregateSectionView: View, Equatable {
             case .albums(let albums): albumShelf(albums)
             case .artists(let artists): artistShelf(artists)
             }
-            }
         }
         .frame(maxWidth: .infinity, alignment: .topLeading)
     }
 
-    /// Collapsed: the title row stays, with cover thumbnails standing in for the shelf.
-    private var collapsedSection: some View {
-        VStack(alignment: .leading, spacing: HomeLayout.headerSpacing) {
-            AggregateSectionHeader(provider: provider, title: sectionTitle,
-                                   isCollapsed: true, onToggleCollapse: toggleCollapsed)
-            Button(action: toggleCollapsed) {
-                HStack(spacing: 6) {
-                    ForEach(Array(section.coverURLs.prefix(6).enumerated()), id: \.offset) { _, url in
-                        CachedAsyncImage(url: url?.resizedImageURL(128))
-                            .frame(width: 40, height: 40)
-                            .clipShape(RoundedRectangle(cornerRadius: 8, style: .continuous))
-                    }
-                    if section.itemCount > 0 {
-                        Text("共 \(section.itemCount) 项")
-                            .font(Theme.Typography.secondary)
-                            .foregroundStyle(.secondary)
-                            .lineLimit(1)
-                    }
-                    Spacer(minLength: 0)
-                }
-                .contentShape(Rectangle())
-            }
-            .buttonStyle(.plain)
-            .padding(.horizontal, Theme.Layout.contentInset)
-            .accessibilityLabel("展开\(sectionTitle)")
-        }
-    }
-
     private func sceneShelf(_ scenes: [QishuiListeningScene], isLoading: Bool) -> some View {
         VStack(alignment: .leading, spacing: HomeLayout.headerSpacing) {
-            AggregateSectionHeader(provider: provider, title: String(localized: "听歌模式"), isCollapsed: false, onToggleCollapse: toggleCollapsed)
+            AggregateSectionHeader(provider: provider, title: String(localized: "听歌模式"))
             QishuiScenesModule(scenes: scenes, isLoading: isLoading)
         }
     }
 
     private func playlistShelf(_ playlists: [PlaylistSummary], slot: HomeDiscoverySlot) -> some View {
         VStack(alignment: .leading, spacing: HomeLayout.headerSpacing) {
-            AggregateSectionHeader(provider: provider, title: provider.homeTitle(for: slot),
-                                   isCollapsed: false, onToggleCollapse: toggleCollapsed) {
+            AggregateSectionHeader(provider: provider, title: provider.homeTitle(for: slot)) {
                 openDestination(.aggregate(.discovery(provider, slot)))
             }
-            HomeCoverShelf(items: playlists, cardWidth: shelfCoverWidth, rows: shelfRows) { playlist in
+            HomeCoverShelf(items: playlists, cardWidth: HomeLayout.coverSize) { playlist in
                 NavigationLink(value: Destination.playlist(playlist.id)) {
                     PlaylistCoverCard(playlist: playlist,
-                                      subtitle: playlist.copywriter ?? playlist.creator?.nickname,
-                                      size: shelfCoverWidth, cornerRadius: HomeLayout.coverCornerRadius)
+                                      subtitle: slot == .radios ? playlist.copywriter ?? playlist.creator?.nickname : nil,
+                                      size: HomeLayout.coverSize, cornerRadius: HomeLayout.coverCornerRadius)
                 }
                 .buttonStyle(.interactiveCard)
             }
@@ -535,15 +365,14 @@ private struct AggregateSectionView: View, Equatable {
 
     private func albumShelf(_ albums: [AlbumSummary]) -> some View {
         VStack(alignment: .leading, spacing: HomeLayout.headerSpacing) {
-            AggregateSectionHeader(provider: provider, title: String(localized: "新碟上架"),
-                                   isCollapsed: false, onToggleCollapse: toggleCollapsed) {
+            AggregateSectionHeader(provider: provider, title: String(localized: "新碟上架")) {
                 openDestination(.aggregate(.albums(provider)))
             }
-            HomeCoverShelf(items: albums, cardWidth: shelfCoverWidth, rows: shelfRows) { album in
+            HomeCoverShelf(items: albums, cardWidth: HomeLayout.coverSize) { album in
                 NavigationLink(value: Destination.album(album.id)) {
                     CoverCardBody(coverURL: album.picUrl?.resizedImageURL(384), title: album.name,
-                                  subtitle: album.artistName, size: shelfCoverWidth,
-                                  cornerRadius: HomeLayout.coverCornerRadius, reservesTitleSpace: true)
+                                  subtitle: album.artistName, size: HomeLayout.coverSize,
+                                  cornerRadius: HomeLayout.coverCornerRadius)
                 }
                 .buttonStyle(.interactiveCard)
             }
@@ -552,8 +381,7 @@ private struct AggregateSectionView: View, Equatable {
 
     private func artistShelf(_ artists: [ArtistSummary]) -> some View {
         VStack(alignment: .leading, spacing: HomeLayout.headerSpacing) {
-            AggregateSectionHeader(provider: provider, title: String(localized: "推荐歌手"),
-                                   isCollapsed: false, onToggleCollapse: toggleCollapsed) {
+            AggregateSectionHeader(provider: provider, title: String(localized: "推荐歌手")) {
                 openDestination(.aggregate(.artists(provider)))
             }
             ProfileDetailCoverShelf(itemCount: artists.count, resetKey: artists.first?.id,
@@ -571,7 +399,7 @@ private struct AggregateSectionView: View, Equatable {
 
     private func songs(_ tracks: [Track], title: String, page: AggregatePage) -> some View {
         VStack(alignment: .leading, spacing: HomeLayout.songHeaderSpacing) {
-            AggregateSectionHeader(provider: provider, title: title, isCollapsed: false, onToggleCollapse: toggleCollapsed) { openDestination(.aggregate(page)) }
+            AggregateSectionHeader(provider: provider, title: title) { openDestination(.aggregate(page)) }
             MusicTrackPanel(tracks: tracks, scrollsHorizontally: true,
                             horizontalRowLimit: 3, horizontalInset: Theme.Layout.trackListInset,
                             showsHorizontalPanel: false, showsRowSeparators: false)
@@ -605,31 +433,12 @@ private struct AggregateSectionView: View, Equatable {
 struct AggregateSectionHeader: View {
     let provider: MusicProvider
     let title: String
-    var isCollapsed: Bool?
-    var onToggleCollapse: (() -> Void)?
     var action: (() -> Void)?
 
     var body: some View {
         HStack(spacing: Theme.Spacing.small) {
             PlatformMark(provider: provider, size: 24)
             SectionHeader(title: LocalizedStringKey(title), action: action)
-            if let isCollapsed, let onToggleCollapse {
-                Button(action: onToggleCollapse) {
-                    HStack(spacing: 3) {
-                        Text(isCollapsed ? "展开" : "收起")
-                            .font(Theme.Typography.secondary.weight(.medium))
-                        Image(systemName: isCollapsed ? "chevron.down" : "chevron.up")
-                            .font(.system(size: 11, weight: .semibold))
-                    }
-                    .foregroundStyle(.secondary)
-                    .lineLimit(1)
-                    .padding(.horizontal, 10)
-                    .frame(height: 32)
-                    .contentShape(Capsule())
-                }
-                .buttonStyle(.pressable)
-                .accessibilityLabel(isCollapsed ? "展开\(title)" : "收起\(title)")
-            }
         }
         .frame(maxWidth: .infinity, minHeight: HomeLayout.songHeaderHeight, alignment: .leading)
         .padding(.horizontal, Theme.Layout.contentInset)

@@ -259,6 +259,16 @@ actor AudioCache {
         return leaseID
     }
 
+    /// Removes a cached entry immediately if unleased, or marks it for automatic
+    /// removal as soon as all active playback/import leases on its file are released.
+    func remove(_ entry: AudioCacheEntry) throws {
+        if leases.values.contains(entry.fileURL) {
+            clearAfterRelease.insert(entry.fileURL)
+        } else {
+            try removeCompletedFile(at: entry.fileURL)
+        }
+    }
+
     func release(_ leaseID: UUID) throws {
         guard let fileURL = leases.removeValue(forKey: leaseID) else { return }
         if !leases.values.contains(fileURL), clearAfterRelease.remove(fileURL) != nil {

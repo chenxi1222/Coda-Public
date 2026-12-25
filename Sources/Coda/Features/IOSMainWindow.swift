@@ -1144,7 +1144,13 @@ public struct IOSMainWindow: View {
             Tab("探索", systemImage: "safari", value: .explore) {
                 tabStack(.explore) { ExploreView().id(account.sessionRevision) }
             }
-            Tab(value: .library) {
+            Tab("搜索", systemImage: "magnifyingglass", value: .search) {
+                tabStack(.search) { SearchView(query: "").id(account.sessionRevision) }
+            }
+            // zhay1 v0.1.703: 音乐库 takes the separated (search-role) slot at
+            // the far right; 搜索 is a regular tab inside the capsule and its
+            // field lives in the page, not the bar.
+            Tab(value: .library, role: .search) {
                 tabStack(.library) { LibraryView(showLogin: $showLogin) }
             } label: {
                 Label {
@@ -1152,11 +1158,6 @@ public struct IOSMainWindow: View {
                 } icon: {
                     Image(uiImage: LibraryStackIcon.tabBarImage)
                 }
-            }
-            // Search is the rightmost, independent (separated) tab;
-            // the search field itself lives in the page, not the bar.
-            Tab("搜索", systemImage: "magnifyingglass", value: .search, role: .search) {
-                tabStack(.search) { SearchView(query: "").id(account.sessionRevision) }
             }
         }
         // A tap on the bar goes through `tabSelection`, so it still pushes the pages;
@@ -1178,8 +1179,8 @@ public struct IOSMainWindow: View {
                 ZStack {
                     page(.home, width: width) { tabStack(.home) { HomeView() } }
                     page(.explore, width: width) { tabStack(.explore) { ExploreView().id(account.sessionRevision) } }
-                    page(.search, width: width) { tabStack(.search) { SearchView(query: "").id(account.sessionRevision) } }
                     page(.library, width: width) { tabStack(.library) { LibraryView(showLogin: $showLogin) } }
+                    page(.search, width: width) { tabStack(.search) { SearchView(query: "").id(account.sessionRevision) } }
                 }
             }
             // Changes made under Cover Flow's own row push follow at once.

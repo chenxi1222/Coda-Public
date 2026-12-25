@@ -40,6 +40,7 @@ final class AccompanimentCoordinator: ObservableObject {
     private var aiStemsToggleObserver: NSObjectProtocol?
     private var onlineSearchTask: Task<Void, Never>?
     private var separationTask: Task<Void, Never>?
+    private var idleModelReleaseTask: Task<Void, Never>?
 
     private init() {
         aiStemsToggleObserver = NotificationCenter.default.addObserver(
@@ -347,6 +348,8 @@ final class AccompanimentCoordinator: ObservableObject {
     /// Supports both automatic whole-song fetch from the stream URL (without waiting
     /// to play the full track) and an explicit local audio file chosen by the user.
     func startLocalAISeparation(for track: Track, explicitURL: URL? = nil) {
+        idleModelReleaseTask?.cancel()
+        idleModelReleaseTask = nil
         separationTask?.cancel()
         if !SettingsManager.shared.aiStemsEnabled {
             SettingsManager.shared.aiStemsEnabled = true
@@ -425,11 +428,14 @@ final class AccompanimentCoordinator: ObservableObject {
                 Self.writeStemMeta(for: track, trackKey: key, in: separated.directory)
                 self.separationPhase = .ready(separated.result, separated.directory)
                 models.refreshStemCacheSize()
+                self.scheduleIdleModelRelease()
             } catch is CancellationError {
                 self.separationPhase = .idle
+                self.scheduleIdleModelRelease()
             } catch {
                 Self.log.error("AI stem separation failed: \(error.localizedDescription, privacy: .public)")
                 self.separationPhase = .failed(error.localizedDescription)
+                self.scheduleIdleModelRelease()
             }
         }
     }
@@ -438,6 +444,20 @@ final class AccompanimentCoordinator: ObservableObject {
         separationTask?.cancel()
         separationTask = nil
         separationPhase = .idle
+        scheduleIdleModelRelease()
+    }
+
+    /// Releases the CoreML model workspace shortly after separation ends,
+    /// is cancelled, or stems playback stops (v0.1.703 关闭释放内存), while
+    /// keeping a short window to reuse it across rapid track changes.
+    private func scheduleIdleModelRelease(after delay: Duration = .seconds(5)) {
+        idleModelReleaseTask?.cancel()
+        idleModelReleaseTask = Task { @MainActor [weak self] in
+            try? await Task.sleep(for: delay)
+            guard !Task.isCancelled, let self else { return }
+            if case .running = self.separationPhase { return }
+            await LocalStemSeparationEngine.shared.unloadModel()
+        }
     }
 
     func activateSeparatedStemsPlayback(mode: StemListeningMode = .accompaniment) {
@@ -455,6 +475,7 @@ final class AccompanimentCoordinator: ObservableObject {
     func stopSeparatedStemsAndReturnToMainPlayer() {
         let resumeAt = StemMixerPlayer.shared.currentTime
         StemMixerPlayer.shared.stop()
+        scheduleIdleModelRelease()
         if resumeAt > 0 {
             PlayerService.shared.seek(to: resumeAt)
         }

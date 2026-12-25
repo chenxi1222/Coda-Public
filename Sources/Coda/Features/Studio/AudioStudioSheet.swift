@@ -257,7 +257,7 @@ struct AudioStudioSheet: View {
             studioCard {
                 VStack(alignment: .leading, spacing: Theme.Spacing.control) {
                     HStack {
-                        Text("10 段专业均衡器 (EQ)")
+                        Text(studio.eqBandMode == .threeBand ? "3 段均衡器 (EQ)" : "10 段专业均衡器 (EQ)")
                             .font(Theme.Typography.cardTitle)
                         Spacer()
                         Button("保存为预设") {
@@ -268,6 +268,36 @@ struct AudioStudioSheet: View {
                         .buttonStyle(.plain)
                     }
 
+                    Picker("均衡器段数", selection: $studio.eqBandMode) {
+                        ForEach(EqualizerBandMode.allCases) { mode in
+                            Text(mode.rawValue).tag(mode)
+                        }
+                    }
+                    .pickerStyle(.segmented)
+                    .labelsHidden()
+
+                    if studio.eqBandMode == .threeBand {
+                        HStack(spacing: 4) {
+                            ForEach(0..<3, id: \.self) { group in
+                                VStack(spacing: 6) {
+                                    Text(String(format: "%+.0f", studio.threeBandGains[group]))
+                                        .font(.system(size: 11, weight: .medium).monospacedDigit())
+                                        .foregroundStyle(abs(studio.threeBandGains[group]) >= 0.5 ? Theme.accent : .secondary)
+
+                                    VerticalGainSlider(value: Binding(
+                                        get: { studio.threeBandGains[group] },
+                                        set: { studio.setThreeBandGain($0, group: group) }
+                                    ), range: -12...12)
+                                    .frame(height: 112)
+
+                                    Text(AudioStudioManager.threeBandLabels[group])
+                                        .font(.system(size: 11))
+                                        .foregroundStyle(.secondary)
+                                }
+                                .frame(maxWidth: .infinity)
+                            }
+                        }
+                    } else {
                     HStack(spacing: 4) {
                         ForEach(0..<10, id: \.self) { idx in
                             VStack(spacing: 6) {
@@ -290,6 +320,8 @@ struct AudioStudioSheet: View {
                             }
                             .frame(maxWidth: .infinity)
                         }
+                    }
+
                     }
 
                     studioSliderRow(
@@ -980,11 +1012,51 @@ struct AudioStudioSheet: View {
                                     .controlSize(.small)
                                 }
                             } else {
-                                HStack {
-                                    Text("尚未启用或下载本地 AI 模型，点击「模型管理」按需下载（支持 6 连接镜像加速）或切换云端分轨通道。")
+                                VStack(alignment: .leading, spacing: 8) {
+                                    Text("尚未下载本地 AI 模型。一键下载默认模型（\(stemModels.defaultModel.name)，\(stemModels.defaultModel.formattedSize)，6 连接镜像加速），下载后随开随用、关闭自动释放内存；也可切换云端分轨通道。")
                                         .font(Theme.Typography.caption)
                                         .foregroundStyle(.secondary)
-                                    Spacer()
+                                    switch stemModels.states[stemModels.defaultModel.id] ?? .notInstalled {
+                                    case .downloading(let progress, _, _, _, _):
+                                        HStack(spacing: 10) {
+                                            ProgressView(value: progress)
+                                                .tint(Theme.accent)
+                                            Text("\(Int(progress * 100))%")
+                                                .font(Theme.Typography.caption.monospacedDigit())
+                                                .foregroundStyle(.secondary)
+                                            Button("暂停") {
+                                                stemModels.cancelDownload(for: stemModels.defaultModel.id)
+                                            }
+                                            .font(Theme.Typography.caption)
+                                            .foregroundStyle(Theme.accent)
+                                            .buttonStyle(.plain)
+                                        }
+                                    case .compiling:
+                                        HStack(spacing: 8) {
+                                            ProgressView().controlSize(.small)
+                                            Text("正在为本机芯片编译优化 CoreML 模型…")
+                                                .font(Theme.Typography.caption)
+                                                .foregroundStyle(.secondary)
+                                        }
+                                    case .failed(let message):
+                                        Text(message)
+                                            .font(Theme.Typography.caption)
+                                            .foregroundStyle(.orange)
+                                        Button("断点重试下载默认模型") {
+                                            stemModels.downloadDefaultModel()
+                                        }
+                                        .buttonStyle(.bordered)
+                                        .controlSize(.small)
+                                    case .notInstalled, .installed:
+                                        Button {
+                                            stemModels.downloadDefaultModel()
+                                        } label: {
+                                            Label("一键下载默认模型", systemImage: "arrow.down.circle.fill")
+                                        }
+                                        .buttonStyle(.borderedProminent)
+                                        .tint(Theme.accent)
+                                        .controlSize(.small)
+                                    }
                                 }
                             }
 

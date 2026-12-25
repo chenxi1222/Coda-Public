@@ -288,11 +288,12 @@ struct PlaylistDetailView: View {
         }
         #if os(iOS)
         .environment(\.hidesTopScrollEdgeGlass, usesPhoneHeader)
+        .environment(\.delaysTopScrollBlurUntilHeroExits, usesPhoneHeader)
         .ignoresSafeArea(edges: usesPhoneHeader ? .top : [])
         #endif
         .id("playlistTop")
         .loadingCrossfade(model.isLoading)
-        .modifier(DetailArtworkBackground(artworkURL: displayedDetail?.coverURL))
+        .musicLibraryArtworkBackground(displayedDetail?.coverURL)
         .musicLibraryNavigationTitle(displayedDetail?.name ?? String(localized: "歌单"), enabled: true)
         #if os(iOS)
         .navigationBarTitleDisplayMode(.inline)
@@ -372,7 +373,8 @@ struct PlaylistDetailView: View {
                 : String(localized: "\(detail.trackCount) 首歌曲"),
             filter: $model.filter, searchFocused: $searchFocused,
             fullBleedArtwork: usesPhoneHeader,
-            showsInlineSearch: !usesPhoneHeader
+            showsInlineSearch: !usesPhoneHeader,
+            scrollBlurStyle: .album
         ) {
             detailActions(detail)
         }

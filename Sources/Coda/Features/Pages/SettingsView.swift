@@ -151,7 +151,7 @@ private struct AutoMixSettingsLink: View {
 
     var body: some View {
         SettingsPageLink(page: .autoMix, title: "歌曲过渡", systemImage: "point.topleft.down.to.point.bottomright.curvepath") {
-            Text(settings.gaplessPlaybackEnabled ? "无缝播放" : (settings.automixEnabled ? "AutoMix" : "已关闭"))
+            Text(settings.automixEnabled ? "AutoMix" : "无缝播放")
         }
     }
 }
@@ -334,6 +334,22 @@ private struct GeneralSettingsPage: View {
                 PureVanillaSettingsSection()
             }
             PlayerWidgetSettingsSection()
+            Section {
+                let diagnostics = SiriCapabilityDiagnostics.shared
+                HStack {
+                    Text("控制中心媒体建议")
+                    Spacer()
+                    HStack(spacing: 6) {
+                        Circle()
+                            .fill(diagnostics.status == .ready ? Color.green : Color.orange)
+                            .frame(width: 8, height: 8)
+                        Text(diagnostics.statusLabel)
+                            .foregroundStyle(.secondary)
+                    }
+                }
+            } footer: {
+                Text(SiriCapabilityDiagnostics.shared.detailMessage)
+            }
             if UIDevice.current.userInterfaceIdiom == .phone {
                 Section {
                     SettingsPageLink(page: .experimentalFeatures, title: "实验性功能") {
@@ -1008,6 +1024,9 @@ private struct ExperimentalFeaturesSettingsSection: View {
             DetailedToggleRow("记录听歌统计",
                    detail: "记录听歌时长生成听歌报告；关闭后暂停新增记录（省电），已有报告仍可浏览",
                    isOn: $settings.listeningStatsEnabled)
+            DetailedToggleRow("音效均衡器",
+                   detail: "在播放页底部显示音效入口，支持 3 段 / 10 段调节、内置与自定义预设、前置防削波及空间混响；关闭后还原原声，保留已有预设",
+                   isOn: $settings.equalizerFeatureEnabled)
             DetailedToggleRow("轻量省电模式",
                    detail: "开启后旁路实时音效 DSP 以省电，专业音效暂不生效；关闭后恢复常规音效配置",
                    isOn: $settings.lowPowerMode)

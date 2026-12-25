@@ -32,7 +32,9 @@ struct LibraryView: View {
                         showSettings = true
                     } label: {
                         Image(systemName: "gearshape")
+                            .foregroundStyle(.primary)
                     }
+                    .tint(.primary)
                     .accessibilityLabel("设置")
                 }
             }
@@ -72,7 +74,8 @@ struct LibraryView: View {
 
     private var libraryPage: some View {
         let entries = LibraryAccountEntry.enabled
-        return ProfileDetailPage(artworkBackdropURL: isPhone ? nil : entries.first?.avatarURL,
+        let activeAvatar = LibraryAccountEntry.activeAvatarURL(in: entries, activeProvider: account.provider)
+        return ProfileDetailPage(artworkBackdropURL: isPhone ? nil : activeAvatar,
                                  usesArtworkBackdrop: !isPhone) {
             // Its own stack, so the title can lift it on phone/compact; same spacing as the page's.
             VStack(alignment: .leading, spacing: Theme.Spacing.section) {
@@ -96,14 +99,27 @@ struct LibraryView: View {
     private var accountHeader: some View {
         LibraryAccountHeader(
             entries: LibraryAccountEntry.enabled,
-            hasCloud: aggregate.hasCloud,
+            hasCollections: !aggregate.providers.isEmpty,
             onLogin: { showLogin = true },
-            onCloud: { openPhoneShortcut(.cloud) },
             onRecents: { openPhoneShortcut(.recents, requiresLogin: false) },
             onDownloads: { openPhoneShortcut(.downloaded, requiresLogin: false) },
+            onCollections: { openPhoneShortcut(.collections, requiresLogin: false) },
             extras: profileExtras,
-            usesCenteredLayout: isPhone
+            activeProvider: account.provider,
+            onSelectProvider: LibraryAccountEntry.switchPrimaryProvider,
+            onLiked: { openPhoneShortcut(.likedSongs, requiresLogin: false) },
+            hasLiked: !aggregate.providers.isEmpty,
+            menuExtras: profileMenuExtras
         )
+    }
+
+    private var profileMenuExtras: [LibraryShortcut] {
+        guard aggregate.providers.contains(where: { $0.supports(.playRanking) }) else { return [] }
+        return [
+            LibraryShortcut(title: String(localized: "排行"), icon: "chart.bar") {
+                openPhoneShortcut(.playRanking)
+            }
+        ]
     }
 
     private func openPhoneShortcut(_ destination: Destination, requiresLogin: Bool = true) {
@@ -115,21 +131,14 @@ struct LibraryView: View {
     }
 
     private var profileExtras: [LibraryShortcut] {
-        var extras: [LibraryShortcut] = []
-        if !aggregate.providers.isEmpty {
-            extras.append(LibraryShortcut(title: String(localized: "我的收藏"), icon: "star") {
-                openPhoneShortcut(.collections, requiresLogin: false)
-            })
-        }
-        if account.provider.supports(.playRanking), isPhone {
-            extras.append(LibraryShortcut(title: String(localized: "播放排行"), icon: "chart.bar") {
-                openPhoneShortcut(.playRanking)
-            })
-        }
-        extras.append(LibraryShortcut(title: String(localized: "听歌报告"), icon: "chart.pie") {
-            openPhoneShortcut(.listeningReport, requiresLogin: false)
-        })
-        return extras
+        [
+            LibraryShortcut(title: String(localized: "云盘"), icon: "icloud", isDisabled: !aggregate.hasCloud) {
+                openPhoneShortcut(.cloud)
+            },
+            LibraryShortcut(title: String(localized: "报告"), icon: "chart.pie") {
+                openPhoneShortcut(.listeningReport, requiresLogin: false)
+            }
+        ]
     }
 }
 

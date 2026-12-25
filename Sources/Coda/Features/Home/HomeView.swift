@@ -408,49 +408,100 @@ private struct ConditionalHover: ViewModifier {
 struct HomeToplistsSection: View {
     @ObservedObject var model: HomeViewModel
     let contentInset: CGFloat
-    /// Platform order for the pages; derived from the model when empty.
-    var providers: [MusicProvider] = []
     @Environment(\.openDestination) private var openDestination
+    // Read, not observed: playback updates must not rebuild every chart row.
+    private let player = PlayerService.shared
     private var phoneLayout = PhonePageLayout()
 
-    init(model: HomeViewModel, contentInset: CGFloat, providers: [MusicProvider] = []) {
+    init(model: HomeViewModel, contentInset: CGFloat) {
         self.model = model
         self.contentInset = contentInset
-        self.providers = providers
     }
 
-    /// One platform's page: its leading charts, at most four.
-    struct Page: Identifiable {
+    @ScaledMetric(relativeTo: .body) private var chartRowHeight: CGFloat = Theme.Layout.denseTrackRowHeight
+
+    /// Chart header row, a small gap, then ten song rows 1pt apart like the song shelves.
+    private var toplistHeight: CGFloat {
+        chartRowHeight + HomeToplistPreview.headerGap + chartRowHeight * 10 + 9
+    }
+
+    /// Up to 4 charts per platform, arranged as horizontally scrollable platform columns on iOS.
+    #if os(iOS)
+    private struct PlatformToplistColumn: Identifiable {
+        let id: String
         let provider: MusicProvider?
         let charts: [ToplistItem]
-        var id: String { provider?.rawValue ?? "single" }
     }
 
-    private var pages: [Page] {
-        let ordered = providers.filter { $0.supports(.toplists) }
-        let grouped = ordered.compactMap { provider -> Page? in
-            guard let charts = model.toplistsByProvider[provider], !charts.isEmpty else { return nil }
-            return Page(provider: provider, charts: Array(charts.prefix(4)))
+    private var platformChartColumns: [PlatformToplistColumn] {
+        var order: [MusicProvider] = []
+        var grouped: [MusicProvider: [ToplistItem]] = [:]
+        var unattributed: [ToplistItem] = []
+
+        for chart in model.toplists {
+            if let provider = model.toplistProviders[chart.id] {
+                if grouped[provider] == nil { order.append(provider) }
+                grouped[provider, default: []].append(chart)
+            } else if unattributed.count < 4 {
+                unattributed.append(chart)
+            }
         }
-        if !grouped.isEmpty { return grouped }
-        // One platform (or charts not grouped yet): a single page.
-        return model.toplists.isEmpty ? [] : [Page(provider: nil, charts: Array(model.toplists.prefix(4)))]
+
+        if !order.isEmpty {
+            return order.compactMap { provider in
+                guard let all = grouped[provider], !all.isEmpty else { return nil }
+                let charts = Self.featuredCharts(for: provider, from: all)
+                return PlatformToplistColumn(id: provider.rawValue, provider: provider, charts: charts)
+            }
+        }
+        guard !unattributed.isEmpty else { return [] }
+        return [PlatformToplistColumn(id: "default", provider: nil, charts: unattributed)]
     }
 
-    private var pageHeight: CGFloat {
-        let rows = max(1, pages.map { $0.charts.count }.max() ?? 0)
-        return ToplistChartRow.height * CGFloat(rows) + Theme.Spacing.small * CGFloat(rows - 1)
+    private static func featuredCharts(for provider: MusicProvider, from charts: [ToplistItem]) -> [ToplistItem] {
+        guard provider == .qq else { return Array(charts.prefix(4)) }
+        let preferredKeywords = ["流行指数", "热歌", "飙升", "新歌"]
+        var picked: [ToplistItem] = []
+        var seen = Set<Int>()
+        for keyword in preferredKeywords {
+            if let match = charts.first(where: { $0.name.contains(keyword) && seen.insert($0.id).inserted }) {
+                picked.append(match)
+            }
+        }
+        for chart in charts where picked.count < 4 {
+            if seen.insert(chart.id).inserted {
+                picked.append(chart)
+            }
+        }
+        return Array(picked.prefix(4))
     }
+
+    private var compactShelfHeight: CGFloat {
+        let maxRows = platformChartColumns.map(\.charts.count).max() ?? 0
+        guard maxRows > 0 else { return 0 }
+        return CGFloat(maxRows) * SearchToplistCompactRow.coverSize
+            + CGFloat(max(0, maxRows - 1)) * 16
+    }
+    #endif
 
     var body: some View {
-        VStack(alignment: .leading, spacing: HomeLayout.headerSpacing) {
+        #if os(iOS)
+        let headerGap: CGFloat = 14
+        #else
+        let headerGap: CGFloat = HomeLayout.headerSpacing
+        #endif
+        VStack(alignment: .leading, spacing: headerGap) {
             NavigationLink(value: Destination.toplists) {
                 HStack(spacing: Theme.Spacing.small) {
                     Text("排行榜").font(Theme.Typography.sectionTitle.bold())
                     DisclosureChevron()
                 }
                 .foregroundStyle(.primary)
+                #if os(iOS)
+                .padding(.vertical, 2)
+                #else
                 .frame(minHeight: HomeLayout.headerHeight)
+                #endif
                 .contentShape(Rectangle())
             }
             .buttonStyle(.headerPress)
@@ -458,45 +509,306 @@ struct HomeToplistsSection: View {
             .padding(.horizontal, contentInset)
             .aboveHorizontalScroller()
 
-            if model.loadingModules.contains(.toplists), pages.isEmpty {
-                MusicLibraryLoadingView(rowsPerColumn: 4, scrollsHorizontally: true,
+            if model.loadingModules.contains(.toplists) {
+                #if os(iOS)
+                ProgressView()
+                    .frame(maxWidth: .infinity, minHeight: 120)
+                #else
+                MusicLibraryLoadingView(rowsPerColumn: 10, scrollsHorizontally: true,
                                         showsHorizontalPanel: false,
                                         horizontalInset: Theme.Layout.trackListInset)
-            } else if !pages.isEmpty {
+                #endif
+            } else {
+                #if os(iOS)
+                let columns = platformChartColumns
                 GeometryReader { geometry in
-                    let available = geometry.size.width - 2 * Theme.Layout.trackListInset
-                    let peek: CGFloat = phoneLayout.isEnabled && pages.count > 1 ? 20 : 0
+                    let available = geometry.size.width - 2 * contentInset
+                    let peek: CGFloat = phoneLayout.isEnabled && columns.count > 1 ? 52 : 0
                     let width = Theme.Layout.songShelfColumnWidth(available: available, peek: peek)
-                    HorizontalPagingScrollView(itemCount: pages.count,
-                                               resetKey: pages.map(\.id).joined(separator: "|"),
+                    HorizontalPagingScrollView(itemCount: columns.count,
+                                               resetKey: columns.map(\.id).joined(separator: ","),
                                                pageSize: 3,
-                                               horizontalInset: Theme.Layout.trackListInset,
-                                               spacing: Theme.Spacing.group) { visibleCount in
-                        LazyHStack(alignment: .top, spacing: Theme.Spacing.group) {
-                            ForEach(pages.prefix(visibleCount)) { page in
-                                pageView(page)
-                                    .frame(width: width, height: pageHeight, alignment: .topLeading)
+                                               horizontalInset: contentInset,
+                                               spacing: 14) { visibleCount in
+                        LazyHStack(alignment: .top, spacing: 14) {
+                            ForEach(columns.prefix(visibleCount)) { column in
+                                VStack(alignment: .leading, spacing: 16) {
+                                    ForEach(column.charts) { chart in
+                                        SearchToplistCompactRow(
+                                            chart: chart,
+                                            provider: column.provider,
+                                            tracks: model.toplistTracks[chart.id],
+                                            failed: model.failedToplistIDs.contains(chart.id),
+                                            onRetry: { Task { await model.retryToplistTracks(id: chart.id) } },
+                                            onOpen: { openDestination(.playlist(chart.id)) },
+                                            onPlay: { track, tracks in
+                                                player.play(tracks: tracks, source: .playlist(chart.id), startAt: track,
+                                                            context: .playlist(id: chart.id, name: chart.name))
+                                            }
+                                        )
+                                        .equatable()
+                                        .task { await model.loadToplistTracks(id: chart.id) }
+                                    }
+                                }
+                                .frame(width: width, alignment: .topLeading)
                             }
                         }
                     } placeholder: {
                         EmptyView()
                     }
                 }
-                .frame(height: pageHeight)
-            }
-        }
-    }
-
-    private func pageView(_ page: Page) -> some View {
-        VStack(alignment: .leading, spacing: Theme.Spacing.small) {
-            ForEach(page.charts) { chart in
-                ToplistChartRow(chart: chart, provider: page.provider) {
-                    openDestination(.playlist(chart.id))
+                .frame(height: compactShelfHeight)
+                #else
+                GeometryReader { geometry in
+                    // Same column geometry as the home song shelves.
+                    let available = geometry.size.width - 2 * Theme.Layout.trackListInset
+                    let peek: CGFloat = phoneLayout.isEnabled && model.toplists.count > 1 ? 20 : 0
+                    let width = Theme.Layout.songShelfColumnWidth(available: available, peek: peek)
+                    HorizontalPagingScrollView(itemCount: model.toplists.count,
+                                               resetKey: model.toplists.first?.id, pageSize: 3,
+                                               horizontalInset: Theme.Layout.trackListInset,
+                                               spacing: Theme.Spacing.group) { visibleCount in
+                        LazyHStack(alignment: .top, spacing: Theme.Spacing.group) {
+                            ForEach(model.toplists.prefix(visibleCount)) { chart in
+                                HomeToplistPreview(
+                                    chart: chart,
+                                    provider: model.toplistProviders[chart.id],
+                                    reservedHeight: toplistHeight,
+                                    tracks: model.toplistTracks[chart.id],
+                                    previousRanks: model.toplistPreviousRanks[chart.id] ?? [:],
+                                    growthRatios: model.toplistGrowthRatios[chart.id] ?? [:],
+                                    failed: model.failedToplistIDs.contains(chart.id),
+                                    onRetry: { Task { await model.retryToplistTracks(id: chart.id) } },
+                                    onOpen: { openDestination(.playlist(chart.id)) },
+                                    onPlay: { track, tracks in
+                                        player.play(tracks: tracks, source: .playlist(chart.id), startAt: track,
+                                                    context: .playlist(id: chart.id, name: chart.name))
+                                    }
+                                )
+                                .equatable()
+                                .frame(width: width)
+                                .task { await model.loadToplistTracks(id: chart.id) }
+                            }
+                        }
+                    } placeholder: {
+                        EmptyView()
+                    }
                 }
+                .frame(height: model.toplists.isEmpty ? 0 : toplistHeight)
+                #endif
             }
         }
     }
 }
+
+/// Equatable on its data only: one chart finishing its load must not rebuild
+/// the ten rows of every other chart. The closures act on the same chart id.
+private struct HomeToplistPreview: View, Equatable {
+    static func == (lhs: Self, rhs: Self) -> Bool {
+        lhs.chart.id == rhs.chart.id && lhs.provider == rhs.provider && lhs.chart.name == rhs.chart.name
+            && lhs.chart.coverImgUrl == rhs.chart.coverImgUrl
+            && lhs.chart.updateFrequency == rhs.chart.updateFrequency
+            && lhs.reservedHeight == rhs.reservedHeight && lhs.failed == rhs.failed
+            && lhs.tracks?.map(\.id) == rhs.tracks?.map(\.id)
+            && lhs.previousRanks == rhs.previousRanks && lhs.growthRatios == rhs.growthRatios
+    }
+
+    let chart: ToplistItem
+    /// Shown beside the chart's name when several platforms share the shelf.
+    let provider: MusicProvider?
+    let reservedHeight: CGFloat
+    let tracks: [Track]?
+    let previousRanks: [Int: Int]
+    let growthRatios: [Int: Double]
+    let failed: Bool
+    let onRetry: () -> Void
+    let onOpen: () -> Void
+    let onPlay: (Track, [Track]) -> Void
+
+    /// The space between the chart's header row and its songs.
+    static let headerGap: CGFloat = Theme.Spacing.tight
+
+    @ScaledMetric(relativeTo: .body) private var rowHeight: CGFloat = Theme.Layout.denseTrackRowHeight
+    @ScaledMetric(relativeTo: .body) private var artworkSize: CGFloat = Theme.Layout.denseTrackArtworkSize
+
+    private var subtitle: String {
+        [provider?.name, chart.updateFrequency].compactMap { $0 }.filter { !$0.isEmpty }.joined(separator: " · ")
+    }
+
+    private var contentMinHeight: CGFloat { reservedHeight - rowHeight - Self.headerGap }
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 0) {
+            // The chart header is laid out exactly like a song row.
+            Button(action: onOpen) {
+                HStack(spacing: Theme.Spacing.control) {
+                    CachedAsyncImage(url: chart.coverImgUrl?.resizedImageURL(160), animated: false)
+                        .frame(width: artworkSize, height: artworkSize)
+                        .clipShape(RoundedRectangle(cornerRadius: Theme.Radius.small, style: .continuous))
+                        .accessibilityHidden(true)
+                    VStack(alignment: .leading, spacing: Theme.Spacing.tight) {
+                        HStack(spacing: Theme.Spacing.tight) {
+                            if let provider {
+                                PlatformMark(provider: provider, size: 16).accessibilityHidden(true)
+                            }
+                            Text(chart.name)
+                                .font(Theme.Typography.trackTitle)
+                                .lineLimit(1)
+                        }
+                        if !subtitle.isEmpty {
+                            Text(subtitle)
+                                .font(Theme.Typography.secondary)
+                                .foregroundStyle(.secondary)
+                                .lineLimit(1)
+                        }
+                    }
+                    Spacer(minLength: 8)
+                    DisclosureChevron()
+                        .frame(width: TrackRow.chartRankColumnWidth)
+                }
+                .padding(.horizontal, Theme.Layout.trackRowHorizontalInset)
+                .foregroundStyle(.primary)
+                .frame(height: rowHeight)
+                .contentShape(Rectangle())
+            }
+            .buttonStyle(.rowPress)
+            .padding(.bottom, Self.headerGap)
+            if let tracks, !tracks.isEmpty {
+                LazyVStack(spacing: 1) {
+                    ForEach(Array(tracks.prefix(10).enumerated()), id: \.element.id) { index, track in
+                        TrackRow(track: track, index: index + 1, style: .likedMusic,
+                                 showsLikeButton: false,
+                                 showsAlbumSubtitle: true,
+                                 chartRank: index + 1, previousChartRank: previousRanks[track.id],
+                                 chartGrowthRatio: growthRatios[track.id]) {
+                            onPlay(track, tracks)
+                        }
+                        .accessibilityLabel("第 \(index + 1) 名，\(track.name)，\(track.artistNames)")
+                    }
+                }
+            } else if failed {
+                VStack(spacing: Theme.Spacing.control) {
+                    Text("榜单歌曲加载失败").foregroundStyle(.secondary)
+                    Button("重试", action: onRetry).frame(minHeight: 44)
+                }
+                .frame(maxWidth: .infinity, minHeight: contentMinHeight)
+            } else if tracks != nil {
+                Text("暂无榜单歌曲")
+                    .foregroundStyle(.secondary)
+                    .frame(maxWidth: .infinity, minHeight: contentMinHeight)
+            } else {
+                ProgressView("正在加载榜单")
+                    .frame(maxWidth: .infinity, minHeight: contentMinHeight)
+            }
+        }
+        .frame(maxWidth: .infinity, minHeight: reservedHeight, alignment: .topLeading)
+    }
+}
+
+#if os(iOS)
+/// Borderless compact chart row for the iOS Search overview: cover on the left,
+/// chart title + top 3 songs on the right, no divider lines or card boxes.
+private struct SearchToplistCompactRow: View, Equatable {
+    static func == (lhs: Self, rhs: Self) -> Bool {
+        lhs.chart.id == rhs.chart.id
+            && lhs.provider == rhs.provider
+            && lhs.chart.name == rhs.chart.name
+            && lhs.chart.coverImgUrl == rhs.chart.coverImgUrl
+            && lhs.failed == rhs.failed
+            && lhs.tracks?.prefix(3).map(\.id) == rhs.tracks?.prefix(3).map(\.id)
+    }
+
+    let chart: ToplistItem
+    let provider: MusicProvider?
+    let tracks: [Track]?
+    let failed: Bool
+    let onRetry: () -> Void
+    let onOpen: () -> Void
+    let onPlay: (Track, [Track]) -> Void
+
+    static let coverSize: CGFloat = 88
+    private static let coverCornerRadius: CGFloat = 15
+    /// Concentric with `coverCornerRadius`: inset (6) + badge radius (9) == 15.
+    private static let badgeInset: CGFloat = 6
+    private static let badgeDiameter: CGFloat = (coverCornerRadius - badgeInset) * 2
+
+    var body: some View {
+        HStack(alignment: .center, spacing: 13) {
+            Button(action: onOpen) {
+                CachedAsyncImage(url: chart.coverImgUrl?.resizedImageURL(240), animated: false)
+                    .frame(width: Self.coverSize, height: Self.coverSize)
+                    .clipShape(RoundedRectangle(cornerRadius: Self.coverCornerRadius, style: .continuous))
+                    .overlay(alignment: .topLeading) {
+                        if let provider {
+                            PlatformMark(provider: provider, size: 13)
+                                .foregroundStyle(.white)
+                                .frame(width: Self.badgeDiameter, height: Self.badgeDiameter)
+                                .background(Circle().fill(.black.opacity(0.24)))
+                                .padding(Self.badgeInset)
+                                .allowsHitTesting(false)
+                        }
+                    }
+                    .overlay(
+                        RoundedRectangle(cornerRadius: Self.coverCornerRadius, style: .continuous)
+                            .strokeBorder(.primary.opacity(0.08), lineWidth: 0.5)
+                    )
+                    .contentShape(RoundedRectangle(cornerRadius: Self.coverCornerRadius, style: .continuous))
+            }
+            .buttonStyle(.pressable)
+            .accessibilityLabel(provider.map { "\($0.name) \(chart.name)" } ?? chart.name)
+
+            Group {
+                if let tracks, !tracks.isEmpty {
+                    VStack(alignment: .leading, spacing: 7) {
+                        ForEach(Array(tracks.prefix(3).enumerated()), id: \.element.id) { index, track in
+                            Button {
+                                onPlay(track, tracks)
+                            } label: {
+                                HStack(spacing: 7) {
+                                    Text("\(index + 1)")
+                                        .font(.system(size: 13, weight: .bold).monospacedDigit())
+                                        .foregroundStyle(.tertiary)
+                                        .frame(width: 15, alignment: .leading)
+                                    Text(track.name)
+                                        .font(.system(size: 15, weight: .medium))
+                                        .foregroundStyle(.primary)
+                                        .lineLimit(1)
+                                    Text(track.artistNames)
+                                        .font(.system(size: 13))
+                                        .foregroundStyle(.secondary)
+                                        .lineLimit(1)
+                                }
+                                .frame(maxWidth: .infinity, alignment: .leading)
+                                .contentShape(Rectangle())
+                            }
+                            .buttonStyle(.plain)
+                            .accessibilityLabel("第 \(index + 1) 名，\(track.name)，\(track.artistNames)")
+                        }
+                    }
+                } else if failed {
+                    Button("加载失败，点击重试", action: onRetry)
+                        .font(.system(size: 13))
+                        .foregroundStyle(.secondary)
+                } else if tracks != nil {
+                    Text("暂无榜单歌曲")
+                        .font(.system(size: 13))
+                        .foregroundStyle(.secondary)
+                } else {
+                    VStack(alignment: .leading, spacing: 10) {
+                        ForEach(0..<3, id: \.self) { _ in
+                            Capsule()
+                                .fill(.primary.opacity(0.07))
+                                .frame(height: 13)
+                        }
+                    }
+                }
+            }
+            .frame(maxWidth: .infinity, alignment: .leading)
+        }
+        .frame(height: Self.coverSize)
+    }
+}
+#endif
 
 /// One chart as a compact row: cover, name, platform and update schedule.
 struct ToplistChartRow: View {

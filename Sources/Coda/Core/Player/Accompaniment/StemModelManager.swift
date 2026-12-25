@@ -232,6 +232,25 @@ final class StemModelManager: ObservableObject {
         stemCacheCount = 0
     }
 
+    /// The built-in default model offered for one-tap download (v0.1.703
+    /// "一键下载默认模型"); upstream ships a single default Sing model, here
+    /// it is the HTDemucs FP16 catalog entry.
+    var defaultModel: StemModelDescriptor { .htdemucsFP16 }
+
+    var isDefaultModelInstalled: Bool { isInstalled(defaultModel.id) }
+
+    /// Downloads and installs the default model, enabling AI stems on demand.
+    func downloadDefaultModel() {
+        selectedModelID = defaultModel.id
+        if isDefaultModelInstalled {
+            // Already on disk (e.g. AI stems was toggled off): just re-enable.
+            if !aiStemsEnabled { aiStemsEnabled = true }
+            refreshStates()
+            return
+        }
+        startDownload(for: defaultModel)
+    }
+
     func startDownload(for model: StemModelDescriptor) {
         guard !model.files.isEmpty else { return }
         if downloadTasks[model.id] != nil { return }

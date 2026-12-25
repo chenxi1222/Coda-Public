@@ -1274,7 +1274,7 @@ final class DownloadManager: ObservableObject {
         }
         await refreshCachedTracks()
         if converted == candidates.count {
-            ToastCenter.shared.show(String(localized: "已将 \(converted) 首缓存歌曲转存到本地下载"))
+            ToastCenter.shared.show(String(localized: "已将 \(converted) 首转存到本地并释放缓存"))
         } else {
             ToastCenter.shared.show(String(localized: "已转存 \(converted) 首，\(candidates.count - converted) 首未能转存"))
         }
@@ -1409,10 +1409,19 @@ final class DownloadManager: ObservableObject {
                 tagMetadata: tagMetadata
             )
             await complete(job: job, descriptor: descriptor)
-            if notify {
-                ToastCenter.shared.show(String(localized: "《\(track.name)》已保存到本地下载"))
+            let saved = downloadedTrackIDs.contains(track.id)
+            if saved {
+                // The local copy now owns the audio; drop the original cache
+                // entry so it no longer occupies a second copy. The lease
+                // taken above defers the file deletion until release.
+                try? await AudioCache.shared.remove(cacheEntry)
+                try? await AudioCache.shared.release(leaseID)
+                await refreshCachedTracks()
             }
-            return downloadedTrackIDs.contains(track.id)
+            if notify {
+                ToastCenter.shared.show(String(localized: "《\(track.name)》已转存到本地并释放缓存"))
+            }
+            return saved
         } catch {
             if createdFreshJob {
                 catalog.jobs.removeAll { $0.id == job.id }

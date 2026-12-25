@@ -592,25 +592,31 @@ struct AccountDetailsView: View {
     private var libraryHeader: some View {
         LibraryAccountHeader(
             entries: libraryEntries,
-            hasCloud: aggregate.hasCloud,
+            hasCollections: aggregate.providers.contains(where: { $0.supports(.collectionAlbums) || $0.supports(.collectionArtists) }),
             onLogin: openLogin.callAsFunction,
-            onCloud: { openDestination(.cloud) },
             onRecents: { openDestination(.recents) },
             onDownloads: { openDestination(.downloaded) },
-            extras: libraryExtras
+            onCollections: { openDestination(.collections) },
+            extras: libraryExtras,
+            activeProvider: account.provider,
+            onSelectProvider: LibraryAccountEntry.switchPrimaryProvider,
+            onLiked: { openDestination(.likedSongs) },
+            hasLiked: aggregate.providers.contains(where: { $0.descriptor.likedSongsAlwaysAvailable || aggregate.likedPlaylist(of: $0) != nil }),
+            menuExtras: aggregate.providers.contains(where: { $0.supports(.playRanking) })
+                ? [LibraryShortcut(title: String(localized: "排行"), icon: "chart.bar") { openDestination(.playRanking) }]
+                : []
         )
     }
 
     private var libraryExtras: [LibraryShortcut] {
-        var extras: [LibraryShortcut] = []
-        if aggregate.providers.contains(where: { $0.supports(.collectionAlbums) || $0.supports(.collectionArtists) }) {
-            extras.append(LibraryShortcut(title: String(localized: "我的收藏"), icon: "star") { openDestination(.collections) })
-        }
-        if aggregate.providers.contains(where: { $0.supports(.playRanking) }) {
-            extras.append(LibraryShortcut(title: String(localized: "播放排行"), icon: "chart.bar") { openDestination(.playRanking) })
-        }
-        extras.append(LibraryShortcut(title: String(localized: "听歌报告"), icon: "chart.pie") { openDestination(.listeningReport) })
-        return extras
+        [
+            LibraryShortcut(title: String(localized: "云盘"), icon: "icloud", isDisabled: !aggregate.hasCloud) {
+                openDestination(.cloud)
+            },
+            LibraryShortcut(title: String(localized: "报告"), icon: "chart.pie") {
+                openDestination(.listeningReport)
+            }
+        ]
     }
 
     private var profileActions: some View {

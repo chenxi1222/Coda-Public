@@ -1,8 +1,8 @@
 import SwiftUI
 
 /// Dedicated Explore tab root: curated playlist shelves only, no search
-/// field and no charts; split from Search as in zhay1's four-item bottom
-/// bar. The search field and song charts live on the Search tab.
+/// field (zhay1 v0.1.703). The search field and song charts live on the
+/// Search tab; 音乐库 is the separated far-right tab.
 struct ExploreView: View {
     private var phoneLayout = PhonePageLayout()
 
@@ -73,6 +73,33 @@ struct ExploreShelves: View {
             Spacer(minLength: 0)
         }
         .padding(.horizontal, phoneLayout.contentInset)
+    }
+}
+
+/// The charts of every aggregated platform in one shelf.
+struct ExploreToplists: View {
+    let providers: [MusicProvider]
+    private var phoneLayout = PhonePageLayout()
+    @ObservedObject private var model = HomeViewModel.aggregateToplists
+
+    init(providers: [MusicProvider]) { self.providers = providers }
+
+    var body: some View {
+        // The container keeps the shelf exactly one row of the lazy stack.
+        VStack(alignment: .leading, spacing: 0) {
+            HomeToplistsSection(model: model, contentInset: phoneLayout.contentInset)
+            if model.toplists.isEmpty, !model.loadingModules.contains(.toplists) {
+                HStack(spacing: Theme.Spacing.control) {
+                    Text("暂无内容").foregroundStyle(.secondary)
+                    Button("重试") { Task { await model.loadToplists(of: providers, force: true) } }
+                }
+                .font(Theme.Typography.secondary)
+                .frame(maxWidth: .infinity, minHeight: 64)
+            }
+        }
+        .environment(\.denseTrackRows, true)
+        .accessibilityIdentifier("exploreToplists")
+        .task(id: providers) { await model.loadToplists(of: providers) }
     }
 }
 

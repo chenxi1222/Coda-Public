@@ -125,6 +125,8 @@ struct SectionHeader: View {
                         Text(title)
                             .font(Theme.Typography.sectionTitle.weight(.semibold))
                             .foregroundStyle(.primary)
+                            .lineLimit(1)
+                            .truncationMode(.tail)
                         DisclosureChevron()
                             .offset(x: isHovering ? 2 : 0)
                     }
@@ -137,11 +139,15 @@ struct SectionHeader: View {
             } else {
                 Text(title)
                     .font(Theme.Typography.sectionTitle.weight(.semibold))
+                    .lineLimit(1)
+                    .truncationMode(.tail)
             }
             if let subtitle {
                 Text(subtitle)
                     .font(Theme.Typography.secondary)
                     .foregroundStyle(.secondary)
+                    .lineLimit(1)
+                    .truncationMode(.tail)
             }
             Spacer()
         }

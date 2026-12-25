@@ -1112,9 +1112,7 @@ struct NowPlayingView: View {
     }
 
     private func portraitUtilityBar(allowsArtwork: Bool) -> some View {
-        let items: [PlayerActionBarItem] = settings.enhancedFeaturesEnabled
-            ? settings.playerActionBarItems
-            : [.comments, .queue, .lyrics]
+        let items = effectiveActionBarItems
         return HStack(spacing: 0) {
             CurrentPlaybackDeviceButton()
                 .layoutPriority(-1)
@@ -1325,6 +1323,20 @@ struct NowPlayingView: View {
     }
     #endif
 
+    /// Action-bar items with the v0.1.703 equalizer entry applied: shown in
+    /// the player footer whenever the experimental EQ switch is on (even if
+    /// the user removed it from their custom bar), hidden when off.
+    private var effectiveActionBarItems: [PlayerActionBarItem] {
+        guard settings.enhancedFeaturesEnabled else { return [.comments, .queue, .lyrics] }
+        var items = settings.playerActionBarItems
+        if settings.equalizerFeatureEnabled {
+            if !items.contains(.audioStudio) { items.append(.audioStudio) }
+        } else {
+            items.removeAll { $0 == .audioStudio }
+        }
+        return items
+    }
+
     private func lyricsPanelSelected(singleColumn: Bool) -> Bool {
         #if os(macOS)
         return iPadPanel == .lyrics && playlistTrack == nil
@@ -1335,9 +1347,7 @@ struct NowPlayingView: View {
     }
 
     private func playbackPanelButtons(singleColumn: Bool = false) -> some View {
-        let items: [PlayerActionBarItem] = settings.enhancedFeaturesEnabled
-            ? settings.playerActionBarItems
-            : [.comments, .queue, .lyrics]
+        let items = effectiveActionBarItems
         return Group {
             if items.count > 6 {
                 ScrollView(.horizontal, showsIndicators: false) {
@@ -1558,6 +1568,17 @@ struct NowPlayingView: View {
 
     @ViewBuilder
     private var lyricsAnnotationButtonContents: some View {
+        // K歌常显 (v0.1.703): always-visible entry in the lyrics bar, no
+        // settings/model prerequisite; tapping opens accompaniment & AI
+        // stems, where the default model downloads on demand.
+        if settings.enhancedFeaturesEnabled && player.currentTrack != nil {
+            iPadPanelButton("music.mic", label: "K 歌",
+                            selected: StemMixerPlayer.shared.isLoaded) {
+                activeActionSheet = .accompaniment
+            }
+            .accessibilityHint("打开伴奏与 AI 分轨，按需下载模型")
+            .accessibilityIdentifier("lyricsKaraokeButton")
+        }
         if hasLyricsRomaji {
             iPadPanelButton("", label: "罗马音",
                             selected: settings.lyricsAnnotation == .romaji,

@@ -85,9 +85,12 @@ struct ArtistDetailView: View {
                 }
             }
         }
-        .modifier(DetailArtworkBackground(artworkURL: artist?.picUrl))
         #if os(iOS)
+        .musicLibraryArtworkBackground(artist?.picUrl, motionCoverURL: motionCoverEnabled ? motionCoverURL : nil)
         .environment(\.hidesTopScrollEdgeGlass, usesPhoneHeader)
+        .environment(\.delaysTopScrollBlurUntilHeroExits, usesPhoneHeader)
+        #else
+        .musicLibraryArtworkBackground(artist?.picUrl)
         #endif
         .ignoresSafeArea(edges: usesPhoneHeader ? .top : [])
         .loadingCrossfade(artist == nil && isLoading)
@@ -271,7 +274,8 @@ struct ArtistDetailView: View {
                 #else
                 return nil
                 #endif
-            }()
+            }(),
+            scrollBlurStyle: .artist
         ) {
             detailActions(artist)
         }

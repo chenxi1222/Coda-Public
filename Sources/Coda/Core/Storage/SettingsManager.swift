@@ -477,7 +477,6 @@ final class SettingsManager: ObservableObject {
         static let showLockScreenLyrics = "settings.showLockScreenLyrics"
         static let shakeToRotate = "settings.shakeToRotate"
         #endif
-        static let gaplessPlaybackEnabled = "settings.gaplessPlaybackEnabled"
         static let motionCoverFallbackBreathingEnabled = "settings.motionCoverFallbackBreathingEnabled"
         static let motionCoverDataSaverEnabled = "settings.motionCoverDataSaverEnabled"
         static let desktopLyricsCentered = "settings.desktopLyricsCentered"
@@ -493,6 +492,7 @@ final class SettingsManager: ObservableObject {
         static let chorusPreviewDurationSeconds = "settings.chorusPreviewDurationSeconds"
         static let chorusPreviewScope = "settings.chorusPreviewScope"
         static let chorusHighlightStyle = "settings.chorusHighlightStyle"
+        static let equalizerFeature = "settings.equalizerFeatureEnabled"
         static let aiStemsEnabled = "settings.aiStemsEnabled"
         static let aiStemsFloatingButtonEnabled = "settings.aiStemsFloatingButtonEnabled"
         static let coverTransitionStyle = "settings.coverTransitionStyle"
@@ -827,27 +827,13 @@ final class SettingsManager: ObservableObject {
 
     /// The AutoMix master switch (MeloX AutoMix, both platforms). Opt-in:
     /// AutoMix analyzes the upcoming track's audio, which costs CPU and,
-    /// for streamed tracks, an extra download.
+    /// for streamed tracks, an extra download. When off, playback defaults
+    /// to gapless hand-over.
     @Published var automixEnabled: Bool {
         didSet {
             RunLog.setting("AutoMix", oldValue, automixEnabled)
             UserDefaults.standard.set(automixEnabled, forKey: Keys.automix)
-            if automixEnabled && gaplessPlaybackEnabled {
-                gaplessPlaybackEnabled = false
-            }
             AudioStudioManager.shared.broadcast()
-        }
-    }
-
-    /// Single-engine 0ms true gapless playback without crossfade/BPM stretching.
-    /// Mutually exclusive with AutoMix.
-    @Published var gaplessPlaybackEnabled: Bool {
-        didSet {
-            RunLog.setting("无间隙播放", oldValue, gaplessPlaybackEnabled)
-            UserDefaults.standard.set(gaplessPlaybackEnabled, forKey: Keys.gaplessPlaybackEnabled)
-            if gaplessPlaybackEnabled && automixEnabled {
-                automixEnabled = false
-            }
         }
     }
 
@@ -1284,6 +1270,19 @@ final class SettingsManager: ObservableObject {
         }
     }
 
+    /// Experimental feature switch for the audio equalizer (zhay1 v0.1.703):
+    /// controls the player EQ entry and bypasses EQ/reverb/spatial FX when
+    /// off, preserving the user's curve and presets. Defaults ON here because
+    /// the professional EQ already shipped in this build (upstream, where EQ
+    /// is new in v0.1.703, defaults OFF).
+    @Published var equalizerFeatureEnabled: Bool {
+        didSet {
+            RunLog.setting("音效均衡器", oldValue, equalizerFeatureEnabled)
+            UserDefaults.standard.set(equalizerFeatureEnabled, forKey: Keys.equalizerFeature)
+            AudioStudioManager.shared.broadcast()
+        }
+    }
+
     /// Cover transition style on song change. The settings UI only exposes
     /// an on/off switch (on = 水波纹 `.ripple`, the default; off = `.normal`);
     /// `.ripple2` is no longer selectable and is normalized to `.ripple`.
@@ -1715,7 +1714,7 @@ final class SettingsManager: ObservableObject {
         showDesktopLyrics = defaults.object(forKey: Keys.desktopLyrics) as? Bool ?? false
         let storedAutomix = defaults.object(forKey: Keys.automix) as? Bool ?? false
         automixEnabled = storedAutomix
-        gaplessPlaybackEnabled = (defaults.object(forKey: Keys.gaplessPlaybackEnabled) as? Bool ?? false) && !storedAutomix
+        defaults.removeObject(forKey: "settings.gaplessPlaybackEnabled")
         motionCoverFallbackBreathingEnabled = defaults.object(forKey: Keys.motionCoverFallbackBreathingEnabled) as? Bool ?? true
         let storedEnhanced = defaults.object(forKey: Keys.enhancedFeaturesEnabled) as? Bool ?? true
         enhancedFeaturesEnabled = storedEnhanced
@@ -1772,6 +1771,7 @@ final class SettingsManager: ObservableObject {
         chorusHighlightStyle = defaults.string(forKey: Keys.chorusHighlightStyle).flatMap(ChorusHighlightStyle.init) ?? .classicRed
         aiStemsEnabled = defaults.object(forKey: Keys.aiStemsEnabled) as? Bool ?? false
         aiStemsFloatingButtonEnabled = defaults.object(forKey: Keys.aiStemsFloatingButtonEnabled) as? Bool ?? false
+        equalizerFeatureEnabled = defaults.object(forKey: Keys.equalizerFeature) as? Bool ?? true
         // Default is the ripple transition; only an explicitly stored
         // `.normal` (switch turned off) stays off. A stored `.ripple2`
         // from the old three-way picker migrates to plain `.ripple`.
