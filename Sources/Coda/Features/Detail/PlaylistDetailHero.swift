@@ -834,6 +834,15 @@ struct PlaylistPrimaryActions<More: View>: View {
     var primaryTitle: LocalizedStringKey = "播放"
     var primaryIcon: String? = "play.fill"
     var showsSaveButton = true
+    var saveAccessibilityLabel: String? = nil
+    var saveAccessibilityIdentifier: String = "playlistSubscribe"
+    var horizontalPadding: CGFloat? = nil
+    var leadingMenu: AnyView? = nil
+    var movesLeadingMenuToTrailingOnPhone = false
+    var onShufflePlay: (() -> Void)? = nil
+    var showsSaveInTrailingSlot = false
+    @ViewBuilder var more: () -> More
+    @Environment(\.colorScheme) private var colorScheme
     private var usesPhoneTrailingLeadingMenu: Bool {
         #if os(iOS)
         return !usesWideDetailHeader && movesLeadingMenuToTrailingOnPhone
