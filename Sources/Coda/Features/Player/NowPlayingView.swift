@@ -2287,46 +2287,6 @@ struct NowPlayingTrackMoreMenu: View {
                 Label("车载驾驶模式（居中音效与大按键）", systemImage: "car.fill")
             }
         }
-        Button {
-            #if os(macOS)
-            showsMorePopover = false
-            #endif
-            activeSheet = .songRecognition
-        } label: {
-            Label("听歌识曲", systemImage: "waveform.badge.magnifyingglass")
-        }
-        Button {
-            #if os(macOS)
-            showsMorePopover = false
-            #endif
-            activeSheet = .audioStudio
-        } label: {
-            Label("专业音效与均衡器", systemImage: "slider.vertical.3")
-        }
-        Button {
-            #if os(macOS)
-            showsMorePopover = false
-            #endif
-            activeSheet = .accompaniment
-        } label: {
-            Label("伴奏与 AI 分轨", systemImage: "waveform.and.mic")
-        }
-        Button {
-            #if os(macOS)
-            showsMorePopover = false
-            #endif
-            activeSheet = .karaoke
-        } label: {
-            Label("进入 K 歌房", systemImage: "mic.fill")
-        }
-        Button {
-            #if os(macOS)
-            showsMorePopover = false
-            #endif
-            activeSheet = .quickHub
-        } label: {
-            Label("快捷插件面板", systemImage: "puzzlepiece.extension.fill")
-        }
         }
         if track.album.id != 0 {
             let album = track.album
@@ -2388,46 +2348,6 @@ struct NowPlayingTrackMoreMenu: View {
             } label: {
                 Label("车载驾驶模式（居中音效与大按键）", systemImage: "car.fill")
             }
-        }
-        Button {
-            #if os(macOS)
-            showsMorePopover = false
-            #endif
-            activeSheet = .songRecognition
-        } label: {
-            Label("听歌识曲", systemImage: "waveform.badge.magnifyingglass")
-        }
-        Button {
-            #if os(macOS)
-            showsMorePopover = false
-            #endif
-            activeSheet = .audioStudio
-        } label: {
-            Label("专业音效与均衡器", systemImage: "slider.vertical.3")
-        }
-        Button {
-            #if os(macOS)
-            showsMorePopover = false
-            #endif
-            activeSheet = .accompaniment
-        } label: {
-            Label("伴奏与 AI 分轨", systemImage: "waveform.and.mic")
-        }
-        Button {
-            #if os(macOS)
-            showsMorePopover = false
-            #endif
-            activeSheet = .karaoke
-        } label: {
-            Label("进入 K 歌房", systemImage: "mic.fill")
-        }
-        Button {
-            #if os(macOS)
-            showsMorePopover = false
-            #endif
-            activeSheet = .quickHub
-        } label: {
-            Label("快捷插件面板", systemImage: "puzzlepiece.extension.fill")
         }
         }
     }
