@@ -2269,6 +2269,7 @@ struct NowPlayingTrackMoreMenu: View {
         Divider()
         SleepTimerMenu(player: player)
         #endif
+        TrackDownloadActions(track: track, showsIcons: true)
         if SettingsManager.shared.enhancedFeaturesEnabled {
         Divider()
         Button {
@@ -2344,7 +2345,6 @@ struct NowPlayingTrackMoreMenu: View {
         if let url = track.musicShareURL {
             ShareLink(item: url) { Label("分享", systemImage: "square.and.arrow.up") }
         }
-        TrackDownloadActions(track: track, showsIcons: true)
     }
 
     @ViewBuilder
@@ -2361,6 +2361,7 @@ struct NowPlayingTrackMoreMenu: View {
         Divider()
         SleepTimerMenu(player: player)
         #endif
+        TrackDownloadActions(track: track, showsIcons: true)
 
         Divider()
         LyricsSourceMenu()
@@ -2429,7 +2430,6 @@ struct NowPlayingTrackMoreMenu: View {
             Label("快捷插件面板", systemImage: "puzzlepiece.extension.fill")
         }
         }
-        TrackDownloadActions(track: track, showsIcons: true)
     }
 
     @ViewBuilder
