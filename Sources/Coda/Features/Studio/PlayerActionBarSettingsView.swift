@@ -64,16 +64,16 @@ struct PlayerActionBarSettingsPage: View {
                         Label("经典默认版（高潮 / 评论 / 队列 / 歌词）", systemImage: "sparkles")
                     }
                     Button {
-                        settings.playerActionBarItems = [.audioStudio, .sleepTimer, .queue, .lyrics]
+                        settings.playerActionBarItems = [.quickHub, .sleepTimer, .queue, .lyrics]
                         ToastCenter.shared.show("已切换为极简纯净功能栏（4 项）")
                     } label: {
-                        Label("极简纯净版（音效 / 定时 / 队列 / 歌词）", systemImage: "circle.grid.2x2")
+                        Label("极简纯净版（快捷面板 / 定时 / 队列 / 歌词）", systemImage: "circle.grid.2x2")
                     }
                     Button {
-                        settings.playerActionBarItems = [.chorus, .audioStudio, .abLoop, .playbackSpeed, .queue, .lyrics]
+                        settings.playerActionBarItems = [.chorus, .quickHub, .abLoop, .playbackSpeed, .queue, .lyrics]
                         ToastCenter.shared.show("已切换为发烧调音功能栏（6 项）")
                     } label: {
-                        Label("发烧调音版（高潮 / 音效 / A-B 循环 / 倍速 / 队列 / 歌词）", systemImage: "slider.horizontal.3")
+                        Label("发烧调音版（高潮 / 快捷面板 / A-B 循环 / 倍速 / 队列 / 歌词）", systemImage: "puzzlepiece.extension.fill")
                     }
                     Button(role: .destructive) {
                         settings.resetPlayerActionBarItems()

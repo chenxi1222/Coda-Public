@@ -2037,7 +2037,7 @@ enum PlayerActionBarItem: String, CaseIterable, Identifiable, Codable, Sendable 
     case comments
     case queue
     case lyrics
-    case audioStudio
+    case quickHub
     case sleepTimer
     case similarSongs
     case playbackSpeed
@@ -2059,7 +2059,7 @@ enum PlayerActionBarItem: String, CaseIterable, Identifiable, Codable, Sendable 
         case .comments: return "歌曲评论"
         case .queue: return "待播清单 / 历史"
         case .lyrics: return "经典歌词"
-        case .audioStudio: return "专业音效 / EQ"
+        case .quickHub: return "快捷插件面板"
         case .sleepTimer: return "睡眠定时"
         case .similarSongs: return "相似歌曲"
         case .playbackSpeed: return "倍速调节"
@@ -2076,7 +2076,7 @@ enum PlayerActionBarItem: String, CaseIterable, Identifiable, Codable, Sendable 
         case .comments: return "查看当前歌曲热门评论"
         case .queue: return "查看待播队列、定位歌曲与播放历史"
         case .lyrics: return "在专辑封面与滚动歌词之间快速切换"
-        case .audioStudio: return "一键打开音效预设、10 段 EQ 与升降调"
+        case .quickHub: return "一键打开快捷插件面板（音效、伴奏、K歌等）"
         case .sleepTimer: return "快捷设置倒计时或本曲播完停止"
         case .similarSongs: return "发现同风格曲目，试听不打断歌词页"
         case .playbackSpeed: return "快捷切换 0.75x – 1.5x 变速不变调"
@@ -2093,7 +2093,7 @@ enum PlayerActionBarItem: String, CaseIterable, Identifiable, Codable, Sendable 
         case .comments: return "text.bubble"
         case .queue: return "list.bullet"
         case .lyrics: return "quote.bubble"
-        case .audioStudio: return "slider.horizontal.3"
+        case .quickHub: return "puzzlepiece.extension.fill"
         case .sleepTimer: return "moon.zzz.fill"
         case .similarSongs: return "sparkles"
         case .playbackSpeed: return "gauge.with.dots.needle.67percent"

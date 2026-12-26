@@ -96,6 +96,7 @@ struct NowPlayingView: View {
     /// sleep timer, similar songs): several chained `.sheet(isPresented:)`
     /// modifiers on the same view compete and flash open then close.
     private enum ActionBarSheet: Identifiable {
+        case quickHub
         case audioStudio
         case accompaniment
         case karaoke
@@ -104,6 +105,7 @@ struct NowPlayingView: View {
 
         var id: String {
             switch self {
+            case .quickHub: return "quickHub"
             case .audioStudio: return "audioStudio"
             case .accompaniment: return "accompaniment"
             case .karaoke: return "karaoke"
@@ -288,6 +290,9 @@ struct NowPlayingView: View {
         #endif
         .sheet(item: $activeActionSheet) { sheet in
             switch sheet {
+            case .quickHub:
+                StudioQuickHubSheet()
+                    .environmentObject(player)
             case .audioStudio:
                 AudioStudioSheet(initialTab: .effects)
                     .environmentObject(player)
@@ -1323,17 +1328,14 @@ struct NowPlayingView: View {
     }
     #endif
 
-    /// Action-bar items with the v0.1.703 equalizer entry applied: shown in
-    /// the player footer whenever the experimental EQ switch is on (even if
-    /// the user removed it from their custom bar), hidden when off.
+    /// Action-bar items with the quick-hub entry pinned at the far right of
+    /// the player footer (replacing the former EQ entry), even if the user
+    /// removed it from their custom bar.
     private var effectiveActionBarItems: [PlayerActionBarItem] {
         guard settings.enhancedFeaturesEnabled else { return [.comments, .queue, .lyrics] }
         var items = settings.playerActionBarItems
-        if settings.equalizerFeatureEnabled {
-            if !items.contains(.audioStudio) { items.append(.audioStudio) }
-        } else {
-            items.removeAll { $0 == .audioStudio }
-        }
+        items.removeAll { $0 == .quickHub }
+        items.append(.quickHub)
         return items
     }
 
@@ -1440,10 +1442,10 @@ struct NowPlayingView: View {
                 }
             }
 
-        case .audioStudio:
-            iPadPanelButton("slider.horizontal.3", label: "专业音效 / EQ",
-                            selected: audioStudio.fxEnabled && !settings.lowPowerMode) {
-                activeActionSheet = .audioStudio
+        case .quickHub:
+            iPadPanelButton("puzzlepiece.extension.fill", label: "快捷插件面板",
+                            selected: false) {
+                activeActionSheet = .quickHub
             }
 
         case .sleepTimer:
