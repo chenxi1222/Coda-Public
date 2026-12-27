@@ -89,6 +89,9 @@ struct LibraryAccountHeader: View {
     var hasLiked: Bool = true
     /// Shortcuts that always stay inside the trailing `...` menu on wide layouts (e.g. 排行).
     var menuExtras: [LibraryShortcut] = []
+    /// Phone layout per the reference design: stacked avatars on the left,
+    /// platform marks, nickname and four round shortcuts on the right.
+    var phoneRedesign = false
 
     @State private var width: CGFloat = 0
     @State private var shortcutsWidth: CGFloat = 0
@@ -172,7 +175,9 @@ struct LibraryAccountHeader: View {
 
     var body: some View {
         Group {
-            if usesCenteredLayout {
+            if phoneRedesign && usesCenteredLayout {
+                phoneBody
+            } else if usesCenteredLayout {
                 centeredBody
             } else {
                 wideBody
@@ -206,6 +211,179 @@ struct LibraryAccountHeader: View {
                 optimisticProvider = nil
             }
         }
+    }
+
+    // MARK: - Phone layout (stacked avatars + round shortcuts)
+
+    /// Active account first, the rest fanned behind it to the right.
+    private var phoneStackEntries: [Entry] {
+        guard let active = activeEntry else { return displayedEntries }
+        return [active] + displayedEntries.filter { $0.provider != active.provider }
+    }
+
+    private var phoneBody: some View {
+        HStack(alignment: .center, spacing: 14) {
+            phoneAvatarStack
+            VStack(alignment: .leading, spacing: 8) {
+                phonePlatformMarks
+                nameLine
+                phoneShortcutsRow
+            }
+            .frame(maxWidth: .infinity, alignment: .leading)
+        }
+        .frame(maxWidth: .infinity, alignment: .leading)
+    }
+
+    private var phoneAvatarStack: some View {
+        let shown = Array(phoneStackEntries.prefix(3))
+        let side: CGFloat = 100
+        let step: CGFloat = 18
+        return ZStack(alignment: .leading) {
+            if shown.isEmpty {
+                Button(action: onLogin) {
+                    placeholderAvatar(side: side)
+                        .contentShape(Circle())
+                }
+                .buttonStyle(.pressable)
+                .accessibilityLabel("登录 Coda")
+            }
+            ForEach(Array(shown.enumerated()), id: \.element.id) { depth, entry in
+                Button {
+                    if entry.provider != activeEntry?.provider {
+                        withAnimation(reduceMotion ? nil : .spring(response: 0.4, dampingFraction: 0.8)) {
+                            optimisticProvider = entry.provider
+                        }
+                        onSelectProvider?(entry.provider)
+                    }
+                } label: {
+                    CachedAsyncImage(url: entry.avatarURL.flatMap(URL.init(string:))) {
+                        placeholderAvatar(side: side)
+                    }
+                    .frame(width: side, height: side)
+                    .background(.background)
+                    .saturation(depth == 0 ? 1 : 0.8)
+                    .clipShape(Circle())
+                    .overlay(Circle().strokeBorder(.background, lineWidth: 2))
+                    .contentShape(Circle())
+                }
+                .buttonStyle(.plain)
+                .offset(x: CGFloat(depth) * step)
+                .zIndex(Double(shown.count - depth))
+                .accessibilityLabel(entry.provider.name)
+                .accessibilityAddTraits(depth == 0 ? .isSelected : [])
+            }
+        }
+        .frame(width: side + CGFloat(max(shown.count - 1, 0)) * step, height: side, alignment: .leading)
+    }
+
+    private func placeholderAvatar(side: CGFloat) -> some View {
+        ZStack {
+            Rectangle().fill(.quaternary)
+            Image(systemName: "person.fill")
+                .font(.system(size: side * 0.4))
+                .foregroundStyle(.secondary)
+        }
+        .frame(width: side, height: side)
+        .clipShape(Circle())
+    }
+
+    @ViewBuilder
+    private var phonePlatformMarks: some View {
+        if displayedEntries.isEmpty {
+            HStack(spacing: 6) {
+                AppIconImage(cornerRadius: 4)
+                    .frame(width: 18, height: 18)
+                    .accessibilityHidden(true)
+                Text(verbatim: "Coda")
+                    .font(.system(size: 13, weight: .medium))
+                    .foregroundStyle(.secondary)
+            }
+            .frame(height: 18)
+        } else {
+            HStack(spacing: 8) {
+                ForEach(displayedEntries) { entry in
+                    PlatformMark(provider: entry.provider, size: 18)
+                        .opacity(entry.provider == activeEntry?.provider ? 1 : 0.55)
+                        .accessibilityLabel(entry.provider.name)
+                }
+            }
+            .frame(height: 18)
+        }
+    }
+
+    /// 云盘 · 历史 · 下载 · 更多, as in the reference design; everything
+    /// else (喜欢, 收藏, 报告, 排行…) lives behind 更多.
+    private var phoneShortcutsRow: some View {
+        let cloud = extras.first { $0.icon == "icloud" }
+        var moreItems: [LibraryShortcut] = []
+        if let onLiked {
+            moreItems.append(LibraryShortcut(title: String(localized: "喜欢"), icon: "heart", isDisabled: !hasLiked, action: onLiked))
+        }
+        moreItems.append(LibraryShortcut(title: String(localized: "收藏"), icon: "star", isDisabled: !hasCollections, action: onCollections))
+        moreItems.append(contentsOf: extras.filter { $0.icon != "icloud" })
+        moreItems.append(contentsOf: menuExtras)
+        // Fit four circles beside the avatar stack on narrow phones.
+        let stackWidth: CGFloat = 100 + CGFloat(max(min(phoneStackEntries.count, 3) - 1, 0)) * 18
+        let side: CGFloat = width > 0
+            ? min(52, max(40, floor((width - stackWidth - 14 - 24) / 4)))
+            : 46
+        return HStack(spacing: 8) {
+            phoneShortcutButton(
+                icon: "icloud",
+                title: String(localized: "云盘"),
+                isDisabled: cloud?.isDisabled ?? true,
+                side: side
+            ) { cloud?.action() }
+            phoneShortcutButton(
+                icon: "clock",
+                title: String(localized: "历史"),
+                isDisabled: false,
+                side: side,
+                action: onRecents
+            )
+            phoneShortcutButton(
+                icon: "arrow.down",
+                title: String(localized: "下载"),
+                isDisabled: false,
+                side: side,
+                action: onDownloads
+            )
+            Menu {
+                ForEach(moreItems) { item in
+                    Button(action: item.action) { Label(item.title, systemImage: item.icon) }
+                        .disabled(item.isDisabled)
+                }
+            } label: {
+                LibraryShortcutCircle(icon: "ellipsis", interactive: true, side: side)
+            }
+            #if os(macOS)
+            .menuStyle(.button)
+            .buttonStyle(.plain)
+            .menuIndicator(.hidden)
+            .fixedSize()
+            #else
+            .tint(.primary)
+            #endif
+            .accessibilityLabel("更多")
+        }
+        .foregroundStyle(.primary)
+    }
+
+    private func phoneShortcutButton(
+        icon: String,
+        title: String,
+        isDisabled: Bool,
+        side: CGFloat,
+        action: @escaping () -> Void
+    ) -> some View {
+        Button(action: action) {
+            LibraryShortcutCircle(icon: icon, side: side)
+        }
+        .buttonStyle(.pressable)
+        .disabled(isDisabled)
+        .opacity(isDisabled ? 0.4 : 1)
+        .accessibilityLabel(title)
+        .accessibilityIdentifier(shortcutIdentifier(for: icon))
     }
 
     // MARK: - Wide horizontal layout
@@ -347,7 +525,7 @@ struct LibraryAccountHeader: View {
     private var nameLine: some View {
         if let first = activeEntry {
             Text(first.nickname)
-                .font(.system(size: 22, weight: .bold))
+                .font(.system(size: phoneRedesign ? 28 : 22, weight: .bold))
                 .lineLimit(1)
                 .minimumScaleFactor(0.8)
                 .truncationMode(.tail)

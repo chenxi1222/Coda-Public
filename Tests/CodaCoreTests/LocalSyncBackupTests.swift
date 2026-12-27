@@ -6,7 +6,7 @@ import Testing
 struct LocalSyncBackupTests {
     @Test func defaultKeyFilterExcludesSystemAndNonPortableKeys() {
         #expect(LocalSyncBackupManager.shouldExportDefaultKey("settings.wifiQuality"))
-        #expect(LocalSyncBackupManager.shouldExportDefaultKey("settings.customBackground.opacity"))
+        #expect(LocalSyncBackupManager.shouldExportDefaultKey("settings.mergedCollectionEnabled"))
         #expect(!LocalSyncBackupManager.shouldExportDefaultKey("NSWindow Frame Main"))
         #expect(!LocalSyncBackupManager.shouldExportDefaultKey("AppleLanguages"))
         #expect(!LocalSyncBackupManager.shouldExportDefaultKey("sync.bookmark"))
@@ -50,7 +50,6 @@ struct LocalSyncBackupTests {
             deviceName: "TestMac",
             accounts: [acc],
             userDefaults: ["settings.enhancedFeaturesEnabled": .bool(true), "settings.volume": .double(0.8)],
-            customBackgroundImageBase64: Data("fakejpg".utf8).base64EncodedString(),
             pluginIndexes: ["https://example.com/index.json"],
             pluginPackages: [],
             pluginDataFiles: ["netease/storage.json": Data("{}".utf8)],
@@ -63,7 +62,6 @@ struct LocalSyncBackupTests {
         #expect(decoded.accounts[0].userID == "123456")
         #expect(decoded.accounts[0].credentials["MUSIC_U"] == "token_xyz")
         #expect(decoded.userDefaults["settings.enhancedFeaturesEnabled"] == .bool(true))
-        #expect(decoded.customBackgroundImageBase64 != nil)
         #expect(decoded.pluginIndexes == ["https://example.com/index.json"])
         #expect(decoded.supportFiles["local-playlists.json"] == Data("[]".utf8))
     }

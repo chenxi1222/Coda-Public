@@ -31,8 +31,11 @@ struct LibraryView: View {
                     Button {
                         showSettings = true
                     } label: {
-                        Image(systemName: "gearshape")
-                            .foregroundStyle(.primary)
+                        Image(systemName: "gearshape.fill")
+                            .font(.system(size: 19, weight: .semibold))
+                            .foregroundStyle(Theme.accent)
+                            .frame(width: 44, height: 44)
+                            .libraryGlass(in: Circle(), interactive: true)
                     }
                     .tint(.primary)
                     .accessibilityLabel("设置")
@@ -60,11 +63,6 @@ struct LibraryView: View {
                 openDestination(destination)
             })
         }
-        // Custom-background adjust mode lives on the home page: close the
-        // whole settings sheet so the user lands back on the wallpaper.
-        .onReceive(NotificationCenter.default.publisher(for: .codaDismissSettingsForBackgroundAdjust)) { _ in
-            showSettings = false
-        }
     }
 
     private func refresh(force: Bool) async {
@@ -89,16 +87,28 @@ struct LibraryView: View {
                 accountHeader
                     .padding(.horizontal, phoneLayout.contentInset)
                     .padding(.top, Theme.Spacing.component)
-                LocalAudioLibrarySection()
-                LocalPlaylistsLibrarySection()
-                    .padding(.horizontal, phoneLayout.contentInset)
-                LocalFavoritesLibrarySection()
-                    .padding(.horizontal, phoneLayout.contentInset)
-                if !aggregate.providers.isEmpty { AggregateLibrarySections() }
+                if isPhone {
+                    if !aggregate.providers.isEmpty {
+                        AggregateLibrarySections(phoneRedesign: true)
+                    }
+                    localSections
+                } else {
+                    localSections
+                    if !aggregate.providers.isEmpty { AggregateLibrarySections() }
+                }
                 PlayerClearanceSpacer()
             }
             .appTabRootTitleLift()
         }
+    }
+
+    @ViewBuilder
+    private var localSections: some View {
+        LocalAudioLibrarySection()
+        LocalPlaylistsLibrarySection()
+            .padding(.horizontal, phoneLayout.contentInset)
+        LocalFavoritesLibrarySection()
+            .padding(.horizontal, phoneLayout.contentInset)
     }
 
     private var accountHeader: some View {
@@ -114,7 +124,8 @@ struct LibraryView: View {
             onSelectProvider: LibraryAccountEntry.switchPrimaryProvider,
             onLiked: { openPhoneShortcut(.likedSongs, requiresLogin: false) },
             hasLiked: !aggregate.providers.isEmpty,
-            menuExtras: profileMenuExtras
+            menuExtras: profileMenuExtras,
+            phoneRedesign: isPhone
         )
     }
 

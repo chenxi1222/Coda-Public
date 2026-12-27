@@ -268,17 +268,11 @@ struct CodaAIAssistantSheet: View {
         case .openAuthorGitHub:
             CodaAIAssistantService.openAuthorGitHubPage()
             return
-        case .openListenTogether:
-            dismiss()
-            DispatchQueue.main.asyncAfter(deadline: .now() + 0.35) {
-                ListenTogetherService.shared.isSheetPresented = true
-            }
-            return
         case .openSongRecognition:
             // 本地无 SongRecognitionController 宿主，直接在本 sheet 上叠加识曲页。
             showSongRecognition = true
             return
-        case .openCustomBackground:
+        case .openGeneralSettings:
             dismiss()
             DispatchQueue.main.asyncAfter(deadline: .now() + 0.3) {
                 openDestination(.settings(.general))
@@ -299,11 +293,6 @@ struct CodaAIAssistantSheet: View {
                 openDestination(.settings(.audioStudio))
             }
         case .openLyricsStage:
-            dismiss()
-            DispatchQueue.main.asyncAfter(deadline: .now() + 0.3) {
-                openDestination(.settings(.general))
-            }
-        case .openFeatureControls:
             dismiss()
             DispatchQueue.main.asyncAfter(deadline: .now() + 0.3) {
                 openDestination(.settings(.general))
@@ -348,7 +337,7 @@ struct CodaAIHomeEntryCard: View {
                     Text("7obuAI助手 · 功能问答与一键直达")
                         .font(.subheadline.weight(.semibold))
                         .foregroundStyle(.primary)
-                    Text("问高斯模糊 / 听歌识曲 / 锁屏封面 / 换机免重登迁移")
+                    Text("问听歌识曲 / 锁屏封面 / 换机免重登迁移")
                         .font(.caption)
                         .foregroundStyle(.secondary)
                         .lineLimit(1)

@@ -139,14 +139,12 @@ enum CodaAIKeychainStore {
 // MARK: - Navigable Action Targets
 
 enum CodaAIActionID: String, CaseIterable, Codable, Sendable, Identifiable {
-    case openCustomBackground
+    case openGeneralSettings
     case openSongRecognition
     case openDevices
     case openLocalSync
-    case openListenTogether
     case openAudioStudio
     case openLyricsStage
-    case openFeatureControls
     case openPlugins
     case openCustomSources
     case openStorage
@@ -158,14 +156,12 @@ enum CodaAIActionID: String, CaseIterable, Codable, Sendable, Identifiable {
 
     var label: String {
         switch self {
-        case .openCustomBackground: "打开自定义背景（含高斯模糊）"
+        case .openGeneralSettings: "打开通用设置"
         case .openSongRecognition: "打开听歌识曲"
         case .openDevices: "打开锁屏封面与蓝牙设置"
         case .openLocalSync: "打开本地同步与备份导入"
-        case .openListenTogether: "打开一起听房间"
         case .openAudioStudio: "打开音效 / 升降调 / K 歌"
         case .openLyricsStage: "打开歌词与 Folia 舞台"
-        case .openFeatureControls: "打开功能开关总览"
         case .openPlugins: "打开插件管理"
         case .openCustomSources: "打开自定义音源管理"
         case .openStorage: "打开存储与缓存导出"
@@ -177,14 +173,12 @@ enum CodaAIActionID: String, CaseIterable, Codable, Sendable, Identifiable {
 
     var systemImage: String {
         switch self {
-        case .openCustomBackground: "photo.on.rectangle.angled"
+        case .openGeneralSettings: "gearshape"
         case .openSongRecognition: "waveform.and.mic"
         case .openDevices: "lock.iphone"
         case .openLocalSync: "externaldrive.badge.timemachine"
-        case .openListenTogether: "person.2.wave.2"
         case .openAudioStudio: "slider.vertical.3"
         case .openLyricsStage: "quote.bubble"
-        case .openFeatureControls: "switch.2"
         case .openPlugins: "puzzlepiece.extension"
         case .openCustomSources: "antenna.radiowaves.left.and.right"
         case .openStorage: "internaldrive"
@@ -237,7 +231,7 @@ final class CodaAIAssistantService: ObservableObject {
     }
 
     nonisolated static let hotQuestions: [String] = [
-        "高斯模糊和自定义背景怎么开？",
+        "音质与缓存怎么设置？",
         "有没有听歌识曲？",
         "锁屏动态封面怎么开启？",
         "换机免重新登录怎么导出导入？",
@@ -245,13 +239,6 @@ final class CodaAIAssistantService: ObservableObject {
     ]
 
     nonisolated static let knowledgeBase: [CodaAIKnowledgeItem] = [
-        CodaAIKnowledgeItem(
-            id: "custom-bg",
-            title: "自定义背景与高斯模糊",
-            answer: "在「设置 → 自定义背景」开启开关并选图即可，下方可直接调节透明度、高斯模糊强度、缩放与位置，主界面（推荐/探索/音乐库/列表/导航栏）会实时生效；如文字看不清，可降低透明度或提高模糊度。",
-            keywords: ["自定义背景", "壁纸", "背景图", "高斯模糊", "模糊", "透明度", "换背景", "相册"],
-            actions: [.openCustomBackground]
-        ),
         CodaAIKnowledgeItem(
             id: "song-recognition",
             title: "听歌识曲",
@@ -269,16 +256,9 @@ final class CodaAIAssistantService: ObservableObject {
         CodaAIKnowledgeItem(
             id: "local-sync",
             title: "本地同步与免重登迁移",
-            answer: "打开「设置 → 本地同步」，点「导出到本地文件夹」或「导出为单个备份文件 (.codabackup)」，再在新装 App 里点导入即可一次性恢复全部平台账号登录、设置、歌单、听歌记录与壁纸，无需重新扫码登录！",
+            answer: "打开「设置 → 本地同步」，点「导出到本地文件夹」或「导出为单个备份文件 (.codabackup)」，再在新装 App 里点导入即可一次性恢复全部平台账号登录、设置、歌单与听歌记录，无需重新扫码登录！",
             keywords: ["本地同步", "icloud", "同步", "备份", "导入", "导出", "换机", "重装", "免登录", "livecontainer", "转移数据", "迁移"],
             actions: [.openLocalSync]
-        ),
-        CodaAIKnowledgeItem(
-            id: "listen-together",
-            title: "一起听房间",
-            answer: "支持！可与朋友在局域网直连（Bonjour 自动发现）或通过远程 WebSocket Relay 建房实时同步切歌、进度（1.5 秒误差自动校准）、表情与聊天，支持 Mac / iPhone / iPad / Windows / Android 互通。",
-            keywords: ["一起听", "同步听歌", "房间", "联机", "好友", "远程", "局域网"],
-            actions: [.openListenTogether]
         ),
         CodaAIKnowledgeItem(
             id: "lyrics-folia",
@@ -316,11 +296,11 @@ final class CodaAIAssistantService: ObservableObject {
             actions: [.openStorage]
         ),
         CodaAIKnowledgeItem(
-            id: "feature-controls",
-            title: "功能开关总览、高潮速听与省电模式",
-            answer: "在「设置 → 功能开关」可集中搜开关（无间隙、AutoMix、MV、高潮速听连播、聚合漫游、轻量省电模式等）；默认关闭高耗电项更省电，也可在关于页连点 3 次版本号切换纯净原版模式。",
-            keywords: ["开关", "功能开关", "mv", "高潮", "速听", "无间隙", "automix", "省电", "发热", "卡顿", "漫游", "自动播放", "彩蛋"],
-            actions: [.openFeatureControls]
+            id: "general-switches",
+            title: "高潮速听与省电模式",
+            answer: "高潮速听、聚合漫游等在「设置 → 通用 → 增强功能」里开关，无间隙与 AutoMix 在「设置 → 歌曲过渡」，轻量省电模式在「设置 → 通用 → 实验性功能」；也可在关于页连点 3 次版本号切换纯净原版模式。",
+            keywords: ["开关", "mv", "高潮", "速听", "无间隙", "automix", "省电", "发热", "卡顿", "漫游", "自动播放", "彩蛋"],
+            actions: [.openGeneralSettings]
         ),
         CodaAIKnowledgeItem(
             id: "bug-feedback",
@@ -344,7 +324,7 @@ final class CodaAIAssistantService: ObservableObject {
     1. 只回答与本 App 功能、设置开关、手势、报错排查、换机同步及作者 91vrvd 开源工具生态相关的问题。
     2. 遇到无关闲聊、写代码、数学题或新闻，礼貌拒绝并引导回 App 使用问题。
     3. 回复大白话、直接给操作路径，不超过 180 个汉字。
-    4. 若对应可直达页面，请在末尾附带 1～2 个标签：[ACTION:openCustomBackground] [ACTION:openSongRecognition] [ACTION:openDevices] [ACTION:openLocalSync] [ACTION:openListenTogether] [ACTION:openAudioStudio] [ACTION:openLyricsStage] [ACTION:openFeatureControls] [ACTION:openPlugins] [ACTION:openCustomSources] [ACTION:openStorage] [ACTION:openListeningReport] [ACTION:openGitHubIssue] [ACTION:openAuthorGitHub]。
+    4. 若对应可直达页面，请在末尾附带 1～2 个标签：[ACTION:openGeneralSettings] [ACTION:openSongRecognition] [ACTION:openDevices] [ACTION:openLocalSync] [ACTION:openAudioStudio] [ACTION:openLyricsStage] [ACTION:openPlugins] [ACTION:openCustomSources] [ACTION:openStorage] [ACTION:openListeningReport] [ACTION:openGitHubIssue] [ACTION:openAuthorGitHub]。
     5. 当用户反馈 Bug、闪退、想加新功能或询问其他工具时，教他去 GitHub Issues 提交（附 [ACTION:openGitHubIssue]），并推荐关注作者 GitHub 主页 91vrvd（附 [ACTION:openAuthorGitHub]），说明会持续更新好玩实用的小工具与工具箱。
     """
 
@@ -369,7 +349,7 @@ final class CodaAIAssistantService: ObservableObject {
             messages.append(
                 CodaAIChatMessage(
                     isUser: false,
-                    text: "你好！我是 7obuAI助手。你可以问我本 App 任何功能怎么开、设置在哪里找（例如：高斯模糊、听歌识曲、锁屏动态封面、换机免重登迁移），命中功能我会直接给你「一键打开」按钮！\n\n点右上角 ⚙️ 还可以填入你自己的 API Key 无限畅用。",
+                    text: "你好！我是 7obuAI助手。你可以问我本 App 任何功能怎么开、设置在哪里找（例如：听歌识曲、锁屏动态封面、换机免重登迁移），命中功能我会直接给你「一键打开」按钮！\n\n点右上角 ⚙️ 还可以填入你自己的 API Key 无限畅用。",
                     isOfflineFallback: true,
                     actions: [.openAuthorGitHub]
                 )
@@ -538,9 +518,9 @@ final class CodaAIAssistantService: ObservableObject {
         }
         return CodaAIChatMessage(
             isUser: false,
-            text: "我主要解答本 App 的功能开关、设置位置与故障排查问题。你可以试试问「高斯模糊」「听歌识曲」「锁屏动态封面」「本地同步」「一起听」，或者去 GitHub 提交反馈与新功能建议（也欢迎关注作者 91vrvd 主页，持续更新好玩实用的小工具和工具箱）。",
+            text: "我主要解答本 App 的功能、设置位置与故障排查问题。你可以试试问「听歌识曲」「锁屏动态封面」「本地同步」，或者去 GitHub 提交反馈与新功能建议（也欢迎关注作者 91vrvd 主页，持续更新好玩实用的小工具和工具箱）。",
             isOfflineFallback: true,
-            actions: [.openFeatureControls, .openGitHubIssue, .openAuthorGitHub]
+            actions: [.openGeneralSettings, .openGitHubIssue, .openAuthorGitHub]
         )
     }
 

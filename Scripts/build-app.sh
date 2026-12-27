@@ -170,11 +170,6 @@ cat > "$APP_BUNDLE/Contents/Info.plist" <<PLIST
     <key>NSHumanReadableCopyright</key><string>© 2026 Coda contributors; based on Kumone © 2026 missuo</string>
     <key>NSMicrophoneUsageDescription</key><string>Coda 需要使用麦克风进行听歌识曲。</string>
     <key>NSAudioCaptureUsageDescription</key><string>Coda 需要录制系统音频以实现「听本机声音识曲」，无需外放即可识别电脑上任意应用播放的音乐。</string>
-    <key>NSLocalNetworkUsageDescription</key><string>Coda 需要访问局域网以发现同一 Wi-Fi 下的一起听房间并同步播放。</string>
-    <key>NSBonjourServices</key>
-    <array>
-        <string>_coda-together._tcp</string>
-    </array>
     <key>NSPrincipalClass</key><string>NSApplication</string>
     <key>NSHighResolutionCapable</key><true/>
     <key>NSAppTransportSecurity</key>

@@ -62,7 +62,6 @@ struct LocalSyncBackupArchive: Codable, Sendable {
     var deviceName: String
     var accounts: [SyncedAccount]
     var userDefaults: [String: BackupDefaultValue]
-    var customBackgroundImageBase64: String?
     var pluginIndexes: [String]
     var pluginPackages: [LocalBackupPluginPackage]
     var pluginDataFiles: [String: Data]
@@ -74,7 +73,6 @@ struct LocalBackupSummary: Equatable, Sendable {
     let settingsCount: Int
     let dataFiles: Int
     let plugins: Int
-    let hasWallpaper: Bool
     let sourceDescription: String
 
     var conciseMessage: String {
@@ -83,7 +81,6 @@ struct LocalBackupSummary: Equatable, Sendable {
         if settingsCount > 0 { parts.append("\(settingsCount) 项设置") }
         if dataFiles > 0 { parts.append("\(dataFiles) 份数据") }
         if plugins > 0 { parts.append("\(plugins) 个插件") }
-        if hasWallpaper { parts.append("自定义壁纸") }
         if parts.isEmpty { return "已完成操作（未发现可恢复数据）" }
         return parts.joined(separator: "、")
     }
@@ -137,7 +134,6 @@ final class LocalSyncBackupManager: ObservableObject {
         "pending-crash-report.txt", "custom-background.jpg",
     ]
     private static let maxSupportFileBytes = 5 * 1024 * 1024
-    private static let maxWallpaperBytes = 15 * 1024 * 1024
     private static let maxArchiveBytes = 100 * 1024 * 1024
 
     @Published private(set) var isBusy = false
@@ -145,12 +141,6 @@ final class LocalSyncBackupManager: ObservableObject {
     @Published private(set) var lastExportedAt: Date?
 
     private init() {}
-
-    /// Where the custom wallpaper lives; excluded from `supportFiles` and
-    /// carried separately as `customBackgroundImageBase64`.
-    static var customBackgroundFileURL: URL {
-        CodaDirectories.applicationSupport("Coda").appendingPathComponent("custom-background.jpg")
-    }
 
     // MARK: - Pure Filtering Helpers (Unit-Testable)
 
@@ -205,10 +195,6 @@ final class LocalSyncBackupManager: ObservableObject {
             .sorted { $0.id < $1.id }
         let exportedDefaults = Self.exportableDefaults(from: defaults)
 
-        let bgData = try? Data(contentsOf: Self.customBackgroundFileURL)
-        let bgBase64: String? = (bgData != nil && bgData!.count <= Self.maxWallpaperBytes)
-            ? bgData!.base64EncodedString() : nil
-
         let pluginMgr = PluginManager.shared
         let pluginIndexes = pluginMgr.indexes.map(\.url)
         var pluginPackages: [LocalBackupPluginPackage] = []
@@ -244,7 +230,6 @@ final class LocalSyncBackupManager: ObservableObject {
             deviceName: devName,
             accounts: accounts,
             userDefaults: exportedDefaults,
-            customBackgroundImageBase64: bgBase64,
             pluginIndexes: pluginIndexes,
             pluginPackages: pluginPackages,
             pluginDataFiles: pluginDataFiles,
@@ -269,7 +254,6 @@ final class LocalSyncBackupManager: ObservableObject {
             settingsCount: archive.userDefaults.count,
             dataFiles: archive.supportFiles.count + archive.pluginDataFiles.count,
             plugins: archive.pluginPackages.count,
-            hasWallpaper: archive.customBackgroundImageBase64 != nil,
             sourceDescription: filename
         )
         lastExportedAt = Date()
@@ -297,7 +281,6 @@ final class LocalSyncBackupManager: ObservableObject {
             settingsCount: archive.userDefaults.count,
             dataFiles: archive.supportFiles.count + archive.pluginDataFiles.count,
             plugins: archive.pluginPackages.count,
-            hasWallpaper: archive.customBackgroundImageBase64 != nil,
             sourceDescription: targetDir.lastPathComponent
         )
         lastExportedAt = Date()
@@ -359,16 +342,8 @@ final class LocalSyncBackupManager: ObservableObject {
         let supportCount = Self.writeFiles(archive.supportFiles, under: supportRoot)
         let pluginDataCount = Self.writeFiles(archive.pluginDataFiles, under: PluginDirectories.data)
 
-        // 3. Reload live managers & wallpaper.
-        let bgData = archive.customBackgroundImageBase64.flatMap { Data(base64Encoded: $0) }
+        // 3. Reload live managers.
         SettingsManager.shared.reloadFromDefaults(defaults)
-        // No CustomBackgroundStore in this build yet: keep the restored
-        // wallpaper file on disk so a later background feature picks it up.
-        if let bgData, bgData.count <= Self.maxWallpaperBytes {
-            try? FileManager.default.createDirectory(at: Self.customBackgroundFileURL.deletingLastPathComponent(),
-                                                     withIntermediateDirectories: true)
-            try? bgData.write(to: Self.customBackgroundFileURL, options: .atomic)
-        }
         AudioStudioManager.shared.reloadFromDisk()
 
         // 4. Restore plugin indexes & packages (best-effort so accounts/settings never fail).
@@ -393,7 +368,6 @@ final class LocalSyncBackupManager: ObservableObject {
             settingsCount: restoredSettings,
             dataFiles: supportCount + pluginDataCount,
             plugins: restoredPlugins,
-            hasWallpaper: bgData != nil,
             sourceDescription: sourceDescription
         )
     }
@@ -484,7 +458,6 @@ final class LocalSyncBackupManager: ObservableObject {
             deviceName: "旧版同步目录",
             accounts: Array(accountsByID.values).sorted { $0.id < $1.id },
             userDefaults: convertedDefaults,
-            customBackgroundImageBase64: nil,
             pluginIndexes: [],
             pluginPackages: [],
             pluginDataFiles: [:],

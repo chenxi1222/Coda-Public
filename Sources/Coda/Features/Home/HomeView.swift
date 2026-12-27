@@ -309,6 +309,7 @@ struct CoverCardBody: View {
     /// The play-count badge over the cover's top trailing corner; off unless asked for.
     var showsPlayCountBadge = false
     var onPlay: (() -> Void)?
+    var titleFont: Font = Theme.Typography.body.weight(.medium)
 
     @State private var isHovering = false
     @Environment(\.flexibleCardWidth) private var flexibleWidth
@@ -348,7 +349,7 @@ struct CoverCardBody: View {
                 .animation(AppAnimation.spring, value: isHovering)
 
             Text(title)
-                .font(Theme.Typography.body.weight(.medium))
+                .font(titleFont)
                 .lineLimit(2, reservesSpace: reservesTitleSpace)
                 .fixedSize(horizontal: false, vertical: true)
                 .multilineTextAlignment(.leading)

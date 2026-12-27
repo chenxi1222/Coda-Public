@@ -25,7 +25,7 @@ struct SyncSettingsSection: View {
             VStack(alignment: .leading, spacing: 6) {
                 Label("一键导出与导入（免重登账号）", systemImage: "externaldrive.badge.timemachine")
                     .font(.headline)
-                Text("如果不想换机或重装后重新登录账号，可直接把本机数据导出到本地文件夹（或备份文件），再在新装的 App 里点「导入本地数据」即可一键恢复全部账号登录、设置、歌单、听歌记录与自定义壁纸，无需重登账号。")
+                Text("如果不想换机或重装后重新登录账号，可直接把本机数据导出到本地文件夹（或备份文件），再在新装的 App 里点「导入本地数据」即可一键恢复全部账号登录、设置、歌单与听歌记录，无需重登账号。")
                     .font(Theme.Typography.caption)
                     .foregroundStyle(.secondary)
                     .fixedSize(horizontal: false, vertical: true)
@@ -81,7 +81,7 @@ struct SyncSettingsSection: View {
         } header: {
             SettingsPageHeader("本地同步")
         } footer: {
-            Text("导出内容含：所有已登录音乐平台凭据、全部设置开关、本地歌单与自定义音源、听歌记录、自定义壁纸及插件数据；不含缓存与已下载音频文件。备份文件包含登录态，请勿发给他人。")
+            Text("导出内容含：所有已登录音乐平台凭据、全部设置开关、本地歌单与自定义音源、听歌记录及插件数据；不含缓存与已下载音频文件。备份文件包含登录态，请勿发给他人。")
         }
 
         // MARK: Secondary — Optional Live Folder Sync (Timeout-Guarded)

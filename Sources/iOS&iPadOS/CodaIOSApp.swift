@@ -13,8 +13,6 @@ struct CodaIOSApp: App {
                     let host = (url.host ?? "").lowercased()
                     if host == "nowplaying" || host == "player" {
                         SiriPlaybackBridge.shared.openNowPlayingIfActive()
-                    } else if host == "listen-together" {
-                        ListenTogetherService.shared.handleInviteURL(url)
                     }
                 }
         }

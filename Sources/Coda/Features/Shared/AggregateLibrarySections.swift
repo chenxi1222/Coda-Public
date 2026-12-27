@@ -273,6 +273,10 @@ struct AggregateLibrarySections: View {
     @ObservedObject private var settings = SettingsManager.shared
     @Environment(\.openDestination) private var openDestination
     var sectionSpacing: CGFloat = Theme.Spacing.control
+    /// Phone layout per the reference design: prominent all-platform
+    /// favorites card, then every playlist in one two-column grid of
+    /// large cards (the by-platform shelves stay on wide layouts).
+    var phoneRedesign = false
     /// The enclosing List already insets its section contents.
     var insetsHeaders = true
     @AppStorage(LibraryPlaylistOrder.storageKey) private var storedOrder = ""
@@ -317,20 +321,30 @@ struct AggregateLibrarySections: View {
 
     var body: some View {
         if settings.enhancedFeaturesEnabled && settings.mergedCollectionEnabled && !mode.providers.isEmpty {
-            MergedCollectionLibraryBanner()
+            MergedCollectionLibraryBanner(prominent: phoneRedesign)
                 .padding(.horizontal, inset)
         }
+        if !phoneRedesign {
+            recentCollectionsIfEnabled
+        }
+        playlistSection
+        if phoneRedesign {
+            recentCollectionsIfEnabled
+        }
+        if (phoneRedesign || layout == .merged) && account.isLoggedIn(on: .netease) {
+            NeteasePodcastLibraryShelf(inset: inset)
+        }
+        if !collections.albums.isEmpty { albumSection }
+    }
+
+    @ViewBuilder
+    private var recentCollectionsIfEnabled: some View {
         if settings.showRecentCollectionsSection && !recentCollections.items.isEmpty {
             recentCollectionsSection
                 .task(id: recentCollections.items.map(\.id)) {
                     recentCollections.refreshCoversIfNeeded()
                 }
         }
-        playlistSection
-        if layout == .merged && account.isLoggedIn(on: .netease) {
-            NeteasePodcastLibraryShelf(inset: inset)
-        }
-        if !collections.albums.isEmpty { albumSection }
     }
 
     // MARK: - Collapsed platform shelves
@@ -438,7 +452,29 @@ struct AggregateLibrarySections: View {
             controls(count: entries.count)
                 .padding(.horizontal, inset)
             Group {
-                if layout == .byPlatform {
+                if phoneRedesign {
+                    if entries.isEmpty {
+                        emptyState
+                    } else {
+                        // Two large columns; platform + song count share the
+                        // cover's top-leading capsule, play count sits top-trailing.
+                        CardGrid {
+                            ForEach(entries) { entry in
+                                Button { openDestination(.playlist(entry.playlist.id)) } label: {
+                                    PlaylistCoverCard(playlist: entry.playlist,
+                                                      cornerRadius: 24,
+                                                      badge: entry.provider,
+                                                      badgeLabel: String(localized: "\(entry.playlist.trackCount) 首"),
+                                                      showsPlayCountBadge: true,
+                                                      titleFont: .body.weight(.semibold))
+                                }
+                                .buttonStyle(.interactiveCard)
+                                .contextMenu { playlistMenu(entry) }
+                            }
+                        }
+                        .padding(.horizontal, inset)
+                    }
+                } else if layout == .byPlatform {
                     platformShelves(entries)
                 } else if entries.isEmpty {
                     emptyState
@@ -475,7 +511,7 @@ struct AggregateLibrarySections: View {
                                   : "「\(entry.playlist.name)」将从\(entry.provider.name)的收藏中移除。")
             }
             // Each platform's shelf says its own failure.
-            if layout == .merged { failures }
+            if phoneRedesign || layout == .merged { failures }
         }
         #if os(iOS)
         .onGeometryChange(for: CGFloat.self) { $0.size.width } action: { sectionWidth = $0 }
@@ -749,9 +785,9 @@ struct AggregateLibrarySections: View {
                     }
                 } label: {
                     Image(systemName: "plus")
-                        .font(.system(size: 17, weight: .semibold))
+                        .font(.system(size: phoneRedesign ? 20 : 17, weight: .semibold))
                         .foregroundStyle(.primary)
-                        .frame(width: 36, height: 36)
+                        .frame(width: phoneRedesign ? 46 : 36, height: phoneRedesign ? 46 : 36)
                         .libraryGlass(in: Circle(), interactive: true)
                 }
                 .modifier(BorderlessMenu())
@@ -765,13 +801,15 @@ struct AggregateLibrarySections: View {
     /// The order of the playlists, and whether they show as one grid or one shelf per platform.
     private func sortMenu(count: Int) -> some View {
         Menu {
-            Picker("显示方式", selection: $layout) {
-                ForEach(LibraryPlaylistLayout.allCases) { option in
-                    Label(option.title, systemImage: option.systemImage).tag(option)
+            if !phoneRedesign {
+                Picker("显示方式", selection: $layout) {
+                    ForEach(LibraryPlaylistLayout.allCases) { option in
+                        Label(option.title, systemImage: option.systemImage).tag(option)
+                    }
                 }
+                .pickerStyle(.inline)
+                Divider()
             }
-            .pickerStyle(.inline)
-            Divider()
             Button { isReordering = true } label: {
                 Label("调整歌单顺序…", systemImage: "arrow.up.arrow.down")
             }
@@ -779,13 +817,13 @@ struct AggregateLibrarySections: View {
         } label: {
             HStack(spacing: 6) {
                 Image(systemName: "arrow.up.arrow.down")
-                    .font(.system(size: 14, weight: .semibold))
+                    .font(.system(size: phoneRedesign ? 16 : 14, weight: .semibold))
                 Text("排序")
-                    .font(Theme.Typography.secondary.weight(.semibold))
+                    .font(phoneRedesign ? .body.weight(.semibold) : Theme.Typography.secondary.weight(.semibold))
             }
             .foregroundStyle(.primary)
-            .padding(.horizontal, 14)
-            .frame(height: 36)
+            .padding(.horizontal, phoneRedesign ? 18 : 14)
+            .frame(height: phoneRedesign ? 46 : 36)
             .libraryGlass(in: Capsule())
         }
         .modifier(BorderlessMenu())

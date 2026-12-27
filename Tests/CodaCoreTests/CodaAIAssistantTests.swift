@@ -25,7 +25,6 @@ struct CodaAIAssistantTests {
     }
 
     @Test func knowledgeSearchMatchesCoreProductQueries() {
-        #expect(CodaAIAssistantService.searchKnowledge(query: "高斯模糊").first?.id == "custom-bg")
         #expect(CodaAIAssistantService.searchKnowledge(query: "听歌识曲").first?.id == "song-recognition")
         #expect(CodaAIAssistantService.searchKnowledge(query: "锁屏动态封面").first?.id == "lockscreen-dynamic")
         #expect(CodaAIAssistantService.searchKnowledge(query: "免登录").first?.id == "local-sync")
@@ -33,10 +32,10 @@ struct CodaAIAssistantTests {
     }
 
     @Test func actionTagParserExtractsAndCleansReply() {
-        let raw = "你可以在设置开启自定义背景并调节高斯模糊。\n[ACTION:openCustomBackground] [ACTION:openAuthorGitHub] [ACTION:openCustomBackground]"
+        let raw = "你可以在通用设置里调整。\n[ACTION:openGeneralSettings] [ACTION:openAuthorGitHub] [ACTION:openGeneralSettings]"
         let parsed = CodaAIAssistantService.parseActions(from: raw)
         #expect(!parsed.cleanText.contains("[ACTION:"))
-        #expect(parsed.actions == [.openCustomBackground, .openAuthorGitHub])
+        #expect(parsed.actions == [.openGeneralSettings, .openAuthorGitHub])
     }
 
     @Test func offlineFallbackIncludesActionableButtons() {

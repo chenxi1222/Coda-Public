@@ -69,13 +69,15 @@ struct PlaylistCoverCard: View {
     var badgeLabel: String?
     var showsPlayCountBadge = false
     var onPlay: (() -> Void)?
+    var titleFont: Font = Theme.Typography.body.weight(.medium)
 
     var body: some View {
         CoverCardBody(coverURL: playlist.coverURL?.resizedImageURL(384),
                       playlistID: playlist.id, title: playlist.name, subtitle: subtitle,
                       playCount: playlist.playCount, size: size, cornerRadius: cornerRadius,
                       reservesTitleSpace: true, badge: badge, badgeLabel: badgeLabel,
-                      showsPlayCountBadge: showsPlayCountBadge, onPlay: onPlay)
+                      showsPlayCountBadge: showsPlayCountBadge, onPlay: onPlay,
+                      titleFont: titleFont)
     }
 }
 

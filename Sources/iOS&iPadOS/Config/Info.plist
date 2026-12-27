@@ -13,13 +13,6 @@
     <string>用于听歌识曲、K 歌录音、实时耳返与音准检测。</string>
     <key>NSPhotoLibraryUsageDescription</key>
     <string>用于选择录屏视频进行听歌识曲。</string>
-    <!-- Listen Together LAN rooms: Bonjour discovery + direct TCP sync. -->
-    <key>NSLocalNetworkUsageDescription</key>
-    <string>用于发现同一 Wi-Fi 下的一起听房间并同步播放。</string>
-    <key>NSBonjourServices</key>
-    <array>
-        <string>_coda-together._tcp</string>
-    </array>
     <!-- An empty UILaunchScreen opts the app into native full-screen rendering
          on every device. It MUST be declared explicitly here: the
          INFOPLIST_KEY_UILaunchScreen_Generation build setting produced a

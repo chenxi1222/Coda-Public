@@ -809,7 +809,6 @@ public struct IOSMainWindow: View {
     @StateObject private var toasts = ToastCenter.shared
     @StateObject private var updater = IOSUpdater.shared
     @StateObject private var artworkStore = NowPlayingArtworkStore()
-    @ObservedObject private var customBackground = CustomBackgroundStore.shared
     @State private var pendingPlayerDestination: (() -> Void)?
     @State private var destinationRouter = DestinationRouter()
     @State private var loginRouter = ActionRouter()
@@ -925,12 +924,7 @@ public struct IOSMainWindow: View {
             }
             .modifier(CarPlayLiveLyricsPromptModifier())
             .modifier(CrashReportPromptModifier())
-            .modifier(ListenTogetherHostModifier())
             .modifier(PlayerChromeTopOverlay(toasts: toasts))
-            .overlay(alignment: .bottom) {
-                CustomBackgroundFloatingAdjustPanel()
-            }
-            .background(CustomBackgroundWindowHost(isPhoneLandscape: isPhoneLandscape))
             .animation(.spring(duration: 0.3), value: toasts.current)
     }
 
@@ -1118,7 +1112,6 @@ public struct IOSMainWindow: View {
                 ))
             #endif
         }
-        .scrollContentBackground(customBackground.isActive && !isPhoneLandscape ? .hidden : .automatic)
     }
 
     #if compiler(>=6.2)
@@ -1381,7 +1374,6 @@ public struct IOSMainWindow: View {
             content()
                 .appDestinations()
         }
-        .modifier(CustomBackgroundNavBarModifier())
         // The title bar goes too; `landscapeBackButton` stands in for its back button.
         .environment(\.phoneLandscapeChrome, isPhoneLandscape)
     }

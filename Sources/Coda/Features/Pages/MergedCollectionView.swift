@@ -71,6 +71,8 @@ struct MergedCollectionCoverCollage: View {
 
 /// Compact pinned entry at the top of Library opening the unified cross-platform favorites playlist.
 struct MergedCollectionLibraryBanner: View {
+    /// Phone library: larger cover, title and round play / mix controls.
+    var prominent = false
     @ObservedObject private var store = MergedCollectionStore.shared
     @ObservedObject private var settings = SettingsManager.shared
     @Environment(\.openDestination) private var openDestination
@@ -87,14 +89,14 @@ struct MergedCollectionLibraryBanner: View {
                 HStack(spacing: 14) {
                     MergedCollectionCoverCollage(
                         coverURLs: store.collageCoverURLs,
-                        size: 62,
-                        cornerRadius: 12
+                        size: prominent ? 78 : 62,
+                        cornerRadius: prominent ? 16 : 12
                     )
 
                     VStack(alignment: .leading, spacing: 4) {
                         HStack(spacing: 6) {
                             Text("全平台收藏歌单")
-                                .font(.headline.weight(.semibold))
+                                .font(prominent ? .title3.weight(.bold) : .headline.weight(.semibold))
                                 .foregroundStyle(.primary)
                                 .lineLimit(1)
 
@@ -112,17 +114,17 @@ struct MergedCollectionLibraryBanner: View {
                         }
 
                         Text(store.summaryLine)
-                            .font(Theme.Typography.caption)
+                            .font(prominent ? .subheadline : Theme.Typography.caption)
                             .foregroundStyle(.secondary)
                             .lineLimit(1)
 
                         if !providers.isEmpty {
                             HStack(spacing: 5) {
                                 ForEach(providers) { provider in
-                                    PlatformMark(provider: provider, size: 14)
+                                    PlatformMark(provider: provider, size: prominent ? 16 : 14)
                                 }
                                 Text(store.sortMode.title)
-                                    .font(.caption2)
+                                    .font(prominent ? .caption : .caption2)
                                     .foregroundStyle(.tertiary)
                                     .lineLimit(1)
                             }
@@ -140,9 +142,9 @@ struct MergedCollectionLibraryBanner: View {
                         player.play(tracks: store.tracks, source: .none, isRecommendation: false)
                     } label: {
                         Image(systemName: "play.fill")
-                            .font(.system(size: 13, weight: .bold))
+                            .font(.system(size: prominent ? 18 : 13, weight: .bold))
                             .foregroundStyle(.white)
-                            .frame(width: 34, height: 34)
+                            .frame(width: prominent ? 50 : 34, height: prominent ? 50 : 34)
                             .background(Theme.accent, in: Circle())
                     }
                     .buttonStyle(.plain)
@@ -154,9 +156,9 @@ struct MergedCollectionLibraryBanner: View {
                     showManageSheet = true
                 } label: {
                     Image(systemName: "slider.horizontal.3")
-                        .font(.system(size: 14, weight: .semibold))
+                        .font(.system(size: prominent ? 17 : 14, weight: .semibold))
                         .foregroundStyle(.secondary)
-                        .frame(width: 34, height: 34)
+                        .frame(width: prominent ? 46 : 34, height: prominent ? 46 : 34)
                         .background(Color.primary.opacity(0.06), in: Circle())
                 }
                 .buttonStyle(.plain)
@@ -164,13 +166,13 @@ struct MergedCollectionLibraryBanner: View {
                 .accessibilityLabel("管理要融合的平台歌单")
             }
         }
-        .padding(12)
+        .padding(prominent ? 16 : 12)
         .background(
-            RoundedRectangle(cornerRadius: 16, style: .continuous)
+            RoundedRectangle(cornerRadius: prominent ? 24 : 16, style: .continuous)
                 .fill(Color.primary.opacity(0.045))
         )
         .overlay(
-            RoundedRectangle(cornerRadius: 16, style: .continuous)
+            RoundedRectangle(cornerRadius: prominent ? 24 : 16, style: .continuous)
                 .strokeBorder(Color.primary.opacity(0.08), lineWidth: 0.7)
         )
         .sheet(isPresented: $showManageSheet) {
