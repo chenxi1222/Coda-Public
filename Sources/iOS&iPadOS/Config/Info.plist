@@ -13,6 +13,13 @@
     <string>用于听歌识曲、K 歌录音、实时耳返与音准检测。</string>
     <key>NSPhotoLibraryUsageDescription</key>
     <string>用于选择录屏视频进行听歌识曲。</string>
+    <!-- Listen Together LAN rooms: Bonjour discovery + direct TCP sync. -->
+    <key>NSLocalNetworkUsageDescription</key>
+    <string>用于发现同一 Wi-Fi 下的一起听房间并同步播放。</string>
+    <key>NSBonjourServices</key>
+    <array>
+        <string>_coda-together._tcp</string>
+    </array>
     <!-- An empty UILaunchScreen opts the app into native full-screen rendering
          on every device. It MUST be declared explicitly here: the
          INFOPLIST_KEY_UILaunchScreen_Generation build setting produced a
@@ -115,6 +122,17 @@
     <string>$(CODA_REPOSITORY)</string>
     <key>CodaDeveloperName</key>
     <string>$(CODA_DEVELOPER_NAME)</string>
+    <!-- 7obuAI助手 built-in endpoint (optional; empty = offline knowledge
+         base + user BYOK key). Set CODA_AI_* build settings locally;
+         never commit a real API key. -->
+    <key>CodaAIEndpointURL</key>
+    <string>$(CODA_AI_ENDPOINT_URL)</string>
+    <key>CodaAIAPIKey</key>
+    <string>$(CODA_AI_API_KEY)</string>
+    <key>CodaAIModel</key>
+    <string>$(CODA_AI_MODEL)</string>
+    <key>CodaAIUnlimited</key>
+    <string>$(CODA_AI_UNLIMITED)</string>
     <!-- CarPlay is deliberately absent from this file. UISupportsCarPlay and the
          CPTemplateApplicationSceneSessionRoleApplication scene declaration are injected
          into a generated copy of this plist by `make configure-carplay` (replacing the

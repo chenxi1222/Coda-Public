@@ -13,6 +13,8 @@ struct CodaIOSApp: App {
                     let host = (url.host ?? "").lowercased()
                     if host == "nowplaying" || host == "player" {
                         SiriPlaybackBridge.shared.openNowPlayingIfActive()
+                    } else if host == "listen-together" {
+                        ListenTogetherService.shared.handleInviteURL(url)
                     }
                 }
         }
@@ -26,6 +28,7 @@ final class DownloadAppDelegate: NSObject, UIApplicationDelegate {
         // Defer non-essential startup work one runloop turn so container
         // environments (LiveContainer etc.) finish their scene hooks first.
         DispatchQueue.main.async {
+            CrashReportManager.shared.install()
             PerformanceMonitor.shared.start()
             ShakeOrientationController.shared.activate()
             ControlCenterMediaSuggestionService.shared.start()

@@ -1036,11 +1036,11 @@ struct DrivingModePlayerView: View {
             }
 
             drivingQuickButton(
-                icon: player.repeatMode == .one ? "repeat.1" : "repeat",
-                label: player.repeatMode == .one ? "单曲" : (player.repeatMode == .all ? "循环" : "顺序"),
-                tint: player.repeatMode == .off ? .white.opacity(0.78) : Theme.accent
+                icon: player.playbackMode.symbolName,
+                label: player.playbackMode.shortTitle,
+                tint: player.playbackMode.isHighlighted ? Theme.accent : .white.opacity(0.78)
             ) {
-                player.cycleRepeatMode()
+                player.cyclePlaybackModeForExternalControl()
             }
         }
     }

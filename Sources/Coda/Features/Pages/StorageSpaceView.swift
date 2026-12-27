@@ -213,6 +213,8 @@ struct StorageSpaceSections: View {
                     .foregroundStyle(.secondary)
                     .frame(maxWidth: .infinity, alignment: .leading)
             }
+
+            StorageBudgetSection(model: model)
         }
     }
 

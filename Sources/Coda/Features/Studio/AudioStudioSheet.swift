@@ -268,6 +268,14 @@ struct AudioStudioSheet: View {
                         .buttonStyle(.plain)
                     }
 
+                    Toggle("均衡器与前级增益", isOn: $studio.equalizerEnabled)
+                        .font(Theme.Typography.cardTitle)
+                        .tint(Theme.accent)
+                        .accessibilityIdentifier("studioEqualizerEnabled")
+                    if !studio.equalizerEnabled {
+                        Text("已暂停均衡器、设备频响补偿与前级增益。其他音效和原曲线保持不变。")
+                            .font(.caption).foregroundStyle(.secondary)
+                    }
                     Picker("均衡器段数", selection: $studio.eqBandMode) {
                         ForEach(EqualizerBandMode.allCases) { mode in
                             Text(mode.rawValue).tag(mode)
@@ -277,26 +285,17 @@ struct AudioStudioSheet: View {
                     .labelsHidden()
 
                     if studio.eqBandMode == .threeBand {
-                        HStack(spacing: 4) {
-                            ForEach(0..<3, id: \.self) { group in
-                                VStack(spacing: 6) {
-                                    Text(String(format: "%+.0f", studio.threeBandGains[group]))
-                                        .font(.system(size: 11, weight: .medium).monospacedDigit())
-                                        .foregroundStyle(abs(studio.threeBandGains[group]) >= 0.5 ? Theme.accent : .secondary)
-
-                                    VerticalGainSlider(value: Binding(
-                                        get: { studio.threeBandGains[group] },
-                                        set: { studio.setThreeBandGain($0, group: group) }
-                                    ), range: -12...12)
-                                    .frame(height: 112)
-
-                                    Text(AudioStudioManager.threeBandLabels[group])
-                                        .font(.system(size: 11))
-                                        .foregroundStyle(.secondary)
-                                }
-                                .frame(maxWidth: .infinity)
-                            }
+                        ForEach(StudioToneBand.allCases, id: \.rawValue) { band in
+                            studioSliderRow(
+                                title: band.title,
+                                valueText: String(format: "%+.1f dB", band.level(in: studio.eqGains)),
+                                value: Binding(get: { Double(band.level(in: studio.eqGains)) }, set: { value in
+                                    if !studio.fxEnabled { studio.fxEnabled = true }
+                                    studio.eqGains = band.adjusting(studio.eqGains, to: Float(value))
+                                }),
+                                range: -12...12)
                         }
+                        Text("三段滑块按频段成组调整，同步到十段曲线。").font(.caption).foregroundStyle(.secondary)
                     } else {
                     HStack(spacing: 4) {
                         ForEach(0..<10, id: \.self) { idx in
@@ -523,6 +522,8 @@ struct AudioStudioSheet: View {
 
     private var tuningContent: some View {
         VStack(alignment: .leading, spacing: Theme.Spacing.section) {
+            Color.clear.frame(height: 0)
+                .task(id: player.currentTrack?.id) { studio.requestTheoryAnalysisIfNeeded() }
             // Detected BPM & Key + Quick Reset
             studioCard {
                 HStack(spacing: 12) {

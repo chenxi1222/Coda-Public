@@ -5,6 +5,8 @@ import SwiftUI
 enum SettingsPage: Hashable {
     /// Theme and device behavior on iOS; theme and desktop lyrics on Mac.
     case general
+    case customBackground
+    case featureControls
     /// Enhanced-feature sub-pages reached from the general page.
     case chorus
     case roaming
@@ -29,9 +31,16 @@ enum SettingsPage: Hashable {
     case licenses
 }
 
-/// The settings root: account management in place, everything else one level down.
+/// The settings root: a searchable directory (ported from the enhanced
+/// build v1.6.0) over this build's pages, with account management in place
+/// and every live feature switch reachable from search or 功能开关.
 struct SettingsView: View {
+    @State private var query = ""
+    @EnvironmentObject private var settings: SettingsManager
+    @ObservedObject private var customBackground = CustomBackgroundStore.shared
     @StateObject private var accountsPresentation = MusicAccountsPresentation()
+    @ObservedObject private var listenTogether = ListenTogetherService.shared
+    @ObservedObject private var aiAssistant = CodaAIAssistantService.shared
     #if os(iOS)
     /// Edit mode for the Form, read by the account cards.
     @State private var editMode: EditMode = .inactive
@@ -48,41 +57,163 @@ struct SettingsView: View {
         .modifier(MusicAccountsPresenter(presentation: accountsPresentation))
     }
 
+    private var featureControlsLink: some View {
+        SettingsPageLink(page: .featureControls, title: "功能开关", systemImage: "switch.2") {
+            FeatureControlsSummaryBadge()
+        }
+        .accessibilityIdentifier("settingsFeatureControls")
+    }
+
     private var settingsForm: some View {
-        SettingsPageForm {
-            MusicAccountsSection(presentation: accountsPresentation)
+        let search = SettingsSearch(query)
+        let showAccounts = search.showsAccounts
+        let showControls = search.showsControlPage
+        let groups = SettingsTopic.groups(matching: search, enhanced: settings.enhancedFeaturesEnabled)
+        return SettingsPageForm {
+            Section { SettingsSearchField(placeholder: "搜索设置或开关", query: $query) }
 
-            Section {
-                #if os(macOS)
-                SettingsPageLink(page: .general, title: "外观", systemImage: "paintbrush")
-                SettingsPageLink(page: .shortcuts, title: "快捷键", systemImage: "keyboard")
-                #else
-                SettingsPageLink(page: .general, title: "通用", systemImage: "gearshape")
-                #endif
-                QualityCacheSettingsLink()
-                AutoMixSettingsLink()
+            if !search.isEmpty {
+                FeatureSwitchSections(search: search)
             }
 
-            Section {
-                SettingsPageLink(page: .customSources, title: "自定义源管理", systemImage: "waveform.badge.plus")
-                PluginsSettingsLink()
+            if showControls {
+                Section { featureControlsLink }
+                    .labelStyle(SettingsIconStyle(Theme.accent))
             }
 
-            Section {
-                SettingsPageLink(page: .storage, title: "存储空间", systemImage: "internaldrive")
-                SyncSettingsLink()
+            // The login sheet hangs off the container above, so hiding the
+            // account cards during an unrelated search cannot tear down a
+            // live login or reorder session.
+            if showAccounts {
+                MusicAccountsSection(presentation: accountsPresentation)
             }
 
-            Section {
-                SettingsPageLink(page: .runLog, title: "运行日志", systemImage: "list.bullet.rectangle")
-                SettingsPageLink(page: .about, title: "关于", systemImage: "info.circle")
+            ForEach(groups, id: \.title) { group in
+                Section {
+                    ForEach(group.items, id: \.self) { item in
+                        topicRow(item)
+                    }
+                } header: {
+                    Text(group.title)
+                }
+                .labelStyle(SettingsIconStyle(group.tint))
+            }
+
+            if !showControls && !showAccounts && groups.isEmpty && !FeatureControl.hasMatch(search) {
+                Section { SettingsNoResults() }
             }
         }
+        .onChange(of: settings.enhancedFeaturesEnabled) { _ in query = "" }
         #if os(iOS)
         .environment(\.editMode, $editMode)
+        .scrollDismissesKeyboard(.interactively)
         #endif
         // Leaving settings ends any reordering.
         .onDisappear { SettingsReordering.shared.target = nil }
+    }
+
+    @ViewBuilder
+    private func topicRow(_ item: SettingsTopic) -> some View {
+        switch item {
+        case .general:
+            #if os(macOS)
+            SettingsPageLink(page: .general, title: "外观", systemImage: "paintbrush.fill") {
+                Text(settings.appearance.displayName)
+            }
+            #else
+            SettingsPageLink(page: .general, title: "通用", systemImage: "gearshape.fill") {
+                Text(settings.appearance.displayName)
+            }
+            #endif
+        case .customBackground:
+            SettingsPageLink(page: .customBackground, title: "自定义背景", systemImage: "photo.on.rectangle.angled") {
+                Text(customBackground.isActive ? "已开启" : "已关闭")
+            }
+        case .actionBar:
+            SettingsPageLink(page: .playerActionBar, title: "播放页功能栏自定义", systemImage: "square.grid.2x2.fill") {
+                Text("已选 \(settings.playerActionBarItems.count) 项")
+            }
+        #if os(iOS)
+        case .experimental:
+            SettingsPageLink(page: .experimentalFeatures, title: "实验性功能", systemImage: "flask.fill") {
+                Text(settings.motionCoverEnabled ? "已开启" : "已关闭")
+            }
+        #endif
+        case .transition:
+            AutoMixSettingsLink()
+        case .studio:
+            AudioStudioSettingsLink()
+        case .chorus:
+            SettingsPageLink(page: .chorus, title: "高潮速听连播", systemImage: "bolt.fill") {
+                Text(settings.chorusPreviewModeEnabled ? "已开启" : "已关闭")
+            }
+        case .roaming:
+            SettingsPageLink(page: .roaming, title: "跨平台聚合漫游", systemImage: "shuffle") {
+                Text(settings.aggregateRoamingEnabled ? "已开启" : "已关闭")
+            }
+        case .library:
+            SettingsPageLink(page: .libraryPlaylists, title: "歌单、曲库与首页", systemImage: "music.note.list") {
+                Text(settings.mergedCollectionEnabled ? "聚合收藏已开启" : "已关闭")
+            }
+        case .devices:
+            SettingsPageLink(page: .bluetoothDriving, title: "蓝牙分级、驾驶模式与 CarPlay", systemImage: "car.fill") {
+                Text(settings.bluetoothDrivingTriggerMode.shortTitle)
+            }
+        case .listenTogether:
+            Button {
+                listenTogether.isSheetPresented = true
+            } label: {
+                HStack {
+                    Label("一起听", systemImage: "person.2.wave.2.fill")
+                    Spacer()
+                    Text(listenTogether.isActive ? "房间中" : "局域网/远程")
+                        .foregroundStyle(.secondary)
+                }
+            }
+            .pageFormNavigationRow()
+        case .quality:
+            QualityCacheSettingsLink()
+        case .sources:
+            SettingsPageLink(page: .customSources, title: "自定义源管理", systemImage: "waveform.badge.plus")
+        case .plugins:
+            PluginsSettingsLink()
+        case .storage:
+            SettingsPageLink(page: .storage, title: "存储空间", systemImage: "internaldrive.fill")
+        case .sync:
+            SyncSettingsLink()
+        case .log:
+            SettingsPageLink(page: .runLog, title: "运行日志", systemImage: "list.bullet.rectangle")
+        case .aiAssistant:
+            Button {
+                aiAssistant.isSheetPresented = true
+            } label: {
+                Label("7obuAI助手", systemImage: "sparkles")
+            }
+            .pageFormNavigationRow()
+            .sheet(isPresented: $aiAssistant.isSheetPresented) {
+                CodaAIAssistantSheet()
+            }
+        case .about:
+            SettingsPageLink(page: .about, title: "关于", systemImage: "info.circle")
+        #if os(macOS)
+        case .shortcuts:
+            SettingsPageLink(page: .shortcuts, title: "快捷键", systemImage: "keyboard")
+        #endif
+        }
+    }
+}
+
+private struct FeatureControlsSummaryBadge: View {
+    @ObservedObject private var settings = SettingsManager.shared
+    @State private var defaultsRevision = 0
+
+    var body: some View {
+        let _ = (defaultsRevision, settings.showMainWindowAmbientBackground)
+        let count = FeatureControlsPage.countEnabledOptIn()
+        Text(count == 0 ? "默认清爽" : "已开 \(count) 项扩展")
+            .onReceive(NotificationCenter.default.publisher(for: UserDefaults.didChangeNotification)) { _ in
+                defaultsRevision &+= 1
+            }
     }
 }
 
@@ -93,6 +224,8 @@ struct SettingsPageView: View {
     var body: some View {
         switch page {
         case .general: GeneralSettingsPage()
+        case .customBackground: CustomBackgroundSettingsPage()
+        case .featureControls: FeatureControlsPage()
         case .chorus: ChorusSettingsPage()
         case .roaming: RoamingSettingsPage()
         case .libraryPlaylists: LibraryPlaylistsSettingsPage()
@@ -175,7 +308,7 @@ private struct SyncSettingsLink: View {
     @ObservedObject private var plugins = PluginManager.shared
 
     var body: some View {
-        SettingsPageLink(page: .sync, title: "iCloud 同步", systemImage: "icloud") {
+        SettingsPageLink(page: .sync, title: "本地同步", systemImage: "externaldrive.badge.timemachine") {
             if sync.errorMessage != nil || (sync.connected && !plugins.pluginsAwaitingApproval.isEmpty) {
                 Image(systemName: "exclamationmark.circle.fill")
                     .foregroundStyle(.orange)
@@ -189,7 +322,7 @@ private struct SyncSettingsLink: View {
 // MARK: - Pages
 
 /// The grouped form shared by the settings root and its pages.
-private struct SettingsPageForm<Content: View>: View {
+struct SettingsPageForm<Content: View>: View {
     @ViewBuilder var content: Content
 
     var body: some View {
@@ -216,7 +349,7 @@ struct SettingsPageHeader: View {
     }
 }
 
-private extension View {
+extension View {
     func settingsPageTitle(_ title: LocalizedStringKey) -> some View {
         navigationTitle(title)
             #if os(iOS)
@@ -224,6 +357,69 @@ private extension View {
             #endif
     }
 }
+
+#if os(iOS)
+private enum AutoPlayModeOption: Int, CaseIterable, Identifiable {
+    case off = 0
+    case firstLaunch = 1
+    case everyOpen = 2
+
+    var id: Int { rawValue }
+
+    var title: String {
+        switch self {
+        case .off: return "关闭"
+        case .firstLaunch: return "首次进入自动播放"
+        case .everyOpen: return "每次打开自动播放"
+        }
+    }
+
+    var summary: String {
+        switch self {
+        case .off: return "打开应用后等待手动播放。"
+        case .firstLaunch: return "仅杀掉重开那一次自动继续播放，切后台回来不触发。"
+        case .everyOpen: return "杀掉重开或从后台回到前台时都会自动继续播放（通话或麦克风占用时跳过）。"
+        }
+    }
+}
+
+private struct AutoPlayModePickerRow: View {
+    @ObservedObject var settings: SettingsManager
+    @AppStorage(HostFeature.resumeOnReturn.key) private var resumeOnReturn = false
+
+    private var selection: Binding<AutoPlayModeOption> {
+        Binding {
+            if !settings.autoPlayOnLaunchEnabled { return .off }
+            return resumeOnReturn ? .everyOpen : .firstLaunch
+        } set: { mode in
+            switch mode {
+            case .off:
+                settings.autoPlayOnLaunchEnabled = false
+                resumeOnReturn = false
+            case .firstLaunch:
+                settings.autoPlayOnLaunchEnabled = true
+                resumeOnReturn = false
+            case .everyOpen:
+                settings.autoPlayOnLaunchEnabled = true
+                resumeOnReturn = true
+            }
+        }
+    }
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 4) {
+            Picker("自动播放", selection: selection) {
+                ForEach(AutoPlayModeOption.allCases) { option in
+                    Text(option.title).tag(option)
+                }
+            }
+            Text(selection.wrappedValue.summary)
+                .font(Theme.Typography.caption)
+                .foregroundStyle(.secondary)
+        }
+    }
+}
+#endif
 
 private struct GeneralSettingsPage: View {
     @EnvironmentObject private var settings: SettingsManager
@@ -286,6 +482,9 @@ private struct GeneralSettingsPage: View {
                 }
             }
             #endif
+            #if os(iOS)
+            AutoPlayModePickerRow(settings: settings)
+            #else
             Toggle(isOn: $settings.autoPlayOnLaunchEnabled) {
                 VStack(alignment: .leading, spacing: Theme.Spacing.tight) {
                     Text("打开应用自动继续播放")
@@ -294,6 +493,7 @@ private struct GeneralSettingsPage: View {
                         .foregroundStyle(.secondary)
                 }
             }
+            #endif
         } header: {
             Text("增强功能")
         }
@@ -1184,12 +1384,41 @@ private struct AudioStudioSettingsPage: View {
 /// 音源优选与存储空间的设置项。
 private struct QualityCacheSettingsPage: View {
     @EnvironmentObject private var settings: SettingsManager
+    @AppStorage("settings.lockScreenLeftActionStyle") private var lockScreenLeftStyle = "likeAndModeMenu"
+    @AppStorage("settings.unifiedPlaybackControlsEnabled") private var unifiedPlaybackControls = true
 
     var body: some View {
         SettingsPageForm {
             PlaybackSourceModeSection()
 
             PlaybackQualitySection()
+
+            PlaybackEnhancementSettingsSection()
+
+            Section {
+                Toggle(isOn: $unifiedPlaybackControls) {
+                    VStack(alignment: .leading, spacing: Theme.Spacing.tight) {
+                        Text("统一播控")
+                        Text("迷你播放器与播放页共用同一套播放模式与播控逻辑；关闭后恢复各自独立的旧行为")
+                            .font(Theme.Typography.caption)
+                            .foregroundStyle(.secondary)
+                    }
+                }
+                #if os(iOS)
+                Picker("锁屏左键样式", selection: $lockScreenLeftStyle) {
+                    Text("红心 + 播放模式").tag("likeAndModeMenu")
+                    Text("仅播放模式").tag("modeCycleOnly")
+                    Text("仅红心").tag("likeOnly")
+                }
+                .onChange(of: lockScreenLeftStyle) { _ in
+                    Task { @MainActor in NowPlayingManager.shared.reassertRemoteCommands() }
+                }
+                #endif
+            } header: {
+                Text("播控与锁屏")
+            } footer: {
+                Text("锁屏左键样式切换后立即重新注册远程命令；若锁屏卡片未刷新，暂停再播放一次即可。")
+            }
 
             Section {
                 Toggle(isOn: $settings.enableAudioCache) {
@@ -1310,7 +1539,7 @@ private struct SyncSettingsPage: View {
     var body: some View {
         SettingsPageForm { SyncSettingsSection() }
             .filePickerHost(fileImporter)
-            .settingsPageTitle("iCloud 同步")
+            .settingsPageTitle("本地同步")
     }
 }
 

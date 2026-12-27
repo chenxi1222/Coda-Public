@@ -243,6 +243,12 @@ actor AudioCache {
 
     /// Tracks with a complete cached copy this player may use, for offline
     /// availability; the same rule as `fallbackEntry`.
+    /// Every complete cached copy of one track (one per retained quality).
+    func cachedEntries(for trackID: Int) throws -> [AudioCacheEntry] {
+        let map = try ensureIndex()
+        return (trackIndex[trackID] ?? []).compactMap { map[$0]?.entry }
+    }
+
     func cachedTrackIDs() throws -> Set<Int> {
         _ = try ensureIndex()
         return Set(trackIndex.compactMap { $0.value.isEmpty ? nil : $0.key })
@@ -764,6 +770,29 @@ actor AudioCache {
             removeIndexKey(key, trackID: metadata.trackID)
             return
         }
+    }
+
+    /// Storage-budget eviction: only already indexed, completed files, older
+    /// than the in-use window, sparing playing/prefetching/writing/leased
+    /// tracks. Building the regular index here would run its orphan recovery
+    /// on unverified files, so an unbuilt index evicts nothing.
+    func trimForBudget(bytes: Int64, sparing trackIDs: Set<Int>, now: Date = Date()) -> Bool {
+        guard bytes > 0, let index else { return false }
+        let protected = trackIDs.union(activeWrites.values.map(\.trackID))
+        let leasedPaths = Set(leases.values.map { $0.standardizedFileURL.path })
+        let cutoff = now.addingTimeInterval(-600)
+        var freed: Int64 = 0
+        for item in index.values.sorted(by: { $0.modifiedAt < $1.modifiedAt }) {
+            guard !Task.isCancelled, freed < bytes else { break }
+            let path = item.entry.fileURL.standardizedFileURL.path
+            guard !protected.contains(item.entry.metadata.trackID),
+                  !leasedPaths.contains(path), item.modifiedAt < cutoff else { continue }
+            do {
+                try removeCompletedFile(at: item.entry.fileURL)
+                freed += item.allocatedBytes
+            } catch { continue }
+        }
+        return freed > 0
     }
 
     private func removePartialFile(at fileURL: URL) throws {

@@ -60,6 +60,11 @@ struct LibraryView: View {
                 openDestination(destination)
             })
         }
+        // Custom-background adjust mode lives on the home page: close the
+        // whole settings sheet so the user lands back on the wallpaper.
+        .onReceive(NotificationCenter.default.publisher(for: .codaDismissSettingsForBackgroundAdjust)) { _ in
+            showSettings = false
+        }
     }
 
     private func refresh(force: Bool) async {

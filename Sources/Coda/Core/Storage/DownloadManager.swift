@@ -890,6 +890,7 @@ final class DownloadManager: ObservableObject {
             await mergeLibraryEntry(trackID: job.track.id)
             guard current(job), let i = index(job.id) else { return }
             fetchMetadata(catalog.jobs[i])
+            if !CodaIdentity.isRunningUnderUnitTests, store === OfflineStore.shared { StorageBudgetController.shared.requestCheck() }
             if workers[job.id]?.attempt == job.attempt { workers[job.id] = nil }
             schedule()
         } catch { await fail(job: job, error: error) }

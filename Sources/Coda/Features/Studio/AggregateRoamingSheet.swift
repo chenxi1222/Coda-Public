@@ -23,7 +23,7 @@ struct AggregateRoamingBannerCard: View {
                         if roaming.isActiveSession && player.hasCurrentTrack {
                             player.showNowPlaying = true
                         } else {
-                            Task { await roaming.startRoaming(in: player) }
+                            player.beginAggregateRoamingFromEntry()
                         }
                     } label: {
                         HStack(spacing: 12) {
@@ -136,7 +136,7 @@ struct AggregateRoamingBannerCard: View {
                                 if roaming.isActiveSession {
                                     await roaming.refreshTail(in: player)
                                 } else {
-                                    await roaming.startRoaming(in: player)
+                                    player.beginAggregateRoamingFromEntry()
                                 }
                             }
                         }
@@ -196,10 +196,8 @@ struct AggregateRoamingConfigSheet: View {
 
                         HStack(spacing: 10) {
                             Button {
-                                Task {
-                                    await roaming.startRoaming(in: player)
-                                    dismiss()
-                                }
+                                player.beginAggregateRoamingFromEntry()
+                                dismiss()
                             } label: {
                                 Label(roaming.isLoading ? "正在精准混合…" : (roaming.isActiveSession ? "重新开始漫游" : "立即开始精准漫游"), systemImage: "play.fill")
                                     .font(.subheadline.weight(.semibold))

@@ -293,7 +293,7 @@ struct IOSMiniPlayerBar: View {
 
             if !presentation.isInline {
                 PlayerTransportButton(icon: "backward.fill", label: "上一首", size: controlIconSize,
-                                      width: controlSize, tint: ink ?? PlayerControlAppearance.barTint, height: controlSize, disabled: player.isFMMode,
+                                      width: controlSize, tint: ink ?? PlayerControlAppearance.barTint, height: controlSize, disabled: !player.canGoPrevious,
                                       action: player.previous)
                     .transition(.identity)
             }
@@ -319,7 +319,16 @@ struct IOSMiniPlayerBar: View {
         MiniPlayerTrackSnapshot(
             id: player.currentTrack?.id ?? 0,
             name: player.currentTrack?.name ?? String(localized: "未在播放"),
-            artistNames: player.currentTrack?.artistNames ?? "Coda",
+            artistNames: {
+                let base = player.currentTrack?.artistNames ?? "Coda"
+                guard !presentation.isInline, player.hasCurrentTrack else { return base }
+                switch player.playbackMode {
+                case .roaming: return "漫游 · \(base)"
+                case .singleLoop: return "单曲循环 · \(base)"
+                case .shuffle: return "随机 · \(base)"
+                default: return base
+                }
+            }(),
             picUrl: player.currentTrack?.album.picUrl
         )
     }

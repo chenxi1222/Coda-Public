@@ -37,6 +37,8 @@ struct StudioQuickHubSheet: View {
         case runLog
         case aggregateRoaming
         case playerActionBar
+        case listenTogether
+        case aiAssistant
 
         var id: String { rawValue }
     }
@@ -101,6 +103,12 @@ struct StudioQuickHubSheet: View {
                         }
                         quickTile("听歌报告", subtitle: "时长统计 / 海报", icon: "chart.bar.fill", tint: .indigo) {
                             activeModal = .stats
+                        }
+                        quickTile("一起听", subtitle: ListenTogetherService.shared.isActive ? "房间中" : "局域网 / 远程同步", icon: "person.2.wave.2.fill", tint: .green) {
+                            activeModal = .listenTogether
+                        }
+                        quickTile("7obuAI助手", subtitle: "功能问答 / 一键直达", icon: "sparkles", tint: .orange) {
+                            activeModal = .aiAssistant
                         }
                         quickTile("播放页功能栏", subtitle: "已选 \(settings.playerActionBarItems.count) 项", icon: "square.grid.2x2", tint: .teal) {
                             activeModal = .playerActionBar
@@ -190,6 +198,10 @@ struct StudioQuickHubSheet: View {
                 NavigationStack {
                     PlayerActionBarSettingsPage(showsDoneButton: true)
                 }
+            case .listenTogether:
+                ListenTogetherSheet()
+            case .aiAssistant:
+                CodaAIAssistantSheet()
             }
         }
     }

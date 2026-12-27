@@ -88,6 +88,8 @@ struct NowPlayingView: View {
     @State private var displayedArtworkTrackID: Int?
     @State private var activeRippleTransition: RippleCoverTransition?
     @State private var ripplePendingCover: RipplePendingCover?
+    @State private var artworkTransitionTask: Task<Void, Never>?
+    @State private var showExternalModePicker = false
     private enum IPadPanel { case lyrics, queue, comments }
     @State private var iPadPanel: IPadPanel = .lyrics
     @State private var iPadComments: SongCommentsStore?
@@ -211,6 +213,13 @@ struct NowPlayingView: View {
             .onChange(of: player.showNowPlaying) { shown in
                 if !shown { qualityMenu.dismiss() }
             }
+            .onChange(of: player.playbackModeSheetPresentationToken) { _ in
+                showExternalModePicker = true
+            }
+            .sheet(isPresented: $showExternalModePicker) {
+                PlaybackModePickerSheet()
+                    .environmentObject(player)
+            }
             .onChange(of: isDrivingModeActive) { active in
                 if active { qualityMenu.dismiss() }
             }
@@ -243,7 +252,7 @@ struct NowPlayingView: View {
         .modifier(MeteredDownloadAlert(enabled: player.showNowPlaying))
         #endif
         #if os(iOS)
-        .task(id: currentArtworkURL) {
+        .task(id: ArtworkLoadKey(trackID: player.currentTrack?.id, url: currentArtworkURL)) {
             await loadArtwork()
         }
         // Pre-warm the Metal ripple pipeline once when enabled so the first song change is zero-hitch.
@@ -260,11 +269,14 @@ struct NowPlayingView: View {
             guard let transition = activeRippleTransition else { return }
             try? await Task.sleep(nanoseconds: UInt64(transition.tuning.revealDuration * 1_000_000_000))
             guard !Task.isCancelled, activeRippleTransition?.id == transition.id else { return }
-            if player.currentTrack?.id == transition.toTrackID {
-                displayedArtworkImage = transition.toImage
-                displayedArtworkSourceKey = transition.sourceKey
-                displayedArtworkTrackID = transition.toTrackID
+            guard player.currentTrack?.id == transition.toTrackID else {
+                activeRippleTransition = nil
+                ripplePendingCover = nil
+                return
             }
+            displayedArtworkImage = transition.toImage
+            displayedArtworkSourceKey = transition.sourceKey
+            displayedArtworkTrackID = transition.toTrackID
             let remaining = transition.tuning.rippleDuration - transition.tuning.revealDuration
             if remaining > 0 {
                 try? await Task.sleep(nanoseconds: UInt64(remaining * 1_000_000_000))
@@ -273,9 +285,30 @@ struct NowPlayingView: View {
             activeRippleTransition = nil
             if let pending = ripplePendingCover {
                 ripplePendingCover = nil
-                guard player.currentTrack?.id == pending.trackID else { return }
-                await adoptRippleArtwork(pending.image, sourceKey: pending.sourceKey, trackID: pending.trackID)
+                guard player.currentTrack?.id == pending.trackID,
+                      let pendingURL = currentArtworkURL else { return }
+                await adoptRippleArtwork(pending.image, for: pendingURL, sourceKey: pending.sourceKey, trackID: pending.trackID)
             }
+        }
+        .onChange(of: player.currentTrack?.id) { newID in
+            artworkTransitionTask?.cancel()
+            artworkTransitionTask = nil
+            if activeRippleTransition?.toTrackID != newID {
+                activeRippleTransition = nil
+                ripplePendingCover = nil
+            }
+        }
+        .onDisappear {
+            artworkTransitionTask?.cancel()
+            artworkTransitionTask = nil
+            if let transition = activeRippleTransition,
+               player.currentTrack?.id == transition.toTrackID {
+                displayedArtworkImage = transition.toImage
+                displayedArtworkSourceKey = transition.sourceKey
+                displayedArtworkTrackID = transition.toTrackID
+            }
+            activeRippleTransition = nil
+            ripplePendingCover = nil
         }
         .task(id: player.currentTrack?.id) {
             await player.loadCurrentLyricsIfNeeded()
@@ -467,11 +500,22 @@ struct NowPlayingView: View {
         motionCover.isReady(for: player.currentTrack) && portraitShowsArtwork && usesPortraitLayout(size: size)
     }
 
+    private struct ArtworkLoadKey: Equatable {
+        let trackID: Int?
+        let url: URL?
+    }
+
     private var currentArtworkURL: URL? {
         player.currentTrack?.album.picUrl?.resizedImageURL(1536)
     }
 
     private func loadArtwork() async {
+        artworkTransitionTask?.cancel()
+        artworkTransitionTask = nil
+        if activeRippleTransition?.toTrackID != player.currentTrack?.id {
+            activeRippleTransition = nil
+            ripplePendingCover = nil
+        }
         loadedArtworkColors = .fallback
         guard let track = player.currentTrack,
               let urlString = track.album.picUrl,
@@ -480,6 +524,8 @@ struct NowPlayingView: View {
             displayedArtworkImage = nil
             displayedArtworkSourceKey = nil
             displayedArtworkTrackID = nil
+            activeRippleTransition = nil
+            ripplePendingCover = nil
             return
         }
         let trackID = track.id
@@ -487,8 +533,23 @@ struct NowPlayingView: View {
         let image = await ImageCache.shared.image(for: url) { preview in
             applyArtwork(preview, for: url, cacheKey: urlString, trackID: trackID, triggerRipple: false)
         }
+        guard !Task.isCancelled, player.currentTrack?.id == trackID, currentArtworkURL == url else { return }
         if let image {
             applyArtwork(image, for: url, cacheKey: urlString, trackID: trackID, triggerRipple: true)
+        } else if let preview = loadedArtwork.image(for: url) {
+            displayedArtworkImage = preview
+            displayedArtworkSourceKey = urlString
+            displayedArtworkTrackID = trackID
+            activeRippleTransition = nil
+            ripplePendingCover = nil
+        } else {
+            // Load failed with no preview: clear the previous cover rather
+            // than leaving it as a residual image for this track.
+            displayedArtworkImage = nil
+            displayedArtworkSourceKey = nil
+            displayedArtworkTrackID = nil
+            activeRippleTransition = nil
+            ripplePendingCover = nil
         }
     }
 
@@ -499,38 +560,48 @@ struct NowPlayingView: View {
         trackID: Int,
         triggerRipple: Bool
     ) {
-        guard !Task.isCancelled, currentArtworkURL == url else { return }
+        guard !Task.isCancelled, player.currentTrack?.id == trackID, currentArtworkURL == url else { return }
         loadedArtwork.finish(image, for: url)
         loadedArtworkColors = ArtworkPalette.extract(from: image, cacheKey: cacheKey)
+        let rippleEnabled = settings.enhancedFeaturesEnabled
+            && settings.coverTransitionStyle != .normal
+            && !settings.lowPowerMode
+            && !reducePlayerMotion
         if !triggerRipple {
             // Only populate the initial placeholder if no cover is on screen
-            // yet; never clobber the outgoing cover before the full image
-            // triggers the ripple transition.
-            if displayedArtworkImage == nil {
+            // yet (or ripples are off); never clobber the outgoing cover
+            // before the full image triggers the ripple transition.
+            if displayedArtworkImage == nil || !rippleEnabled {
                 displayedArtworkImage = image
                 displayedArtworkSourceKey = cacheKey
                 displayedArtworkTrackID = trackID
+                activeRippleTransition = nil
+                ripplePendingCover = nil
             }
             return
         }
-        Task { @MainActor in
-            await adoptRippleArtwork(image, sourceKey: cacheKey, trackID: trackID)
+        artworkTransitionTask?.cancel()
+        artworkTransitionTask = Task { @MainActor in
+            await adoptRippleArtwork(image, for: url, sourceKey: cacheKey, trackID: trackID)
         }
     }
 
-    private func adoptRippleArtwork(_ image: PlatformImage, sourceKey: String?, trackID: Int) async {
+    private func adoptRippleArtwork(_ image: PlatformImage, for url: URL, sourceKey: String?, trackID: Int) async {
         guard settings.enhancedFeaturesEnabled,
               settings.coverTransitionStyle != .normal,
               !settings.lowPowerMode,
               !reducePlayerMotion,
               !ProcessInfo.processInfo.isLowPowerModeEnabled else {
+            guard !Task.isCancelled, player.currentTrack?.id == trackID, currentArtworkURL == url else { return }
             displayedArtworkImage = image
             displayedArtworkSourceKey = sourceKey
             displayedArtworkTrackID = trackID
+            activeRippleTransition = nil
+            ripplePendingCover = nil
             return
         }
         let rendererAvailable = await RippleCoverTransitionRenderer.prepared().isAvailable
-        guard !Task.isCancelled else { return }
+        guard !Task.isCancelled, player.currentTrack?.id == trackID, currentArtworkURL == url else { return }
         guard let current = displayedArtworkImage,
               current !== image,
               displayedArtworkSourceKey != sourceKey || displayedArtworkTrackID != trackID,
@@ -2360,20 +2431,26 @@ struct NowPlayingTrackMoreMenu: View {
             Button { player.fmTrash() } label: {
                 Label("不喜欢，换一首", systemImage: "trash")
             }
-        } else {
-            #if os(macOS)
-            Button { player.cycleQueueOrder() } label: {
-                Label(player.queueOrder.controlHelp, systemImage: player.queueOrder.symbolName)
+        }
+        Menu {
+            ForEach(PlaybackMode.allCases) { mode in
+                Button {
+                    player.setPlaybackMode(mode, triggeredByUser: true)
+                } label: {
+                    if player.playbackMode == mode {
+                        Label("\(mode.displayName) ✓", systemImage: mode.symbolName)
+                    } else {
+                        Label(mode.displayName, systemImage: mode.symbolName)
+                    }
+                }
             }
-            #else
-            Toggle(isOn: Binding(get: { player.shuffleEnabled }, set: { _ in player.toggleShuffle() })) {
-                Label("随机播放", systemImage: "shuffle")
-            }
-            #endif
-            Button { player.cycleRepeatMode() } label: {
-                Label(player.repeatMode == .one ? "单曲循环" : (player.repeatMode == .off ? "循环关闭" : "列表循环"),
-                      systemImage: player.repeatMode == .one ? "repeat.1" : "repeat")
-            }
+        } label: {
+            Label("播放模式（\(player.playbackMode.displayName)）", systemImage: player.playbackMode.symbolName)
+        }
+        Button {
+            player.requestOpenPlaybackModeSheet()
+        } label: {
+            Label("播放模式面板", systemImage: "slider.horizontal.3")
         }
         #if os(iOS)
         Button {
@@ -2381,7 +2458,6 @@ struct NowPlayingTrackMoreMenu: View {
         } label: {
             Label("播放列表", systemImage: "list.bullet")
         }
-        .disabled(player.isFMMode)
         #endif
     }
 

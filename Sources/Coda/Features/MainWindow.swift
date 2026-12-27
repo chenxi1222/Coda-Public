@@ -100,6 +100,7 @@ struct MainWindow: View {
     @ObservedObject private var accountSession = MainWindowAccountSession.shared
     @ObservedObject private var windowSettings = MainWindowSettingsState.shared
     @ObservedObject private var collectionsPage = CollectionsPage.shared
+    @ObservedObject private var customBackground = CustomBackgroundStore.shared
     private var account: AccountStore { AccountStore.shared }
     private var settings: SettingsManager { SettingsManager.shared }
 
@@ -329,12 +330,17 @@ struct MainWindow: View {
         }
         #if os(iOS)
         .backgroundPreferenceValue(AppPageBackgroundKey.self) { color in
-            (color ?? Theme.LikedMusic.background(colorScheme))
+            (customBackground.isActive
+                ? Color.clear
+                : (color ?? Theme.LikedMusic.background(colorScheme)))
                 .ignoresSafeArea(.container)
         }
         #endif
         .coordinateSpace(name: "mainWindow")
         #if os(macOS)
+        .modifier(CrashReportPromptModifier())
+        .modifier(ListenTogetherHostModifier())
+        .onAppear { CrashReportManager.shared.install() }
         .background(MainWindowConfigurator(showsNowPlaying: player.showNowPlaying,
                                            onFullScreenChange: { isFullScreen = $0 }))
         #endif
@@ -458,7 +464,7 @@ struct MainWindow: View {
                     .zIndex(1)
             }
         }
-        .background(Theme.LikedMusic.background(colorScheme))
+        .background(CustomBackgroundPageSurface(fallback: Theme.LikedMusic.background(colorScheme), clearsOnMac: false))
         #endif
     }
 
