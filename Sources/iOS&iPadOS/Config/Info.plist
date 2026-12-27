@@ -95,6 +95,24 @@
                 </array>
             </dict>
         </dict>
+        <dict>
+            <key>UTTypeIdentifier</key>
+            <string>wow.caicai.coda.backup</string>
+            <key>UTTypeDescription</key>
+            <string>Coda Backup</string>
+            <key>UTTypeConformsTo</key>
+            <array>
+                <string>public.json</string>
+                <string>public.data</string>
+            </array>
+            <key>UTTypeTagSpecification</key>
+            <dict>
+                <key>public.filename-extension</key>
+                <array>
+                    <string>codabackup</string>
+                </array>
+            </dict>
+        </dict>
     </array>
     <!-- Expose the app's Documents folder in the Files app (On My iPhone ▸
          Coda) so a downloaded update IPA is findable and can be imported into
@@ -115,17 +133,6 @@
     <string>$(CODA_REPOSITORY)</string>
     <key>CodaDeveloperName</key>
     <string>$(CODA_DEVELOPER_NAME)</string>
-    <!-- 7obuAI助手 built-in endpoint (optional; empty = offline knowledge
-         base + user BYOK key). Set CODA_AI_* build settings locally;
-         never commit a real API key. -->
-    <key>CodaAIEndpointURL</key>
-    <string>$(CODA_AI_ENDPOINT_URL)</string>
-    <key>CodaAIAPIKey</key>
-    <string>$(CODA_AI_API_KEY)</string>
-    <key>CodaAIModel</key>
-    <string>$(CODA_AI_MODEL)</string>
-    <key>CodaAIUnlimited</key>
-    <string>$(CODA_AI_UNLIMITED)</string>
     <!-- CarPlay is deliberately absent from this file. UISupportsCarPlay and the
          CPTemplateApplicationSceneSessionRoleApplication scene declaration are injected
          into a generated copy of this plist by `make configure-carplay` (replacing the

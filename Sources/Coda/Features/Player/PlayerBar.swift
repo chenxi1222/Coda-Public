@@ -28,6 +28,7 @@ struct AdaptiveCapsulePlayerBar: View {
     @EnvironmentObject private var settings: SettingsManager
     @AppStorage("settings.unifiedPlaybackControlsEnabled") private var unifiedPlaybackControls = true
     @State private var showModePicker = false
+    @State private var showQuickPlaylist = false
     @State private var modeBounceTrigger = 0
     #if os(iOS)
     @State private var favoriteSheetTrack: Track?
@@ -102,14 +103,35 @@ struct AdaptiveCapsulePlayerBar: View {
     private func leftTransportCluster(showsOrderAndRepeat: Bool) -> some View {
         HStack(spacing: 2) {
             if showsOrderAndRepeat {
-                AppleMusicPillIconButton(
-                    icon: player.isFMMode ? "trash" : "shuffle",
-                    label: player.isFMMode ? "不喜欢" : "随机播放",
-                    size: 13.5,
-                    active: !player.isFMMode && orderActive,
-                    disabled: !player.hasCurrentTrack
-                ) {
-                    if player.isFMMode { player.fmTrash() } else { cycleOrder() }
+                if unifiedPlaybackControls && !player.isFMMode {
+                    PlayerTapLongPressIconButton(
+                        icon: "music.note.list",
+                        label: "快捷歌单：\(player.activePlaylist?.title ?? "当前队列")",
+                        size: 13.5,
+                        width: 30,
+                        height: 36,
+                        tint: .primary,
+                        active: player.pendingPlaylistSwitch != nil,
+                        showsDot: player.pendingPlaylistSwitch != nil,
+                        onTap: {
+                            player.activePanel = player.activePanel == .queue ? nil : .queue
+                        },
+                        onLongPress: { showQuickPlaylist = true }
+                    )
+                    .popover(isPresented: $showQuickPlaylist) {
+                        QuickPlaylistPickerSheet()
+                            .environmentObject(player)
+                    }
+                } else {
+                    AppleMusicPillIconButton(
+                        icon: player.isFMMode ? "trash" : "shuffle",
+                        label: player.isFMMode ? "不喜欢" : "随机播放",
+                        size: 13.5,
+                        active: !player.isFMMode && orderActive,
+                        disabled: !player.hasCurrentTrack
+                    ) {
+                        if player.isFMMode { player.fmTrash() } else { cycleOrder() }
+                    }
                 }
             }
             PlayerTransportButton(icon: "backward.fill", label: "上一首", size: 17,
@@ -1144,13 +1166,16 @@ struct PlayerTapLongPressIconButton: View {
 }
 
 /// One transport row for iPhone and iPad, in either orientation.
-/// Right button is the unified 5-mode control (tap cycles, long-press opens
-/// the picker) unless `settings.unifiedPlaybackControlsEnabled` is off, in
-/// which case it falls back to the classic 3-state repeat button.
+/// Unified style: left button is the quick-playlist entry (tap opens the
+/// queue, long-press opens the playlist switcher) and the right button is
+/// the merged 5-mode control (tap cycles, long-press opens the picker).
+/// Classic style (`settings.unifiedPlaybackControlsEnabled` off): left
+/// shuffle + right 3-state repeat, as before.
 struct PlayerTransportControls: View {
     @EnvironmentObject private var player: PlayerService
     @AppStorage("settings.unifiedPlaybackControlsEnabled") private var unifiedPlaybackControls = true
     @State private var showModePicker = false
+    @State private var showQuickPlaylist = false
     @State private var modeBounceTrigger = 0
     let width: CGFloat
     var height: CGFloat = 64
@@ -1185,13 +1210,41 @@ struct PlayerTransportControls: View {
 
     var body: some View {
         HStack(spacing: 0) {
-            PlayerTransportButton(
-                icon: player.isFMMode ? "trash" : orderIcon,
-                label: player.isFMMode ? "不喜欢" : "随机播放",
-                size: 17 * glyphScale, width: width / 5, height: height,
-                active: !player.isFMMode && orderActive
-            ) {
-                if player.isFMMode { player.fmTrash() } else { cycleOrder() }
+            if unifiedPlaybackControls && !player.isFMMode {
+                PlayerTapLongPressIconButton(
+                    icon: "music.note.list",
+                    label: "快捷歌单",
+                    accessibilityValue: player.activePlaylist?.title ?? "当前队列",
+                    size: 17 * glyphScale,
+                    width: width / 5,
+                    height: height,
+                    active: player.pendingPlaylistSwitch != nil,
+                    showsDot: player.pendingPlaylistSwitch != nil,
+                    onTap: {
+                        player.activePanel = player.activePanel == .queue ? nil : .queue
+                    },
+                    onLongPress: { showQuickPlaylist = true }
+                )
+                #if os(macOS)
+                .popover(isPresented: $showQuickPlaylist) {
+                    QuickPlaylistPickerSheet()
+                        .environmentObject(player)
+                }
+                #else
+                .sheet(isPresented: $showQuickPlaylist) {
+                    QuickPlaylistPickerSheet()
+                        .environmentObject(player)
+                }
+                #endif
+            } else {
+                PlayerTransportButton(
+                    icon: player.isFMMode ? "trash" : orderIcon,
+                    label: player.isFMMode ? "不喜欢" : "随机播放",
+                    size: 17 * glyphScale, width: width / 5, height: height,
+                    active: !player.isFMMode && orderActive
+                ) {
+                    if player.isFMMode { player.fmTrash() } else { cycleOrder() }
+                }
             }
             PlayerTransportButton(icon: "backward.fill", label: "上一首", size: 28 * glyphScale,
                                   width: width / 5, height: height, disabled: !player.canGoPrevious, action: player.previous)

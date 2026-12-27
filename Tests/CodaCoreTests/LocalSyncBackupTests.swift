@@ -99,4 +99,33 @@ struct LocalSyncBackupTests {
         try Data("{}".utf8).write(to: jsonFile)
         #expect(LocalSyncBackupManager.findBackupFile(in: tmp)?.path == jsonFile.path)
     }
+
+    @Test func supportFilesCollectFromDataRootAndRestoreSafely() throws {
+        let tmp = FileManager.default.temporaryDirectory.appendingPathComponent("coda-support-\(UUID())", isDirectory: true)
+        defer { try? FileManager.default.removeItem(at: tmp) }
+        let logDir = tmp.appendingPathComponent("ListeningLog", isDirectory: true)
+        let cacheDir = tmp.appendingPathComponent("AudioCache", isDirectory: true)
+        try FileManager.default.createDirectory(at: logDir, withIntermediateDirectories: true)
+        try FileManager.default.createDirectory(at: cacheDir, withIntermediateDirectories: true)
+        try Data("log".utf8).write(to: logDir.appendingPathComponent("listening-x.json"))
+        try Data("cache".utf8).write(to: cacheDir.appendingPathComponent("big.bin"))
+        try Data("hist".utf8).write(to: tmp.appendingPathComponent("playback-history.json"))
+
+        let collected = LocalSyncBackupManager.collectFiles(
+            under: tmp, skippingTopLevel: ["AudioCache"], maxFileBytes: 1024)
+        #expect(collected["ListeningLog/listening-x.json"] == Data("log".utf8))
+        #expect(collected["playback-history.json"] == Data("hist".utf8))
+        #expect(collected["AudioCache/big.bin"] == nil)
+
+        let restoreRoot = tmp.appendingPathComponent("restore", isDirectory: true)
+        var payload = collected
+        payload["../escape.json"] = Data("x".utf8)
+        payload["/absolute.json"] = Data("x".utf8)
+        let written = LocalSyncBackupManager.writeFiles(payload, under: restoreRoot)
+        #expect(written == 2)
+        #expect(FileManager.default.fileExists(
+            atPath: restoreRoot.appendingPathComponent("ListeningLog/listening-x.json").path))
+        #expect(!FileManager.default.fileExists(
+            atPath: tmp.appendingPathComponent("escape.json").path))
+    }
 }

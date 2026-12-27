@@ -10,7 +10,6 @@ struct AggregateHomeView: View {
     @EnvironmentObject private var player: PlayerService
     @State private var showRoamingConfig = false
     @ObservedObject private var settings = SettingsManager.shared
-    @ObservedObject private var aiAssistant = CodaAIAssistantService.shared
 
     private var providerKey: String {
         mode.browsingProviders.map { "\($0.rawValue):\(mode.userID(of: $0) ?? "")" }.joined(separator: "|")
@@ -46,12 +45,6 @@ struct AggregateHomeView: View {
                                 .pageSection(kind: "home-aggregate-roaming", estimatedHeight: 72)
                                 .aboveHorizontalScroller()
                         }
-                        CodaAIHomeEntryCard {
-                            aiAssistant.isSheetPresented = true
-                        }
-                        .padding(.horizontal, phoneLayout.contentInset)
-                        .pageSection(kind: "home-ai-assistant", estimatedHeight: 58)
-                        .aboveHorizontalScroller()
                         // One flat list, one view per section: platforms that expand into a
                         // changing number of rows make the lazy stack lose track of its rows.
                         ForEach(AggregateSection.all(in: model.homes, featured: featured)) { section in
@@ -71,9 +64,6 @@ struct AggregateHomeView: View {
         .sheet(isPresented: $showRoamingConfig) {
             AggregateRoamingConfigSheet()
                 .environmentObject(player)
-        }
-        .sheet(isPresented: $aiAssistant.isSheetPresented) {
-            CodaAIAssistantSheet()
         }
         .environment(\.denseTrackRows, true)
         .background(Theme.LikedMusic.background(colorScheme))

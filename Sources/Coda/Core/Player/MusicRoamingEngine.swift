@@ -67,6 +67,14 @@ struct RoamingFeedbackState: Codable, Equatable, Sendable {
         }
     }
 
+    /// Track IDs roaming must not re-serve right away: the recent-play
+    /// window plus tracks skipped early at least twice.
+    var avoidTrackIDs: Set<Int> {
+        var ids = Set(recentPlayedTrackIDs.prefix(30))
+        for (id, count) in skipCountsByTrackID where count >= 2 { ids.insert(id) }
+        return ids
+    }
+
     /// Trims dictionaries to bounded size so disk state stays tiny.
     mutating func compact() {
         if skipCountsByTrackID.count > 400 {
@@ -505,7 +513,8 @@ final class MusicRoamingEngine: ObservableObject {
                 providerRaw: provider.rawValue
             ))
             Task { @MainActor in
-                let excluded: Set<Int> = seed.map { [$0.id] } ?? []
+                var excluded: Set<Int> = seed.map { [$0.id] } ?? []
+                excluded.formUnion(feedbackSnapshot.avoidTrackIDs)
                 let remote = await AggregateRoamingService.shared.fetchSinglePlatformPersonalRoaming(
                     provider: provider,
                     seedTrack: seed,
@@ -602,7 +611,7 @@ final class MusicRoamingEngine: ObservableObject {
         let seed = player.currentTrack
         let queueSnapshot = player.queue
         let feedbackSnapshot = feedback
-        let existingIDs = Set(queueSnapshot.map(\.id)).union(feedbackSnapshot.recentPlayedTrackIDs.prefix(20))
+        let existingIDs = Set(queueSnapshot.map(\.id)).union(feedbackSnapshot.avoidTrackIDs)
 
         Task { @MainActor in
             defer { self.isReplenishing = false }

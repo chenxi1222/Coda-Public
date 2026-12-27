@@ -200,4 +200,20 @@ struct PlaybackModeAndRoamingTests {
         // LockScreenLeftActionStyle options integrity
         #expect(LockScreenLeftActionStyle.allCases == [.likeAndModeMenu, .modeCycleOnly, .likeOnly])
     }
+
+    @Test func roamingAvoidsRecentAndRepeatedlySkippedTracks() throws {
+        let skipped = try makeTrack(41)
+        let onceSkipped = try makeTrack(42)
+        let recent = try makeTrack(43)
+        var feedback = RoamingFeedbackState()
+        feedback.recordTransition(track: skipped, listenedSeconds: 3, duration: 200, userSkipped: true)
+        feedback.recordTransition(track: skipped, listenedSeconds: 2, duration: 200, userSkipped: true)
+        feedback.recordTransition(track: onceSkipped, listenedSeconds: 3, duration: 200, userSkipped: true)
+        feedback.recordTransition(track: recent, listenedSeconds: 200, duration: 200, userSkipped: false)
+        // Recent window covers all three just-played tracks; a twice-skipped
+        // track stays avoided even after it leaves the recent window.
+        #expect(feedback.avoidTrackIDs.isSuperset(of: [skipped.id, recent.id]))
+        feedback.recentPlayedTrackIDs = []
+        #expect(feedback.avoidTrackIDs == [skipped.id])
+    }
 }

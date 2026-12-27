@@ -484,11 +484,11 @@ final class NowPlayingManager {
         // read straight from UserDefaults (`settings.lockScreenLeftActionStyle`:
         // likeAndModeMenu / modeCycleOnly / likeOnly) so the settings UI can
         // own the picker without this manager depending on its lifecycle.
-        switch UserDefaults.standard.string(forKey: "settings.lockScreenLeftActionStyle") {
-        case "modeCycleOnly":
+        switch LockScreenLeftActionStyle.current {
+        case .modeCycleOnly:
             center.likeCommand.isEnabled = false
             center.bookmarkCommand.isEnabled = true
-        case "likeOnly":
+        case .likeOnly:
             center.likeCommand.isEnabled = true
             center.bookmarkCommand.isEnabled = false
         default:

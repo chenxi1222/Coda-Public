@@ -533,6 +533,8 @@ struct PluginDetailView: View {
     @State private var approving = false
     @State private var confirmsUninstall = false
     @State private var confirmsClear = false
+    @State private var usage: (package: Int64, data: Int64)?
+    @State private var stagingBytes: Int64?
 
     var body: some View {
         Group {
@@ -642,6 +644,32 @@ struct PluginDetailView: View {
                 }
 
                 PluginLogSection(pluginID: plugin.id)
+
+                Section {
+                    LabeledContent("插件包占用", value: usage.map { ByteCountFormatter.string(fromByteCount: $0.package, countStyle: .file) } ?? "计算中…")
+                    LabeledContent("插件数据占用", value: usage.map { ByteCountFormatter.string(fromByteCount: $0.data, countStyle: .file) } ?? "计算中…")
+                    LabeledContent("安装缓存（全部插件）", value: stagingBytes.map { ByteCountFormatter.string(fromByteCount: $0, countStyle: .file) } ?? "计算中…")
+                    Button("清理安装缓存") {
+                        manager.clearStagingCache()
+                        stagingBytes = 0
+                        ToastCenter.shared.show("已清理插件安装缓存")
+                    }
+                    .disabled((stagingBytes ?? 0) == 0)
+                } header: {
+                    Text("缓存与占用")
+                } footer: {
+                    Text("安装缓存是解包校验的临时文件，清理不影响已装插件、登录和数据；插件数据在下方单独清除。")
+                        .font(Theme.Typography.caption)
+                        .foregroundStyle(.secondary)
+                }
+                .task(id: plugin.id) {
+                    let id = plugin.id
+                    let result = await Task.detached(priority: .utility) {
+                        (PluginManager.storageUsage(id: id), PluginManager.stagingCacheSize())
+                    }.value
+                    usage = result.0
+                    stagingBytes = result.1
+                }
 
                 Section {
                     Button("清除插件数据") { confirmsClear = true }

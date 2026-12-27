@@ -32,7 +32,6 @@ enum SettingsPage: Hashable {
 /// The settings root: account management in place, everything else one level down.
 struct SettingsView: View {
     @StateObject private var accountsPresentation = MusicAccountsPresentation()
-    @ObservedObject private var aiAssistant = CodaAIAssistantService.shared
     #if os(iOS)
     /// Edit mode for the Form, read by the account cards.
     @State private var editMode: EditMode = .inactive
@@ -75,15 +74,6 @@ struct SettingsView: View {
             }
 
             Section {
-                Button {
-                    aiAssistant.isSheetPresented = true
-                } label: {
-                    Label("7obuAI助手", systemImage: "sparkles")
-                }
-                .pageFormNavigationRow()
-                .sheet(isPresented: $aiAssistant.isSheetPresented) {
-                    CodaAIAssistantSheet()
-                }
                 SettingsPageLink(page: .runLog, title: "运行日志", systemImage: "list.bullet.rectangle")
                 SettingsPageLink(page: .about, title: "关于", systemImage: "info.circle")
             }
@@ -1357,19 +1347,20 @@ private struct QualityCacheSettingsPage: View {
             PlaybackEnhancementSettingsSection()
 
             Section {
-                Toggle(isOn: $unifiedPlaybackControls) {
-                    VStack(alignment: .leading, spacing: Theme.Spacing.tight) {
-                        Text("统一播控")
-                        Text("迷你播放器与播放页共用同一套播放模式与播控逻辑；关闭后恢复各自独立的旧行为")
-                            .font(Theme.Typography.caption)
-                            .foregroundStyle(.secondary)
-                    }
+                Picker("播放模式样式", selection: $unifiedPlaybackControls) {
+                    Text("合并按钮（轻点切换 · 长按选模式）").tag(true)
+                    Text("经典样式（随机 + 循环分开）").tag(false)
                 }
+                Text(unifiedPlaybackControls
+                    ? "右边一个按钮管五种模式：轻点依次切换，长按弹出模式菜单；左边长按快捷切换歌单。"
+                    : "左边随机、右边循环，恢复经典双按钮；五种模式仍可在播放页菜单里选。")
+                    .font(Theme.Typography.caption)
+                    .foregroundStyle(.secondary)
                 #if os(iOS)
                 Picker("锁屏左键样式", selection: $lockScreenLeftStyle) {
-                    Text("红心 + 播放模式").tag("likeAndModeMenu")
-                    Text("仅播放模式").tag("modeCycleOnly")
-                    Text("仅红心").tag("likeOnly")
+                    ForEach(LockScreenLeftActionStyle.allCases) { style in
+                        Text(style.title).tag(style.rawValue)
+                    }
                 }
                 .onChange(of: lockScreenLeftStyle) { _ in
                     Task { @MainActor in NowPlayingManager.shared.reassertRemoteCommands() }

@@ -233,6 +233,8 @@ struct CoverFlowOverlay: View {
     /// Being pushed in over an ordinary page: Core Animation draws the floor too.
     @State private var hidesFloor = false
     @State private var controlsOwner = UUID()
+    @State private var returnToken = 0
+    @State private var returnTask: Task<Void, Never>?
 
     private var displayed: Page { shown ?? page }
 
@@ -284,6 +286,7 @@ struct CoverFlowOverlay: View {
             if isTurning { mount(next) } else { settle(on: next) }
         }
         .onDisappear {
+            returnTask?.cancel()
             CoverFlowControls.shared.detach(controlsOwner)
             // Pushed away by its own picture, which goes with this view; the push's
             // task lets go of the transition once it is over.
@@ -328,7 +331,9 @@ struct CoverFlowOverlay: View {
                     Color.clear
                 } else if !items.isEmpty {
                     CoverFlowView(items: items, initial: initial(of: displayed), bottomInset: bottomInset,
-                                  showsControls: !isTurning, onFocus: focus, onPlay: play, onOpen: open)
+                                  showsControls: !isTurning, onFocus: focus, onPlay: play, onOpen: open,
+                                  returnToID: PlayerService.shared.currentTrack.map { String($0.id) },
+                                  returnToken: returnToken)
                         .allowsHitTesting(!isTurning)
                 } else if !isTurning {
                     emptyState
@@ -746,6 +751,26 @@ struct CoverFlowOverlay: View {
 
     private func focus(_ id: String) {
         if displayed == .albums { collectionsPage.focusedAlbum = id } else { center.focus[displayed] = id }
+        scheduleReturnToCurrentTrack(from: id)
+    }
+
+    /// 「封面流停留 5 秒回到当前歌」: after browsing away from the playing
+    /// cover for 5 idle seconds, glide back to it. Any further browsing
+    /// reschedules; landing on the current cover cancels.
+    private func scheduleReturnToCurrentTrack(from focusedID: String) {
+        returnTask?.cancel()
+        guard HostFeature.returnToTrack.enabled(), let songs,
+              let current = PlayerService.shared.currentTrack,
+              focusedID != String(current.id),
+              songs.tracks.contains(where: { $0.id == current.id }) else { return }
+        let page = displayed
+        returnTask = Task { @MainActor in
+            try? await Task.sleep(for: .seconds(5))
+            guard !Task.isCancelled, displayed == page,
+                  HostFeature.returnToTrack.enabled(),
+                  PlayerService.shared.currentTrack?.id == current.id else { return }
+            returnToken += 1
+        }
     }
 
     // MARK: - Actions

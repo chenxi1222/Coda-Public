@@ -554,6 +554,9 @@ final class PlayerService: ObservableObject {
                !Self.isIOSRouteUsingVoiceMicrophone() {
                 self.ensureAudioSessionActiveForPlayback()
             }
+            // 「车机切歌与歌名保护」关闭时只做普通路由处理，不额外重申
+            // 远程命令/强制刷新元数据，避免与车机自身的控制通道打架。
+            guard SettingsManager.shared.enforceBluetoothCarControl else { return }
             NowPlayingManager.shared.reassertRemoteCommands()
             NowPlayingManager.shared.forceRefresh(player: self)
         }
@@ -1643,6 +1646,15 @@ final class PlayerService: ObservableObject {
         }
         guard !tracks.isEmpty else {
             ToastCenter.shared.show("「\(descriptor.title)」暂无可播放歌曲")
+            return
+        }
+        // Switching "to" the queue that is already playing only relabels it
+        // (and leaves roaming); restarting it would replay the current song.
+        if descriptor.kind == .currentQueue,
+           tracks.map(\.id) == activeQueue.map(\.id), hasCurrentTrack {
+            if playbackMode == .roaming { setPlaybackMode(.listLoop, triggeredByUser: false) }
+            activePlaylist = .currentQueue(count: tracks.count)
+            ToastCenter.shared.show("已在当前队列（\(tracks.count) 首）")
             return
         }
         activePlaylist = ActivePlaylistDescriptor(

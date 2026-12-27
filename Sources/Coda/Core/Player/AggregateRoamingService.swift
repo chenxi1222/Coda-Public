@@ -1166,6 +1166,11 @@ final class AggregateRoamingService: ObservableObject {
         func appendUnique(_ incoming: [Track]) {
             for track in incoming {
                 guard track.provider == provider else { continue }
+                // Avoid repeats: same recording under another ID, the seed
+                // itself, and anything the user disliked / skipped in roaming.
+                if dislikedTrackIDs.contains(track.id) { continue }
+                if let seedTrack, AggregateTrackMatcher.sameRecording(track, seedTrack) { continue }
+                if collected.contains(where: { AggregateTrackMatcher.sameRecording($0, track) }) { continue }
                 if seen.insert(track.id).inserted {
                     collected.append(track)
                     if collected.count >= limit { break }

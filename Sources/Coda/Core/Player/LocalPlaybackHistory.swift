@@ -111,6 +111,15 @@ final class LocalPlaybackHistory: ObservableObject {
 
     func waitForPendingWrites() async { await writing?.value }
 
+    /// Re-reads the history from disk after a backup restore replaced its file.
+    func reloadFromDisk() async {
+        await writing?.value
+        await loading?.value
+        isLoaded = false
+        pending = []
+        await load()
+    }
+
     /// A song keeps only its latest play. IDs never repeat across platforms.
     nonisolated static func inserting(_ record: RecentSongPlayRecord, into records: [RecentSongPlayRecord]) -> [RecentSongPlayRecord] {
         Array(([record] + records.filter { $0.song.id != record.song.id }).prefix(limit))

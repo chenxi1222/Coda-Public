@@ -3,7 +3,13 @@ import UniformTypeIdentifiers
 
 private struct DevicePlaylistDocument: FileDocument {
     static var contentType: UTType { UTType(filenameExtension: "m3u") ?? .data }
-    static var readableContentTypes: [UTType] { [contentType] }
+    static var readableContentTypes: [UTType] {
+        // .m3u8 resolves to a different UTType on some systems; without it
+        // the picker greys out every .m3u8 file.
+        var types = [contentType]
+        if let m3u8 = UTType(filenameExtension: "m3u8"), !types.contains(m3u8) { types.append(m3u8) }
+        return types
+    }
     let data: Data
 
     init(data: Data) { self.data = data }
@@ -22,7 +28,7 @@ struct LocalPlaylistImportButton: View {
     @State private var busy = false
 
     var body: some View {
-        if settings.enhancedFeaturesEnabled && settings.localAudioLibraryEnabled && settings.localPlaylistsEnabled {
+        if HostFeature.playlistFiles.enabled() && settings.enhancedFeaturesEnabled && settings.localAudioLibraryEnabled && settings.localPlaylistsEnabled {
             Button {
                 picking = true
             } label: {
@@ -43,7 +49,7 @@ struct LocalPlaylistImportButton: View {
                                 let data = try LocalPlaylistFiles.readSelection(url, extensions: ["m3u", "m3u8"])
                                 return try LocalPlaylistFiles(items: items).parse(data)
                             }.value
-                            guard settings.localPlaylistsEnabled, settings.localAudioLibraryEnabled,
+                            guard HostFeature.playlistFiles.enabled(), settings.localPlaylistsEnabled, settings.localAudioLibraryEnabled,
                                   settings.enhancedFeaturesEnabled else { return }
                             LocalPlaylistStore.shared.createPlaylist(name: url.deletingPathExtension().lastPathComponent,
                                                                     initialTracks: imported.items.map(\.track))
@@ -67,7 +73,7 @@ struct LocalPlaylistExportMenu: View {
     @State private var summary = ""
 
     var body: some View {
-        if settings.enhancedFeaturesEnabled && settings.localAudioLibraryEnabled && settings.localPlaylistsEnabled {
+        if HostFeature.playlistFiles.enabled() && settings.enhancedFeaturesEnabled && settings.localAudioLibraryEnabled && settings.localPlaylistsEnabled {
             Menu {
                 Button("M3U8 · UTF-8") { prepare("m3u8") }
                 Button("M3U · UTF-8") { prepare("m3u") }
@@ -97,7 +103,7 @@ struct LocalPlaylistExportMenu: View {
                 let exported = try await Task.detached(priority: .userInitiated) {
                     try LocalPlaylistFiles(items: items).export(trackIDs: ids)
                 }.value
-                guard settings.enhancedFeaturesEnabled, settings.localPlaylistsEnabled, settings.localAudioLibraryEnabled else { return }
+                guard HostFeature.playlistFiles.enabled(), settings.enhancedFeaturesEnabled, settings.localPlaylistsEnabled, settings.localAudioLibraryEnabled else { return }
                 let unsafe = CharacterSet.controlCharacters.union(CharacterSet(charactersIn: "/:\\"))
                 let name = playlist.name.components(separatedBy: unsafe).joined(separator: "-")
                     .trimmingCharacters(in: CharacterSet(charactersIn: ". "))
@@ -122,7 +128,7 @@ struct LocalCueImportButton: View {
     }
 
     var body: some View {
-        if settings.enhancedFeaturesEnabled && settings.localAudioLibraryEnabled {
+        if HostFeature.cueImport.enabled() && settings.enhancedFeaturesEnabled && settings.localAudioLibraryEnabled {
             Button {
                 picking = true
             } label: {
@@ -148,7 +154,7 @@ struct LocalCueImportButton: View {
                                 }
                                 return try LocalPlaylistFiles.splitCue(sheet, audio: audio, destinationRoot: destinationRoot)
                             }.value
-                            guard settings.enhancedFeaturesEnabled, settings.localAudioLibraryEnabled else { return }
+                            guard HostFeature.cueImport.enabled(), settings.enhancedFeaturesEnabled, settings.localAudioLibraryEnabled else { return }
                             await LocalAudioLibraryStore.shared.rescan()
                             ToastCenter.shared.show("已拆分为 \(output.count) 首本地音轨，可在本地音乐库查看")
                         } catch { ToastCenter.shared.show(error.localizedDescription) }

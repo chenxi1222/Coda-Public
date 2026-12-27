@@ -828,6 +828,7 @@ public struct IOSMainWindow: View {
     }
 
     @State private var selectedTab: IOSTab = .home
+    @State private var searchFocusRequested = false
     /// The tab the iOS 16–25 tab stack is moved to. Only the push animates; the pages
     /// themselves change at once, so nothing inside them drifts.
     @State private var pagerTab: IOSTab = .home
@@ -1183,14 +1184,14 @@ public struct IOSMainWindow: View {
                     page(.home, width: width) { tabStack(.home) { HomeView() } }
                     page(.explore, width: width) { tabStack(.explore) { ExploreView().id(account.sessionRevision) } }
                     page(.library, width: width) { tabStack(.library) { LibraryView(showLogin: $showLogin) } }
-                    page(.search, width: width) { tabStack(.search) { SearchView(query: "").id(account.sessionRevision) } }
+                    page(.search, width: width) { tabStack(.search) { SearchView(query: "", focusRequested: $searchFocusRequested).id(account.sessionRevision) } }
                 }
             }
             // Changes made under Cover Flow's own row push follow at once.
             .onChange(of: selectedTab) { pagerTab = $0 }
 
             if !isPhoneLandscape {
-                GlassTabBar(items: IOSTab.barItems, selection: tabSelection, onReselect: popToRoot)
+                GlassTabBar(items: IOSTab.barItems, selection: tabSelection, onReselect: reselect)
                     .frame(height: Theme.Layout.FloatingChrome.tabBarHeight)
                     .padding(.horizontal, Theme.Layout.FloatingChrome.horizontalMargin)
                     .padding(.bottom, Theme.Layout.FloatingChrome.bottomMargin)
@@ -1341,6 +1342,17 @@ public struct IOSMainWindow: View {
             selectedTab = .library
             libraryPath = [destination]
         }
+    }
+
+    /// Re-tapping 探索 with the explore-focus switch on jumps to 搜索 and
+    /// focuses its field; every other re-tap pops that tab to its root.
+    private func reselect(_ tab: IOSTab) {
+        if tab == .explore, HostFeature.exploreFocus.enabled() {
+            searchFocusRequested = true
+            if selectedTab != .search { tabSelection.wrappedValue = .search }
+            return
+        }
+        popToRoot(tab)
     }
 
     private func popToRoot(_ tab: IOSTab) {

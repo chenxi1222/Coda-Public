@@ -533,6 +533,16 @@ struct NeteasePodcastDetailView: View {
             .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
+        .contextMenu {
+            if HostFeature.podcastQueue.enabled() {
+                Button {
+                    player.addToPlayNext(episode.makeTrack(radioCoverURL: radio.picURL))
+                    ToastCenter.shared.show("已加入待播，下一首播放")
+                } label: {
+                    Label("加入待播（下一首）", systemImage: "text.line.first.and.arrowtriangle.forward")
+                }
+            }
+        }
     }
 
     private func playEpisodes(startingAt chosen: NeteasePodcastEpisode?) {

@@ -195,6 +195,30 @@ public struct ActivePlaylistDescriptor: Codable, Equatable, Hashable, Sendable {
     }
 }
 
+/// Lock Screen media-card left feedback slot style (Settings → 音质与缓存 →
+/// 播控与锁屏). Raw values are the persisted `settings.lockScreenLeftActionStyle`.
+public enum LockScreenLeftActionStyle: String, CaseIterable, Identifiable, Sendable {
+    case likeAndModeMenu
+    case modeCycleOnly
+    case likeOnly
+
+    public var id: String { rawValue }
+
+    public var title: String {
+        switch self {
+        case .likeAndModeMenu: return "红心 + 播放模式"
+        case .modeCycleOnly: return "仅播放模式"
+        case .likeOnly: return "仅红心"
+        }
+    }
+
+    public static var current: LockScreenLeftActionStyle {
+        LockScreenLeftActionStyle(
+            rawValue: UserDefaults.standard.string(forKey: "settings.lockScreenLeftActionStyle") ?? ""
+        ) ?? .likeAndModeMenu
+    }
+}
+
 /// User choice when switching playlists while a song is already playing.
 public enum PlaylistSwitchTiming: String, CaseIterable, Identifiable, Sendable {
     case immediate

@@ -151,4 +151,61 @@ import Testing
         #expect(reopened.tracks[1]?.name == "song 1")
         await history.waitForPendingWrites()
     }
+
+    @Test func disabledStatsNeverBackfillOnReenable() async throws {
+        let file = file()
+        defer { try? FileManager.default.removeItem(at: file.deletingLastPathComponent()) }
+        let history = LocalPlaybackHistory(file: file)
+        await history.load()
+        let log = ListeningLog(directory: file.deletingLastPathComponent().appendingPathComponent("log"),
+                               device: .init(id: "test", name: "Test", kind: .other))
+        await log.load()
+        var now: TimeInterval = 0
+        var statsOn = false
+        let recorder = LocalHistoryRecorder(
+            history: history, log: log, clock: { now }, isLoggingEnabled: { statsOn })
+        let song = try netease(1)
+
+        // 40s heard while stats are off: nothing recorded, history still kept.
+        recorder.begin(song)
+        var position: TimeInterval = 0
+        for _ in 0...40 { recorder.sample(position: position, advancing: true); now += 1; position += 1 }
+        #expect(log.events.isEmpty)
+        #expect(history.records.map(\.song.id) == [1])
+
+        // Re-enabling mid-track counts only from now — no backfill of the 40s.
+        statsOn = true
+        for _ in 0...20 { recorder.sample(position: position, advancing: true); now += 1; position += 1 }
+        recorder.finish()
+        #expect(log.events.count == 1)
+        #expect(abs(log.events[0].seconds - 20) < 0.01)
+
+        // Turning off mid-track flushes what was authorized, then stops.
+        statsOn = true
+        recorder.begin(song)
+        position = 0
+        for _ in 0...10 { recorder.sample(position: position, advancing: true); now += 1; position += 1 }
+        statsOn = false
+        for _ in 0...30 { recorder.sample(position: position, advancing: true); now += 1; position += 1 }
+        recorder.finish()
+        #expect(log.events.count == 2)
+        #expect(abs(log.events[1].seconds - 10) < 0.01)
+        await log.waitForPendingWrites()
+        await history.waitForPendingWrites()
+    }
+
+    @Test func reportSourceFilterSplitsAllLocalAndCloud() {
+        func event(_ id: Int) -> ListeningEvent {
+            ListeningEvent(id: UUID(), trackID: id, startedAt: .now, seconds: 60, duration: 200)
+        }
+        let own = event(1), otherDevice = event(2), imported = event(3), legacy = event(4)
+        let devices: [UUID: String] = [
+            own.id: "own", otherDevice.id: "iphone-2",
+            imported.id: ListeningLog.importedDevicePrefix + "netease",
+        ]
+        let all = [own, otherDevice, imported, legacy]
+        #expect(ListeningReportView.filterEvents(all, eventDevices: devices, ownDeviceID: "own", filter: .all).count == 4)
+        #expect(Set(ListeningReportView.filterEvents(all, eventDevices: devices, ownDeviceID: "own", filter: .localOnly).map(\.trackID)) == [1, 4])
+        #expect(Set(ListeningReportView.filterEvents(all, eventDevices: devices, ownDeviceID: "own", filter: .cloudOnly).map(\.trackID)) == [2, 3])
+    }
 }

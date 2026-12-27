@@ -112,4 +112,22 @@ import Testing
         #expect(last.plays == 1)
         #expect(ListeningReportPeriod.month.label(offset: 1, now: date(7, 12), calendar: calendar) == "2026年11月")
     }
+
+    @Test func summaryMatchesFullReportTotals() {
+        let a = track(1, artist: "A"), b = track(2, artist: "B", source: .kugou)
+        let tracks = [a.id: a, b.id: b]
+        let events = [
+            event(a, at: date(1, 23), seconds: 200),
+            event(a, at: date(2, 23), seconds: 10),
+            event(b, at: date(3, 8), seconds: 180),
+            event(b, at: date(20, 8, month: 11), seconds: 180),
+        ]
+        let summary = ListeningReport.summary(events: events, tracks: tracks, period: .month, offset: 0,
+                                              now: date(7, 12), calendar: calendar)
+        let report = ListeningReport(events: events, tracks: tracks, period: .month, offset: 0,
+                                     now: date(7, 12), calendar: calendar)
+        #expect(summary.totalSeconds == report.totalSeconds)
+        #expect(summary.plays == report.plays)
+        #expect(summary.songCount == report.songCount)
+    }
 }

@@ -128,11 +128,21 @@ final class LocalSyncBackupManager: ObservableObject {
         "settings.lastPromptedCrashFingerprint",
         "settings.lastCrashPromptDate",
     ]
+    /// Top-level entries under Application Support/<namespace> that are
+    /// caches, downloads or models — everything else (ListeningLog,
+    /// LocalPlaylists, CustomSources, Studio, history JSON…) is backed up.
     private static let excludedSupportComponents: Set<String> = [
         "AudioCache", "ImageCache", "Downloads", "MotionCoverCache",
         "RunLogs", "Plugins", "PluginData", "PluginStaging", "Caches",
+        "StemModels", "Offline", "playlists", "LibraryCache",
+        "KaraokeRecordings", "KaraokeBacking", "LocalAudioLibrary",
         "pending-crash-report.txt", "custom-background.jpg",
     ]
+
+    /// Root of the app's data files. Stores write directly under
+    /// Application Support/<namespace> (ListeningLog/, LocalPlaylists/…),
+    /// NOT under a further "Coda" subfolder.
+    static var supportRoot: URL { CodaPaths.applicationSupport }
     private static let maxSupportFileBytes = 5 * 1024 * 1024
     private static let maxArchiveBytes = 100 * 1024 * 1024
 
@@ -209,9 +219,8 @@ final class LocalSyncBackupManager: ObservableObject {
             skippingTopLevel: [],
             maxFileBytes: Self.maxSupportFileBytes
         )
-        let supportRoot = CodaDirectories.applicationSupport("Coda")
         let supportFiles = Self.collectFiles(
-            under: supportRoot,
+            under: Self.supportRoot,
             skippingTopLevel: Self.excludedSupportComponents,
             maxFileBytes: Self.maxSupportFileBytes
         )
@@ -337,14 +346,18 @@ final class LocalSyncBackupManager: ObservableObject {
         }
         defaults.synchronize()
 
-        // 2. Restore support files & plugin data files.
-        let supportRoot = CodaDirectories.applicationSupport("Coda")
-        let supportCount = Self.writeFiles(archive.supportFiles, under: supportRoot)
+        // 2. Restore support files & plugin data files. Flush pending
+        // writes first so a queued save cannot overwrite restored files.
+        await ListeningLog.shared.waitForPendingWrites()
+        await LocalPlaybackHistory.shared.waitForPendingWrites()
+        let supportCount = Self.writeFiles(archive.supportFiles, under: Self.supportRoot)
         let pluginDataCount = Self.writeFiles(archive.pluginDataFiles, under: PluginDirectories.data)
 
-        // 3. Reload live managers.
+        // 3. Reload live managers so restored data shows without a relaunch.
         SettingsManager.shared.reloadFromDefaults(defaults)
         AudioStudioManager.shared.reloadFromDisk()
+        await ListeningLog.shared.reloadFromDisk()
+        await LocalPlaybackHistory.shared.reloadFromDisk()
 
         // 4. Restore plugin indexes & packages (best-effort so accounts/settings never fail).
         var restoredPlugins = 0
@@ -465,7 +478,7 @@ final class LocalSyncBackupManager: ObservableObject {
         )
     }
 
-    private nonisolated static func collectFiles(
+    nonisolated static func collectFiles(
         under root: URL,
         skippingTopLevel: Set<String>,
         maxFileBytes: Int
@@ -501,7 +514,7 @@ final class LocalSyncBackupManager: ObservableObject {
         return out
     }
 
-    private nonisolated static func writeFiles(_ files: [String: Data], under root: URL) -> Int {
+    nonisolated static func writeFiles(_ files: [String: Data], under root: URL) -> Int {
         let fm = FileManager.default
         var written = 0
         for (relative, data) in files {

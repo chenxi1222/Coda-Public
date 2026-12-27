@@ -147,6 +147,14 @@ public enum RunLog {
         }
     }
 
+    /// Last lines already on disk, read synchronously for crash reports
+    /// (queued-but-unwritten lines are simply not there yet).
+    static func recentTailSync(lines: Int = 40) -> String {
+        guard let data = try? Data(contentsOf: fileURL), !data.isEmpty else { return "" }
+        let text = String(decoding: data.suffix(64 * 1024), as: UTF8.self)
+        return text.split(separator: "\n").suffix(lines).joined(separator: "\n")
+    }
+
     /// Respect the log writer's serialization even during automatic cleanup.
     static func trimForBudget() async -> Bool {
         guard !Task.isCancelled else { return false }

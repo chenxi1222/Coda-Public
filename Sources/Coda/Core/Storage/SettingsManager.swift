@@ -1500,7 +1500,16 @@ final class SettingsManager: ObservableObject {
     /// Keep the long-form audio channel asserted for car Bluetooth steering
     /// controls / head-unit metadata (default ON, as in the enhanced build).
     @Published var enforceBluetoothCarControl: Bool {
-        didSet { UserDefaults.standard.set(enforceBluetoothCarControl, forKey: Keys.enforceBluetoothCarControl) }
+        didSet {
+            UserDefaults.standard.set(enforceBluetoothCarControl, forKey: Keys.enforceBluetoothCarControl)
+            // Turning it on while a car/Bluetooth route is already active
+            // re-asserts remote commands + metadata at once; turning it off
+            // stops the extra re-asserts on future route changes.
+            if enforceBluetoothCarControl, BluetoothAudioMonitor.shared.isRouteBluetoothOrCar {
+                NowPlayingManager.shared.reassertRemoteCommands()
+                NowPlayingManager.shared.forceRefresh(player: PlayerService.shared)
+            }
+        }
     }
 
     /// Push the live lyric line into car Bluetooth AVRCP metadata (default

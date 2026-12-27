@@ -103,6 +103,10 @@ struct CoverFlowView: View {
     let onFocus: (String) -> Void
     let onPlay: (CoverFlowItem) -> Void
     let onOpen: (CoverFlowItem) -> Void
+    /// Programmatic return (e.g. idle back to the playing cover): when the
+    /// token changes, glide to `returnToID` if it is in the row.
+    var returnToID: String? = nil
+    var returnToken: Int = 0
 
     @State private var selection: String?
     @State private var selectedIndex = 0
@@ -157,6 +161,11 @@ struct CoverFlowView: View {
             }
         }
         .onChange(of: items) { _ in place() }
+        .onChange(of: returnToken) { _ in
+            guard dragOrigin == nil, let returnToID,
+                  let index = items.firstIndex(where: { $0.id == returnToID }) else { return }
+            move(to: CGFloat(index))
+        }
         .accessibilityElement(children: .contain)
         .accessibilityAdjustableAction { direction in
             move(to: motion.target.rounded() + (direction == .increment ? 1 : -1))

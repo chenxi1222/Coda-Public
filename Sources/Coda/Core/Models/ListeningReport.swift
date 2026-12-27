@@ -232,6 +232,31 @@ struct ListeningReport {
 }
 
 extension ListeningReport {
+    /// Totals only, without rankings/buckets: the source cards show three
+    /// summaries and used to build three full reports per render.
+    struct Summary: Equatable {
+        var totalSeconds: TimeInterval = 0
+        var plays: Int = 0
+        var songCount: Int = 0
+    }
+
+    static func summary(events: [ListeningEvent], tracks: [Int: Track],
+                        period: ListeningReportPeriod, offset: Int,
+                        now: Date = .now, calendar: Calendar = .current) -> Summary {
+        let interval = period.interval(offset: offset, now: now, calendar: calendar)
+        var result = Summary()
+        var songs = Set<Int>()
+        for event in events {
+            guard tracks[event.trackID] != nil,
+                  interval.map({ $0.contains(event.startedAt) }) ?? true else { continue }
+            result.totalSeconds += event.seconds
+            if event.countsAsPlay { result.plays += 1 }
+            songs.insert(event.trackID)
+        }
+        result.songCount = songs.count
+        return result
+    }
+
     /// A one-line character for when the listening happens.
     var listenerType: (title: String, detail: String)? {
         guard let hour = busiestHour else { return nil }

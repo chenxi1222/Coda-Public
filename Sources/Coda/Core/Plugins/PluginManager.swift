@@ -667,6 +667,22 @@ final class PluginManager: ObservableObject {
         if restarting, running { start(id) }
     }
 
+    /// On-disk footprint for the detail page's cache section.
+    nonisolated static func storageUsage(id: String) -> (package: Int64, data: Int64) {
+        (StemModelManager.directorySize(at: PluginDirectories.package(id)),
+         StemModelManager.directorySize(at: PluginDirectories.data.appendingPathComponent(id, isDirectory: true)))
+    }
+
+    /// Install staging leftovers are pure cache; clearing them never
+    /// touches installed packages, plugin data, or logins.
+    func clearStagingCache() {
+        try? FileManager.default.removeItem(at: PluginDirectories.staging)
+    }
+
+    nonisolated static func stagingCacheSize() -> Int64 {
+        StemModelManager.directorySize(at: PluginDirectories.staging)
+    }
+
     // MARK: - Plugin indexes and updates
 
     func addIndex(_ address: String) async throws {

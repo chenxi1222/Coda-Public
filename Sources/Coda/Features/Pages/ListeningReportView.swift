@@ -252,9 +252,9 @@ struct ListeningReportView: View {
     }
 
     private var sourceDurationCards: some View {
-        let allRep = ListeningReport(events: log.events, tracks: log.tracks, period: period, offset: offset)
-        let localRep = ListeningReport(events: localEvents, tracks: log.tracks, period: period, offset: offset)
-        let cloudRep = ListeningReport(events: cloudEvents, tracks: log.tracks, period: period, offset: offset)
+        let allRep = ListeningReport.summary(events: log.events, tracks: log.tracks, period: period, offset: offset)
+        let localRep = ListeningReport.summary(events: localEvents, tracks: log.tracks, period: period, offset: offset)
+        let cloudRep = ListeningReport.summary(events: cloudEvents, tracks: log.tracks, period: period, offset: offset)
         let columns = [GridItem(.adaptive(minimum: phoneLayout.isEnabled ? 110 : 180), spacing: 10)]
         let cloudSubtitle: String = {
             if cloudRep.totalSeconds > 0 {

@@ -294,6 +294,15 @@ final class ListeningLog: ObservableObject {
 
     func waitForPendingWrites() async { await writing?.value }
 
+    /// Re-reads the log from disk after a backup restore replaced its files.
+    func reloadFromDisk() async {
+        await writing?.value
+        await loading?.value
+        isLoaded = false
+        pending = []
+        await load()
+    }
+
     // MARK: Storage
 
     private func publishIncremental(_ event: ListeningEvent, track: Track) {

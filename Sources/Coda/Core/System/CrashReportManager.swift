@@ -47,8 +47,9 @@ public final class CrashReportManager: ObservableObject {
     private var installed = false
 
     private static var reportFileURL: URL {
-        let support = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0]
-            .appendingPathComponent("Coda", isDirectory: true)
+        // Same namespace root as every other store, so backup exclusion and
+        // cleanup see the same file the handler writes.
+        let support = CodaPaths.applicationSupport
         try? FileManager.default.createDirectory(at: support, withIntermediateDirectories: true)
         return support.appendingPathComponent("pending-crash-report.txt")
     }
@@ -144,8 +145,15 @@ public final class CrashReportManager: ObservableObject {
         let kind = Self.parseField("kind", from: raw) ?? "Crash"
         let parsedVersion = Self.parseField("version", from: raw) ?? currentVersion
         let parsedCommit = Self.parseField("commit", from: raw) ?? currentCommit
-        let timeStr = Self.parseField("time", from: raw) ?? ISO8601DateFormatter().string(from: Date())
-        let detail = raw.trimmingCharacters(in: .whitespacesAndNewlines)
+        let timeStr = Self.parseField("time", from: raw)
+            ?? Self.parseField("timeEpoch", from: raw).flatMap { Double($0) }
+                .map { ISO8601DateFormatter().string(from: Date(timeIntervalSince1970: $0)) }
+            ?? ISO8601DateFormatter().string(from: Date())
+        var detail = raw.trimmingCharacters(in: .whitespacesAndNewlines)
+        let tail = RunLog.recentTailSync()
+        if !tail.isEmpty {
+            detail += "\n\n--- 最近运行日志 ---\n" + tail
+        }
         let fingerprint = Self.makeFingerprint(kind: kind, detail: detail)
 
         let defaults = UserDefaults.standard
@@ -305,6 +313,23 @@ private func codaPOSIXSignalHandler(_ sig: Int32) {
             sigText.withCString { ptr in
                 _ = write(fd, ptr, strlen(ptr))
             }
+            // Epoch seconds, formatted by hand: no allocation-heavy
+            // formatters in a signal handler.
+            let epochPrefix = "timeEpoch="
+            _ = write(fd, epochPrefix, strlen(epochPrefix))
+            var epoch = Int64(time(nil))
+            var digits: [CChar] = []
+            if epoch == 0 { digits = [48] }
+            while epoch > 0 {
+                digits.append(CChar(48 + epoch % 10))
+                epoch /= 10
+            }
+            for digit in digits.reversed() {
+                var byte = digit
+                _ = write(fd, &byte, 1)
+            }
+            let newline = "\n"
+            _ = write(fd, newline, strlen(newline))
             close(fd)
         }
     }
