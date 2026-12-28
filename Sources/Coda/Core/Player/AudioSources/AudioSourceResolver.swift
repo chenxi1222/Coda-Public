@@ -31,16 +31,16 @@ enum AudioSourceResolver {
     /// A platform's own interface.
     static let sourceTimeout: TimeInterval = 10
     /// Imported scripts load, search and call their own servers in turn.
-    static let importedTimeout: TimeInterval = 25
+    /// Capped at 10s so an unresponsive source fails over quickly (Issue #40).
+    static let importedTimeout: TimeInterval = 10
     /// Qishui fetches and decrypts the whole file before it answers.
-    static let qishuiTimeout: TimeInterval = 20
+    static let qishuiTimeout: TimeInterval = 12
 
     /// How many winning streams that cannot be decrypted are set aside, one
     /// after another, before the song gives up.
     static let decryptRetryLimit = 3
 
     private static let log = Logger(subsystem: "wow.caicai.coda", category: "audio-source")
-    /// Every platform's own interface, in the platforms' order.
     /// Every served platform's own stream source; read anew as plugins come and go.
     private static var platformSources: [any AudioSource] { MusicProvider.allCases.compactMap { $0.descriptor.audioSource } }
     /// The platforms that fetch a whole file per request.
@@ -87,7 +87,7 @@ enum AudioSourceResolver {
         guard !excluded.contains(source.id), await source.isAvailable() else {
             return Resolution(source: nil, attemptedSources: [])
         }
-        let query = AudioSourceQuery(track: track)
+        let query = matchQuery(for: track)
         var failures: [Failure] = []
         for _ in 0...decryptRetryLimit {
             let stream: AudioSourceStream
@@ -122,7 +122,7 @@ enum AudioSourceResolver {
         guard let source = (plugins + platformSources).first(where: { $0.id == id }), await source.isAvailable() else {
             return Resolution(source: nil, attemptedSources: [])
         }
-        switch await attempt(source, query: AudioSourceQuery(track: track), quality: quality, timeout: timeout(for: id)) {
+        switch await attempt(source, query: matchQuery(for: track), quality: quality, timeout: timeout(for: id)) {
         case .found(let stream):
             return Resolution(source: ResolvedAudioSource(id: id, stream: stream), attemptedSources: [id])
         case .failed(let reason):
@@ -136,7 +136,7 @@ enum AudioSourceResolver {
         let plugins = await MainActor.run { PluginManager.shared.foreignAudioSources }
         guard let source = (plugins + platformSources).first(where: { $0.id == id }) else { return [] }
         do {
-            return AudioQualityOption.unified(try await source.qualityOptions(AudioSourceQuery(track: track)))
+            return AudioQualityOption.unified(try await source.qualityOptions(matchQuery(for: track)))
         } catch let restriction as PlaybackRestriction {
             throw restriction
         } catch {
@@ -538,5 +538,148 @@ enum QualityRace {
             }
             return (best?.index, answers)
         }
+    }
+}
+
+/// Cross-catalog match hints摘自上游 v1.6.1 `MusicVideoMatchScorer` 的匹配
+/// 辅助（不引入 MV 功能）：繁简统一、双语标题分段、英文歌手别名。
+/// 本地 `RecordingMatcher.normalized` 已做繁简转换，缺的是双语分段与别名：
+/// 「最伟大的作品 / Greatest Works of Art」的 base 含两段拼在一起、
+/// 「Jay Chou」与「周杰伦」互不认。`matchQuery(for:)` 只在这两种情况
+/// 重建查询（标题取含中文的分段并转简体、歌手换中文名），其余原样返回，
+/// 免得动到以 query 为 key 的缓存。重建会丢 track 的 alias/transNames 与
+/// 目录歌手别名——这类歌原本大概率匹配不上，属可接受的取舍。候选侧的
+/// 双语标题仍靠 `RecordingTitle` 的 annotation/alias，完整修复需改
+/// `RecordingTitle`/`RecordingArtistName`（不在本块范围内）。
+enum CrossCatalogMatchHints {
+    /// High-frequency Chinese artist English/stage aliases used by Spotify / Apple Music.
+    private static let artistAliasMap: [String: String] = [
+        "jaychou": "周杰伦",
+        "easonchan": "陈奕迅",
+        "jjlin": "林俊杰",
+        "gem": "邓紫棋",
+        "gemtang": "邓紫棋",
+        "mayday": "五月天",
+        "fayewong": "王菲",
+        "andylau": "刘德华",
+        "jackycheung": "张学友",
+        "lesliecheung": "张国荣",
+        "jokerxue": "薛之谦",
+        "ericchou": "周兴哲",
+        "leehomwang": "王力宏",
+        "wangleehom": "王力宏",
+        "stefaniesun": "孙燕姿",
+        "amei": "张惠妹",
+        "zhanghuimei": "张惠妹",
+        "jolintsai": "蔡依林",
+        "hebetien": "田馥甄",
+        "yogalin": "林宥嘉",
+        "ronghaoli": "李荣浩",
+        "lironghao": "李荣浩",
+        "davidtao": "陶喆",
+        "khalilfong": "方大同",
+        "silencewang": "汪苏泷",
+        "huachenyu": "华晨宇",
+        "zhouzhennan": "周震南",
+        "zhoushen": "周深",
+        "charliezhou": "周深",
+        "tanyachua": "蔡健雅",
+        "fishleong": "梁静茹",
+        "karenmok": "莫文蔚",
+        "aaronkwok": "郭富城",
+        "leonlai": "黎明",
+        "hackenlee": "李克勤",
+        "miriamyeung": "杨千嬅",
+        "joeyyung": "容祖儿",
+        "hins": "张敬轩",
+        "hinscheung": "张敬轩",
+        "terencelam": "林家谦",
+        "crowdlu": "卢广仲",
+        "wubai": "伍佰",
+        "wubaichinablue": "伍佰",
+        "sodagreen": "苏打绿",
+        "oaeen": "苏打绿",
+        "accusefive": "告五人",
+        "sunsetrollercoaster": "落日飞车",
+    ]
+
+    static func toSimplifiedChinese(_ raw: String) -> String {
+        guard !raw.isEmpty else { return raw }
+        return raw.applyingTransform(StringTransform("Traditional-Simplified"), reverse: false) ?? raw
+    }
+
+    /// The mainland-search-friendly name for an artist, when an alias is known.
+    static func searchFriendlyArtist(_ raw: String) -> String {
+        let simplified = toSimplifiedChinese(raw).trimmingCharacters(in: .whitespacesAndNewlines)
+        return artistAliasMap[RecordingMatcher.normalized(simplified)] ?? simplified
+    }
+
+    static func hasKnownAlias(_ raw: String) -> Bool {
+        artistAliasMap[RecordingMatcher.normalized(raw)] != nil
+    }
+
+    /// The title segment a mainland catalog lists, when the title is
+    /// bilingual (「最伟大的作品 / Greatest Works of Art」) or artist-prefixed
+    /// (「周杰伦 - 枫」); nil otherwise. A dash suffix that is not the artist
+    /// (「晴天 - Live」) is a version tag and must not be dropped, and a
+    /// slash inside a name (「AC/DC」) is not a bilingual title.
+    static func bilingualTitleSegment(_ raw: String, artists: [String]) -> String? {
+        let simplified = toSimplifiedChinese(raw)
+        func parts(_ pattern: String) -> [String] {
+            simplified.replacingOccurrences(of: pattern, with: "\u{001F}", options: .regularExpression)
+                .components(separatedBy: "\u{001F}")
+                .map { $0.trimmingCharacters(in: .whitespacesAndNewlines) }
+                .filter { !$0.isEmpty }
+        }
+        func hasCJK(_ text: String) -> Bool {
+            text.unicodeScalars.contains { (0x4E00...0x9FFF).contains($0.value) }
+        }
+        let slashed = parts(#"\s*[/／|｜]\s*"#)
+        if slashed.count > 1, let cjk = slashed.first(where: hasCJK),
+           slashed.contains(where: { !hasCJK($0) }) {
+            return cjk
+        }
+        let dashed = parts(#"\s+[-—–]\s+"#)
+        if dashed.count == 2 {
+            let artistKeys = Set(artists.flatMap {
+                [RecordingMatcher.normalized($0), RecordingMatcher.normalized(searchFriendlyArtist($0))]
+            })
+            if artistKeys.contains(RecordingMatcher.normalized(dashed[0])) { return dashed[1] }
+            if artistKeys.contains(RecordingMatcher.normalized(dashed[1])) { return dashed[0] }
+        }
+        return nil
+    }
+
+    /// Seeds the session artist-alias store so queries built elsewhere
+    /// (playback race, download search) also match the Chinese name.
+    /// Artist id 0 is shared by unrelated credits, so it is never seeded.
+    static func seedArtistAliases(for track: Track) {
+        for artist in track.artists where artist.id != 0 && hasKnownAlias(artist.name) {
+            RecordingArtistAliases.shared.store([searchFriendlyArtist(artist.name)], for: artist.id)
+        }
+    }
+}
+
+extension AudioSourceResolver {
+    /// The query for a track, rebuilt with match hints only when the title
+    /// is bilingual or an artist has a known English alias.
+    static func matchQuery(for track: Track) -> AudioSourceQuery {
+        CrossCatalogMatchHints.seedArtistAliases(for: track)
+        let segment = CrossCatalogMatchHints.bilingualTitleSegment(
+            track.name, artists: track.artists.map(\.name))
+        let aliased = track.artists.contains { CrossCatalogMatchHints.hasKnownAlias($0.name) }
+        guard segment != nil || aliased else { return AudioSourceQuery(track: track) }
+        let original = AudioSourceQuery(track: track)
+        var query = AudioSourceQuery(
+            origin: original.origin,
+            title: segment ?? CrossCatalogMatchHints.toSimplifiedChinese(track.name),
+            artists: track.artists.map { CrossCatalogMatchHints.searchFriendlyArtist($0.name) }.filter { !$0.isEmpty },
+            album: original.album,
+            durationMS: original.durationMS,
+            neteaseID: original.neteaseID
+        )
+        query.platformSongID = original.platformSongID
+        query.reference = original.reference
+        return query
     }
 }

@@ -68,10 +68,18 @@ public final class CrashReportManager: ObservableObject {
         let pathString = Self.reportFileURL.path
         codaCrashFilePathBuffer = strdup(pathString)
 
+        if codaCrashBacktraceBuffer == nil {
+            let cap = Int(codaCrashMaxBacktraceFrames)
+            codaCrashBacktraceBuffer = UnsafeMutablePointer<UnsafeMutableRawPointer?>.allocate(capacity: cap)
+            codaCrashBacktraceBuffer?.initialize(repeating: nil, count: cap)
+        }
+
         let info = Bundle.main.infoDictionary
-        let ver = (info?["CFBundleShortVersionString"] as? String) ?? "unknown"
-        let commit = (info?["CodaGitCommit"] as? String) ?? "unknown"
-        let header = "version=\(ver)\ncommit=\(commit)\n"
+        let ver = (info?["CFBundleShortVersionString"] as? String)?.trimmingCharacters(in: .whitespacesAndNewlines)
+        let resolvedVer = (ver?.isEmpty == false) ? ver! : "unknown"
+        let commit = (info?["CodaGitCommit"] as? String)?.trimmingCharacters(in: .whitespacesAndNewlines)
+        let resolvedCommit = (commit?.isEmpty == false) ? commit! : "unknown"
+        let header = "version=\(resolvedVer)\ncommit=\(resolvedCommit)\n"
         codaCrashHeaderBuffer = strdup(header)
 
         NSSetUncaughtExceptionHandler { exception in
@@ -141,7 +149,8 @@ public final class CrashReportManager: ObservableObject {
 
         let info = Bundle.main.infoDictionary
         let currentVersion = (info?["CFBundleShortVersionString"] as? String) ?? "1.5.1"
-        let currentCommit = (info?["CodaGitCommit"] as? String) ?? "unknown"
+        let rawCommit = (info?["CodaGitCommit"] as? String)?.trimmingCharacters(in: .whitespacesAndNewlines)
+        let currentCommit = (rawCommit?.isEmpty == false) ? rawCommit! : "unknown"
         let kind = Self.parseField("kind", from: raw) ?? "Crash"
         let parsedVersion = Self.parseField("version", from: raw) ?? currentVersion
         let parsedCommit = Self.parseField("commit", from: raw) ?? currentCommit
@@ -289,8 +298,10 @@ public final class CrashReportManager: ObservableObject {
 
 // MARK: - Async-Signal-Safe C Callback
 
+private let codaCrashMaxBacktraceFrames: Int32 = 64
 private nonisolated(unsafe) var codaCrashFilePathBuffer: UnsafeMutablePointer<CChar>?
 private nonisolated(unsafe) var codaCrashHeaderBuffer: UnsafeMutablePointer<CChar>?
+private nonisolated(unsafe) var codaCrashBacktraceBuffer: UnsafeMutablePointer<UnsafeMutableRawPointer?>?
 
 private func codaPOSIXSignalHandler(_ sig: Int32) {
     if let pathPtr = codaCrashFilePathBuffer {
@@ -330,6 +341,14 @@ private func codaPOSIXSignalHandler(_ sig: Int32) {
             }
             let newline = "\n"
             _ = write(fd, newline, strlen(newline))
+            let sep = "---\n"
+            _ = write(fd, sep, strlen(sep))
+            if let frames = codaCrashBacktraceBuffer {
+                let count = backtrace(frames, codaCrashMaxBacktraceFrames)
+                if count > 0 {
+                    backtrace_symbols_fd(frames, count, fd)
+                }
+            }
             close(fd)
         }
     }

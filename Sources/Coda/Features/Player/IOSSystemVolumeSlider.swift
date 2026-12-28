@@ -2,49 +2,259 @@
 import AVFAudio
 import MediaPlayer
 import SwiftUI
+import UIKit
 
-/// Native volume interaction with the player's existing compact artwork.
-struct IOSSystemVolumeSlider: View {
-    var trackHeight: CGFloat = NowPlayingSliderStyle.trackHeight
-    var showsLevelIcon = false
-    @StateObject private var volume = SystemVolume()
 
-    var body: some View {
-        HStack(spacing: Theme.Spacing.control) {
-            SystemVolumeBridge(trackHeight: trackHeight)
-                .frame(maxWidth: .infinity)
-                .layoutPriority(1)
-            if showsLevelIcon {
-                PlayerVolumeIcon(volume: volume.fraction)
-            }
+/// Shared observer tracking `AVAudioSession.outputVolume` reliably across route changes,
+/// interruptions, background→foreground returns, and media-server resets.
+@MainActor
+final class IOSSystemVolumeMonitor: ObservableObject {
+    static let shared = IOSSystemVolumeMonitor()
+
+    @Published private(set) var fraction: Double = Double(AVAudioSession.sharedInstance().outputVolume)
+    private var observation: NSKeyValueObservation?
+    private var notifications: [NSObjectProtocol] = []
+
+    private init() {
+        installKVO()
+        installNotifications()
+    }
+
+    func refresh() {
+        let latest = Double(AVAudioSession.sharedInstance().outputVolume)
+        if abs(latest - fraction) > 0.0005 {
+            fraction = latest
         }
     }
 
-    /// Observation only drives the adjacent icon. MPVolumeView owns the slider's
-    /// value, accessibility adjustments and complete touch sequence.
-    private final class SystemVolume: ObservableObject {
-        @Published private(set) var fraction = Double(AVAudioSession.sharedInstance().outputVolume)
-        private var observation: NSKeyValueObservation?
-
-        init() {
-            observation = AVAudioSession.sharedInstance().observe(\.outputVolume, options: [.initial, .new]) {
-                [weak self] _, _ in
-                DispatchQueue.main.async { [weak self] in
-                    self?.fraction = Double(AVAudioSession.sharedInstance().outputVolume)
+    private func installKVO() {
+        observation?.invalidate()
+        observation = AVAudioSession.sharedInstance().observe(\.outputVolume, options: [.initial, .new]) {
+            [weak self] session, _ in
+            let next = Double(session.outputVolume)
+            DispatchQueue.main.async { [weak self] in
+                guard let self else { return }
+                if abs(next - self.fraction) > 0.0005 {
+                    self.fraction = next
                 }
             }
         }
     }
 
+    private func installNotifications() {
+        let center = NotificationCenter.default
+        let routeObs = center.addObserver(
+            forName: AVAudioSession.routeChangeNotification,
+            object: AVAudioSession.sharedInstance(),
+            queue: .main
+        ) { [weak self] _ in
+            Task { @MainActor [weak self] in
+                self?.refresh()
+                // Car Bluetooth AVRCP often publishes its synced absolute volume a beat after route switch.
+                try? await Task.sleep(for: .milliseconds(250))
+                self?.refresh()
+            }
+        }
+        let interruptObs = center.addObserver(
+            forName: AVAudioSession.interruptionNotification,
+            object: AVAudioSession.sharedInstance(),
+            queue: .main
+        ) { [weak self] _ in
+            Task { @MainActor [weak self] in self?.refresh() }
+        }
+        let resetObs = center.addObserver(
+            forName: AVAudioSession.mediaServicesWereResetNotification,
+            object: AVAudioSession.sharedInstance(),
+            queue: .main
+        ) { [weak self] _ in
+            Task { @MainActor [weak self] in
+                // Media server restart invalidates the old KVO registration; rebuild it.
+                self?.installKVO()
+                self?.refresh()
+            }
+        }
+        let fgObs = center.addObserver(
+            forName: UIApplication.willEnterForegroundNotification,
+            object: nil,
+            queue: .main
+        ) { [weak self] _ in
+            Task { @MainActor [weak self] in self?.refresh() }
+        }
+        let activeObs = center.addObserver(
+            forName: UIApplication.didBecomeActiveNotification,
+            object: nil,
+            queue: .main
+        ) { [weak self] _ in
+            Task { @MainActor [weak self] in self?.refresh() }
+        }
+        notifications = [routeObs, interruptObs, resetObs, fgObs, activeObs]
+    }
+}
+
+/// Native iOS system-volume slider backed by `MPVolumeView`, with the player's
+/// existing compact artwork.
+/// - Stays strictly synchronized with iPhone hardware buttons and car Bluetooth AVRCP absolute volume.
+/// - Honestly detects when an external route forbids software control (fixed CarPlay / USB DAC / HDMI)
+///   and shows a read-only notice instead of faking a writable slider.
+struct IOSSystemVolumeSlider: View {
+    var trackHeight: CGFloat = NowPlayingSliderStyle.trackHeight
+    var showsLevelIcon = false
+    var showsStepButtons = false
+    var showsPercentage = false
+    @ObservedObject private var volume = IOSSystemVolumeMonitor.shared
+    @ObservedObject private var bluetooth = BluetoothAudioMonitor.shared
+    @State private var nudgeDelta: Float = 0
+    @State private var nudgeToken: Int = 0
+    @State private var sliderAvailable = true
+    @State private var sliderWidth: Double = 200
+
+    private var capability: AudioVolumeControlCapability {
+        BluetoothVolumeRoutingPolicy.evaluate(
+            ports: bluetooth.activePortKinds,
+            deviceName: bluetooth.outputDeviceName,
+            sliderIsEnabled: sliderAvailable,
+            sliderIsHidden: false,
+            sliderWidth: sliderWidth
+        )
+    }
+
+    var body: some View {
+        ZStack {
+            // Keep MPVolumeView mounted even when reporting external control so iOS updates it
+            // immediately if the route switches back to a controllable Bluetooth/speaker device.
+            sliderRow
+                .opacity(isExternalControlled ? 0.01 : 1)
+                .allowsHitTesting(!isExternalControlled)
+                .accessibilityHidden(isExternalControlled)
+
+            if case let .externalHardwareControlled(deviceName, reason) = capability {
+                HStack(spacing: 8) {
+                    Image(systemName: bluetooth.isCarAudioConnected ? "car.fill" : "hifispeaker.fill")
+                        .font(.caption.weight(.semibold))
+                        .foregroundStyle(.white.opacity(0.9))
+                    VStack(alignment: .leading, spacing: 1) {
+                        Text("音量由外设控制 · \(deviceName)")
+                            .font(.caption.weight(.semibold))
+                            .foregroundStyle(.white)
+                            .lineLimit(1)
+                        Text(reason)
+                            .font(.system(size: 10))
+                            .foregroundStyle(.white.opacity(0.72))
+                            .lineLimit(1)
+                    }
+                    Spacer(minLength: 0)
+                }
+                .padding(.horizontal, 12)
+                .padding(.vertical, 6)
+                .background(.white.opacity(0.12), in: Capsule())
+                .accessibilityElement(children: .combine)
+                .accessibilityLabel("音量由 \(deviceName) 控制，\(reason)")
+            }
+        }
+        .onAppear {
+            volume.refresh()
+            bluetooth.refreshRoute(notifyIfActivated: false)
+        }
+    }
+
+    private var isExternalControlled: Bool {
+        if case .externalHardwareControlled = capability { return true }
+        return false
+    }
+
+    private var routeBadge: String? {
+        if case let .systemControllable(label) = capability { return label }
+        return nil
+    }
+
+    private var sliderRow: some View {
+        HStack(spacing: Theme.Spacing.control) {
+            if let badge = routeBadge {
+                Text(badge)
+                    .font(.system(size: 10, weight: .semibold))
+                    .foregroundStyle(.white.opacity(0.9))
+                    .padding(.horizontal, 6)
+                    .padding(.vertical, 3)
+                    .background(.white.opacity(0.15), in: Capsule())
+                    .fixedSize()
+            }
+
+            if showsStepButtons {
+                stepButton(systemName: "minus", label: "减小系统音量") { nudge(by: -0.0625) }
+            }
+
+            SystemVolumeBridge(
+                trackHeight: trackHeight,
+                nudgeDelta: nudgeDelta,
+                nudgeToken: nudgeToken,
+                onAvailabilityChange: { enabled, width in
+                    if sliderAvailable != enabled { sliderAvailable = enabled }
+                    if abs(sliderWidth - width) > 2 { sliderWidth = width }
+                }
+            )
+            .frame(maxWidth: .infinity)
+            .layoutPriority(1)
+
+            if showsStepButtons {
+                stepButton(systemName: "plus", label: "增大系统音量") { nudge(by: 0.0625) }
+            }
+
+            if showsLevelIcon {
+                PlayerVolumeIcon(volume: volume.fraction)
+            }
+
+            if showsPercentage {
+                Text("\(Int((volume.fraction * 100).rounded()))%")
+                    .font(.caption.monospacedDigit().weight(.medium))
+                    .foregroundStyle(.white.opacity(0.85))
+                    .frame(minWidth: 34, alignment: .trailing)
+            }
+        }
+    }
+
+    private func stepButton(systemName: String, label: String, action: @escaping () -> Void) -> some View {
+        Button(action: action) {
+            Image(systemName: systemName)
+                .font(.system(size: 12, weight: .bold))
+                .foregroundStyle(.white.opacity(0.88))
+                .frame(width: 26, height: 26)
+                .background(.white.opacity(0.14), in: Circle())
+                .contentShape(Circle())
+        }
+        .buttonStyle(.plain)
+        .accessibilityLabel(label)
+    }
+
+    private func nudge(by delta: Float) {
+        nudgeDelta = delta
+        nudgeToken &+= 1
+    }
+
     private struct SystemVolumeBridge: UIViewRepresentable {
         let trackHeight: CGFloat
+        let nudgeDelta: Float
+        let nudgeToken: Int
+        let onAvailabilityChange: (Bool, Double) -> Void
+
+        final class Coordinator {
+            var lastToken = 0
+        }
+
+        func makeCoordinator() -> Coordinator { Coordinator() }
 
         func makeUIView(context: Context) -> CompactVolumeView {
-            CompactVolumeView(trackHeight: trackHeight)
+            let view = CompactVolumeView(trackHeight: trackHeight)
+            view.onAvailabilityChange = onAvailabilityChange
+            return view
         }
 
         func updateUIView(_ view: CompactVolumeView, context: Context) {
+            view.onAvailabilityChange = onAvailabilityChange
             view.applyStyle(trackHeight: trackHeight)
+            if context.coordinator.lastToken != nudgeToken {
+                context.coordinator.lastToken = nudgeToken
+                view.nudgeVolume(by: nudgeDelta)
+            }
         }
 
         func sizeThatFits(_ proposal: ProposedViewSize, uiView: CompactVolumeView,
@@ -69,6 +279,9 @@ struct IOSSystemVolumeSlider: View {
         private let fillLayer = CALayer()
         private var trackHeight: CGFloat
         private var styledTrackHeight: CGFloat?
+        var onAvailabilityChange: ((Bool, Double) -> Void)?
+        private var lastReportedEnabled: Bool?
+        private var lastReportedWidth: Double = -1
         private weak var trackedSlider: UISlider?
         private var volumeObservation: NSKeyValueObservation?
         private var lastSliderChange = Date.distantPast
@@ -109,6 +322,16 @@ struct IOSSystemVolumeSlider: View {
                 slider.addTarget(self, action: #selector(sliderValueChanged), for: .valueChanged)
                 slider.accessibilityLabel = "音量"
             }
+            // Skip the pre-layout pass (zero bounds) so a not-yet-sized slider
+            // is not misreported as a fixed-volume external route.
+            if bounds.width > 1 {
+                if let slider = volumeSlider {
+                    reportAvailability(enabled: slider.isEnabled && !slider.isHidden,
+                                       width: Double(slider.bounds.width))
+                } else {
+                    reportAvailability(enabled: false, width: 0)
+                }
+            }
             updateRail()
         }
 
@@ -132,6 +355,24 @@ struct IOSSystemVolumeSlider: View {
 
         private var volumeSlider: UISlider? {
             subviews.compactMap { $0 as? UISlider }.first
+        }
+
+        private func reportAvailability(enabled: Bool, width: Double) {
+            guard lastReportedEnabled != enabled || abs(lastReportedWidth - width) > 2 else { return }
+            lastReportedEnabled = enabled
+            lastReportedWidth = width
+            DispatchQueue.main.async { [weak self] in
+                self?.onAvailabilityChange?(enabled, width)
+            }
+        }
+
+        func nudgeVolume(by delta: Float) {
+            guard let slider = volumeSlider, slider.isEnabled, !slider.isHidden else { return }
+            let next = min(max(slider.value + delta, 0), 1)
+            // Use `animated: false` so MPVolumeSlider commits programmatic adjustments immediately to iOS/AVRCP.
+            slider.setValue(next, animated: false)
+            slider.sendActions(for: .valueChanged)
+            IOSSystemVolumeMonitor.shared.refresh()
         }
 
         @objc private func sliderValueChanged() {

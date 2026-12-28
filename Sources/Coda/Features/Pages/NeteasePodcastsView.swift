@@ -5,6 +5,7 @@ import SwiftUI
 /// Compact NetEase personal podcast shelf embedded directly inside the NetEase library area.
 struct NeteasePodcastLibraryShelf: View {
     @ObservedObject private var store = NeteasePodcastStore.shared
+    @ObservedObject private var settings = SettingsManager.shared
     @Environment(\.openDestination) private var openDestination
     var inset: CGFloat = Theme.Layout.contentInset
 
@@ -53,7 +54,8 @@ struct NeteasePodcastLibraryShelf: View {
                 // iOS 16: the shelf below widens its hit area over this row.
                 .aboveHorizontalScroller()
 
-                let items = store.allPersonalRadios.isEmpty ? store.recommendedRadios : store.allPersonalRadios
+                let items = (store.allPersonalRadios.isEmpty ? store.recommendedRadios : store.allPersonalRadios)
+                    .filter { !settings.isLibraryPodcastHidden(id: $0.id) }
                 if store.isLoading && items.isEmpty {
                     ProgressView()
                         .frame(maxWidth: .infinity, minHeight: 110)
@@ -96,6 +98,14 @@ struct NeteasePodcastLibraryShelf: View {
                             NeteasePodcastCoverCard(radio: radio)
                         }
                         .buttonStyle(.interactiveCard)
+                        .contextMenu {
+                            Button {
+                                settings.setLibraryPodcastHidden(true, id: radio.id)
+                                ToastCenter.shared.show("已在音乐库中隐藏「\(radio.name)」")
+                            } label: {
+                                Label("在音乐库中隐藏", systemImage: "eye.slash")
+                            }
+                        }
                     }
                 }
             }

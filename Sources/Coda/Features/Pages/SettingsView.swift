@@ -408,6 +408,23 @@ private struct GeneralSettingsPage: View {
                 toggle("点喜欢同步收藏到所有已登录平台", detail: "默认关闭；开启后每次点击红心会在后台自动尝试同步收藏到其他已登录的音乐平台（未登录平台静默跳过）", isOn: $settings.syncLikeToAllSignedInPlatforms)
             }
             InterfaceSwitchesSection()
+            if !settings.hiddenLibraryPlaylistIDs.isEmpty || !settings.hiddenLibraryPodcastIDs.isEmpty {
+                Section {
+                    let count = settings.hiddenLibraryPlaylistIDs.count + settings.hiddenLibraryPodcastIDs.count
+                    Button {
+                        settings.restoreAllHiddenLibraryItems()
+                        ToastCenter.shared.show("已恢复全部 \(count) 项被隐藏的音乐库歌单与播客")
+                    } label: {
+                        HStack {
+                            Text("恢复被隐藏的音乐库歌单与播客")
+                            Spacer()
+                            Text("\(count) 项")
+                                .font(.caption.monospacedDigit())
+                                .foregroundStyle(.secondary)
+                        }
+                    }
+                }
+            }
             if settings.enhancedFeaturesEnabled {
                 coverTransitionSection
                 enhancedFeatureLinks
@@ -468,16 +485,7 @@ private struct GeneralSettingsPage: View {
     }
 
     private func toggle(_ title: LocalizedStringKey, detail: LocalizedStringKey, isOn: Binding<Bool>) -> some View {
-        Toggle(isOn: isOn) {
-            VStack(alignment: .leading, spacing: Theme.Spacing.tight) {
-                Text(title)
-                Text(detail)
-                    .font(Theme.Typography.caption)
-                    .foregroundStyle(.secondary)
-            }
-        }
-        .accessibilityLabel(title)
-        .accessibilityHint(detail)
+        DetailedToggleRow(title, detail: detail, isOn: isOn)
     }
     #endif
 }
@@ -1089,6 +1097,9 @@ private struct ExperimentalFeaturesSettingsSection: View {
             DetailedToggleRow("歌词页点小封面切回大封面",
                    detail: "在播放页查看歌词时点击左上角小封面直接切回大封面视图；关闭后点小封面跳转专辑详情页",
                    isOn: $settings.lyricsTapMiniCoverReturnsToCover)
+            DetailedToggleRow("大封面页点封面切换至歌词页",
+                   detail: "开启后点击大封面直接进入歌词页（与歌词页点小封面返回对称）；关闭后点大封面保持收起播放页",
+                   isOn: $settings.tapArtworkToToggleLyrics)
             DetailedToggleRow("iPhone 歌单列表精简副标题",
                    detail: "竖屏窄屏下歌曲副标题仅显示歌手名；关闭后同时显示「歌手 - 专辑」",
                    isOn: $settings.compactIPhoneTrackSubtitle)

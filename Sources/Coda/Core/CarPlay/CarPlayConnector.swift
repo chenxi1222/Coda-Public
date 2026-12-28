@@ -86,18 +86,12 @@ public final class CarPlayConnector: NSObject {
             }
             .store(in: &cancellables)
 
-        // Shuffle / repeat changes → rebuild those two buttons so their icons reflect the new mode.
-        // They can be toggled from the phone, the App UI or CarPlay itself, so CarPlay can't assume
-        // it is the only mutator and has to follow the published state.
-        PlayerService.shared.$shuffleEnabled
-            .dropFirst()
-            .removeDuplicates()
-            .sink { [weak self] _ in
-                self?.refreshNowPlayingButtons()
-            }
-            .store(in: &cancellables)
-
-        PlayerService.shared.$repeatMode
+        // Playback-mode changes → rebuild the mode button so its icon reflects the
+        // new mode. It can be cycled from the phone, the App UI or CarPlay itself,
+        // so CarPlay can't assume it is the only mutator and follows published state.
+        // (Shuffle/repeat are projections of playbackMode, so observing the mode
+        // alone covers every transition.)
+        PlayerService.shared.$playbackMode
             .dropFirst()
             .removeDuplicates()
             .sink { [weak self] _ in
@@ -248,8 +242,8 @@ public final class CarPlayConnector: NSObject {
     /// album-artist controls, then installs the button row on CPNowPlayingTemplate.
     /// - like (CPNowPlayingAddToLibraryButton): always shown, mirrors the App's global LikeButton.
     /// - dislike (CPNowPlayingImageButton): only shown while in FM mode, mirroring the trash button in the App's FMView.
-    /// - shuffle / repeat: only shown outside FM mode, where the queue is fixed and reorderable.
-    ///   FM has no queue to shuffle or loop, so showing them there would be dead controls.
+    /// - playback mode: single tap cycles the 5 modes directly (顺序/列表循环/单曲循环/
+    ///   随机/漫游), matching the driving page and lock screen; no picker list while driving.
     private func configureNowPlayingButtons() {
         let nowPlaying = CPNowPlayingTemplate.shared
 
@@ -290,13 +284,10 @@ public final class CarPlayConnector: NSObject {
         dislikeButton.isEnabled = isFMMode
 
         var buttons: [CPNowPlayingButton] = [likeButton]
+        buttons.append(makePlaybackModeButton(mode: player.playbackMode))
         if isFMMode {
             buttons.append(dislikeButton)
-        } else {
-            buttons.append(makeShuffleButton(enabled: player.shuffleEnabled))
-            buttons.append(makeRepeatButton(mode: player.repeatMode))
-        }
-        if SettingsManager.shared.enhancedFeaturesEnabled && SettingsManager.shared.carPlayNowPlayingLyricsEnabled {
+        } else if SettingsManager.shared.enhancedFeaturesEnabled && SettingsManager.shared.carPlayNowPlayingLyricsEnabled {
             buttons.append(makeLyricsButton())
         }
 
@@ -353,22 +344,14 @@ public final class CarPlayConnector: NSObject {
         return [CPListSection(items: items, header: "\(track.name) · \(track.artistNames)", sectionIndexTitle: nil)]
     }
 
-    /// A tinted `shuffle` glyph — red when shuffle is on, muted when off.
-    /// The tint has to be baked into the image (`.alwaysOriginal`) because
-    /// CPNowPlayingImageButton exposes no selected/tint state of its own.
-    private func makeShuffleButton(enabled: Bool) -> CPNowPlayingImageButton {
-        let image = nowPlayingGlyph("shuffle", active: enabled)
+    /// Single-tap direct cycle through the 5 playback modes; the tint is baked
+    /// into the image (`.alwaysOriginal`) because CPNowPlayingImageButton
+    /// exposes no selected/tint state of its own.
+    private func makePlaybackModeButton(mode: PlaybackMode) -> CPNowPlayingImageButton {
+        let image = nowPlayingGlyph(mode.symbolName, active: mode.isHighlighted)
         return CPNowPlayingImageButton(image: image) { _ in
-            PlayerService.shared.toggleShuffle()
-        }
-    }
-
-    /// A tinted `repeat` / `repeat.1` glyph tracking the three-state repeat mode.
-    private func makeRepeatButton(mode: RepeatMode) -> CPNowPlayingImageButton {
-        let symbol = mode == .one ? "repeat.1" : "repeat"
-        let image = nowPlayingGlyph(symbol, active: mode != .off)
-        return CPNowPlayingImageButton(image: image) { _ in
-            PlayerService.shared.cycleRepeatMode()
+            // Single-tap direct cycle avoids distracting modal picker lists while driving.
+            PlayerService.shared.cyclePlaybackModeForExternalControl()
         }
     }
 

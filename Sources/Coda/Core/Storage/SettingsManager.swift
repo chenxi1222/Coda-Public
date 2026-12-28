@@ -457,7 +457,6 @@ final class SettingsManager: ObservableObject {
         static let showRomaji = "settings.showLyricsRomaji"  // migrated to `annotation`
         static let annotation = "settings.lyricsAnnotation"
         static let verbatimLyrics = "settings.verbatimLyrics"
-        static let volume = "settings.volume"
         static let fmMode = "settings.fmMode"
         /// Removed settings from older builds, deleted at launch.
         static let legacySourceKeys = ["settings.enableUnblock", "settings.enabledUnblockSources"]
@@ -539,6 +538,10 @@ final class SettingsManager: ObservableObject {
         static let lyricsAutoFullscreenSeconds = "settings.lyricsAutoFullscreenSeconds"
         static let dynamicIslandPullDownEnabled = "settings.dynamicIslandPullDownEnabled"
         static let listeningStatsEnabled = "settings.listeningStatsEnabled"
+        static let volumeSyncMigratedV164 = "settings.volumeSyncMigratedV164"
+        static let tapArtworkToToggleLyrics = "settings.tapArtworkToToggleLyrics"
+        static let hiddenLibraryPlaylistIDs = "settings.hiddenLibraryPlaylistIDs"
+        static let hiddenLibraryPodcastIDs = "settings.hiddenLibraryPodcastIDs"
         static let reportPosterAuthorName = "settings.reportPosterAuthorName"
         // MARK: 歌单/曲库/首页（mihua17 v1.5.1）
         static let compactFeaturedCards = "settings.compactFeaturedCards"
@@ -1652,6 +1655,58 @@ final class SettingsManager: ObservableObject {
         }
     }
 
+    /// Tapping the large artwork on the player toggles to the lyrics page (default OFF).
+    @Published var tapArtworkToToggleLyrics: Bool {
+        didSet {
+            RunLog.setting("点击大封面切换歌词页", oldValue, tapArtworkToToggleLyrics)
+            UserDefaults.standard.set(tapArtworkToToggleLyrics, forKey: Keys.tapArtworkToToggleLyrics)
+        }
+    }
+
+    /// Library playlists hidden via long-press, keyed as "provider:id".
+    @Published var hiddenLibraryPlaylistIDs: Set<String> {
+        didSet {
+            UserDefaults.standard.set(Array(hiddenLibraryPlaylistIDs).sorted(), forKey: Keys.hiddenLibraryPlaylistIDs)
+        }
+    }
+
+    /// NetEase podcasts hidden via long-press in the library.
+    @Published var hiddenLibraryPodcastIDs: Set<Int> {
+        didSet {
+            UserDefaults.standard.set(Array(hiddenLibraryPodcastIDs).sorted(), forKey: Keys.hiddenLibraryPodcastIDs)
+        }
+    }
+
+    func isLibraryPlaylistHidden(provider: MusicProvider, id: Int) -> Bool {
+        hiddenLibraryPlaylistIDs.contains("\(provider.rawValue):\(id)")
+    }
+
+    func setLibraryPlaylistHidden(_ hidden: Bool, provider: MusicProvider, id: Int) {
+        let key = "\(provider.rawValue):\(id)"
+        if hidden {
+            hiddenLibraryPlaylistIDs.insert(key)
+        } else {
+            hiddenLibraryPlaylistIDs.remove(key)
+        }
+    }
+
+    func isLibraryPodcastHidden(id: Int) -> Bool {
+        hiddenLibraryPodcastIDs.contains(id)
+    }
+
+    func setLibraryPodcastHidden(_ hidden: Bool, id: Int) {
+        if hidden {
+            hiddenLibraryPodcastIDs.insert(id)
+        } else {
+            hiddenLibraryPodcastIDs.remove(id)
+        }
+    }
+
+    func restoreAllHiddenLibraryItems() {
+        hiddenLibraryPlaylistIDs.removeAll()
+        hiddenLibraryPodcastIDs.removeAll()
+    }
+
     /// Editable signature on the listening-report share poster.
     @Published var reportPosterAuthorName: String {
         didSet {
@@ -1703,6 +1758,9 @@ final class SettingsManager: ObservableObject {
         if let v = defaults.object(forKey: Keys.aggregateRoamingEnabled) as? Bool { aggregateRoamingEnabled = v }
         if let v = defaults.object(forKey: Keys.lowPowerMode) as? Bool { lowPowerMode = v }
         if let v = defaults.object(forKey: Keys.desktopLyrics) as? Bool { showDesktopLyrics = v }
+        if let v = defaults.object(forKey: Keys.tapArtworkToToggleLyrics) as? Bool { tapArtworkToToggleLyrics = v }
+        hiddenLibraryPlaylistIDs = Set(defaults.stringArray(forKey: Keys.hiddenLibraryPlaylistIDs) ?? [])
+        hiddenLibraryPodcastIDs = Set((defaults.array(forKey: Keys.hiddenLibraryPodcastIDs) as? [Int]) ?? [])
         objectWillChange.send()
     }
 
@@ -1913,6 +1971,18 @@ final class SettingsManager: ObservableObject {
         dynamicIslandPullDownEnabled = defaults.object(forKey: Keys.dynamicIslandPullDownEnabled) as? Bool ?? false
         #endif
         listeningStatsEnabled = defaults.object(forKey: Keys.listeningStatsEnabled) as? Bool ?? true
+        // v1.6.4 volume-sync migration: iOS playback now follows the real system
+        // media volume with unity (1.0) software gain, so drop the legacy persisted
+        // in-app gain (default 0.8) that used to stack underneath hardware volume.
+        if !defaults.bool(forKey: Keys.volumeSyncMigratedV164) {
+            defaults.set(true, forKey: Keys.volumeSyncMigratedV164)
+            #if os(iOS) && !targetEnvironment(simulator)
+            defaults.removeObject(forKey: "player.volume")
+            #endif
+        }
+        tapArtworkToToggleLyrics = defaults.object(forKey: Keys.tapArtworkToToggleLyrics) as? Bool ?? false
+        hiddenLibraryPlaylistIDs = Set(defaults.stringArray(forKey: Keys.hiddenLibraryPlaylistIDs) ?? [])
+        hiddenLibraryPodcastIDs = Set((defaults.array(forKey: Keys.hiddenLibraryPodcastIDs) as? [Int]) ?? [])
         let storedReportAuthor = defaults.string(forKey: Keys.reportPosterAuthorName)?
             .trimmingCharacters(in: .whitespacesAndNewlines)
         reportPosterAuthorName = (storedReportAuthor?.isEmpty == false) ? storedReportAuthor! : "7obu"

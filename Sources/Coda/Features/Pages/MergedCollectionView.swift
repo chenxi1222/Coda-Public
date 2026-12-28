@@ -606,7 +606,7 @@ struct MergedCollectionSettingsSections: View {
                 VStack(alignment: .leading, spacing: 4) {
                     Text("• 轻点 🔥 火苗：一键直达当前歌曲高潮段落")
                     Text("• 手机长按 / 电脑右键 🔥 火苗：直接弹出快捷列表，可一键开关「高潮速听连播」、切换「本首听完整版」，或快速切换 15 秒 / 30 秒 / 45 秒 / 1 分钟 / 90 秒连播时长")
-                    Text("• 适用页面：普通听歌页、Folia 动态歌词底栏、车载驾驶模式及推荐页顶部「高潮速听」胶囊均支持")
+                    Text("• 适用页面：普通听歌页、车载驾驶模式及推荐页顶部「高潮速听」胶囊均支持")
                 }
                 .font(Theme.Typography.caption)
                 .foregroundStyle(.secondary)

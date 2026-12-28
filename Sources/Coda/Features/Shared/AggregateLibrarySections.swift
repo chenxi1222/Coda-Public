@@ -447,7 +447,11 @@ struct AggregateLibrarySections: View {
     // MARK: - Playlists
 
     private var playlistSection: some View {
+        // Hidden playlists (long-press > 在音乐库中隐藏) drop out of every
+        // layout here; restore lives in Settings. Filtering at this level
+        // also keeps the header count and reorder sheet consistent.
         let entries = LibraryPlaylistOrder.apply(LibraryPlaylistOrder.decode(storedOrder), to: defaultEntries)
+            .filter { !settings.isLibraryPlaylistHidden(provider: $0.provider, id: $0.playlist.id) }
         return VStack(alignment: .leading, spacing: sectionSpacing) {
             controls(count: entries.count)
                 .padding(.horizontal, inset)
@@ -697,6 +701,10 @@ struct AggregateLibrarySections: View {
                 renaming = entry
             } label: { Label("重命名", systemImage: "pencil") }
         }
+        Button {
+            settings.setLibraryPlaylistHidden(true, provider: entry.provider, id: entry.playlist.id)
+            ToastCenter.shared.show("已在音乐库中隐藏「\(entry.playlist.name)」")
+        } label: { Label("在音乐库中隐藏", systemImage: "eye.slash") }
         if canDelete(entry) {
             Button(role: .destructive) { removing = entry } label: {
                 Label("删除歌单", systemImage: "trash")

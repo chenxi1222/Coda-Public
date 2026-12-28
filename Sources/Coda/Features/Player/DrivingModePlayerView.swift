@@ -82,6 +82,7 @@ struct DrivingModePlayerView: View {
                 scrubberOnlyCard
                 transportRow
                 quickActionsRow
+                drivingVolumeCard
                 centeredEffectsModule
                 centeredTuningModule
             }
@@ -1040,9 +1041,64 @@ struct DrivingModePlayerView: View {
                 label: player.playbackMode.shortTitle,
                 tint: player.playbackMode.isHighlighted ? Theme.accent : .white.opacity(0.78)
             ) {
+                #if os(iOS)
+                UIImpactFeedbackGenerator(style: .light).impactOccurred()
+                #endif
                 player.cyclePlaybackModeForExternalControl()
             }
+            .contextMenu {
+                ForEach(PlaybackMode.allCases) { mode in
+                    Button {
+                        player.setPlaybackMode(mode, triggeredByUser: true)
+                    } label: {
+                        if player.playbackMode == mode {
+                            Label(mode.displayName, systemImage: "checkmark")
+                        } else {
+                            Label(mode.displayName, systemImage: mode.symbolName)
+                        }
+                    }
+                }
+            }
+            .accessibilityLabel("播放模式：\(player.playbackMode.displayName)，轻点直接切换，长按选择特定模式")
         }
+    }
+
+    /// Independent volume card: on iOS this is the real system media volume
+    /// (hardware keys / car Bluetooth AVRCP stay in sync, fixed-volume routes
+    /// show the external-control notice); elsewhere it drives in-app gain.
+    @ViewBuilder
+    private var drivingVolumeCard: some View {
+        Group {
+            #if os(iOS) && !targetEnvironment(simulator)
+            IOSSystemVolumeSlider(
+                trackHeight: 7,
+                showsLevelIcon: false,
+                showsStepButtons: true,
+                showsPercentage: true
+            )
+            #else
+            HStack(spacing: 10) {
+                Image(systemName: player.volume <= 0.001 ? "speaker.slash.fill" : "speaker.wave.1.fill")
+                    .font(.system(size: 13, weight: .semibold))
+                    .foregroundStyle(.white.opacity(0.88))
+                PlayerSlider(
+                    fraction: Double(player.volume),
+                    trackHeight: 7,
+                    onChanged: { player.volume = Float(min(max($0, 0), 1)) },
+                    onEnded: { player.volume = Float(min(max($0, 0), 1)) }
+                )
+                .frame(maxWidth: .infinity)
+                Text("\(Int((player.volume * 100).rounded()))%")
+                    .font(.caption.monospacedDigit().weight(.medium))
+                    .foregroundStyle(.white.opacity(0.85))
+                    .frame(minWidth: 34, alignment: .trailing)
+            }
+            #endif
+        }
+        .frame(minHeight: 40)
+        .padding(.horizontal, 14)
+        .padding(.vertical, 8)
+        .background(.white.opacity(0.08), in: RoundedRectangle(cornerRadius: 16, style: .continuous))
     }
 
     private func drivingQuickButton(icon: String, label: String, tint: Color, action: @escaping () -> Void) -> some View {

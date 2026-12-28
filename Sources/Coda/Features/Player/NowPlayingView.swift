@@ -887,6 +887,38 @@ struct NowPlayingView: View {
                 .animation(reducePlayerMotion ? nil : PortraitPageMotion.smooth(
                     duration: showsArtwork ? 0.22 : 0.24).delay(showsArtwork ? 0.07 : 0), value: showsArtwork)
 
+            // Persistent subtle restore pill when portrait lyrics controls are
+            // collapsed, so users never have to hunt for a tiny gap between
+            // lyric lines. (Upstream v1.7.0; MV tap layer not ported.)
+            if !showsArtwork && portraitControlsCollapsed && usesPortraitLyricsInterface {
+                VStack {
+                    Spacer(minLength: 0)
+                    Button {
+                        withAnimation(portraitInterfaceAnimation(duration: 0.24)) {
+                            portraitControlsCollapsed = false
+                        }
+                        registerPortraitControlsActivity()
+                    } label: {
+                        HStack(spacing: 5) {
+                            Image(systemName: "chevron.up")
+                                .font(.system(size: 11, weight: .bold))
+                            Text("显示控制栏")
+                                .font(.caption2.weight(.semibold))
+                        }
+                        .foregroundStyle(.white.opacity(0.92))
+                        .padding(.horizontal, 14)
+                        .padding(.vertical, 8)
+                        .background(.ultraThinMaterial, in: Capsule())
+                        .overlay(Capsule().stroke(.white.opacity(0.2), lineWidth: 0.7))
+                        .contentShape(Capsule())
+                    }
+                    .buttonStyle(.plain)
+                    .padding(.bottom, 10)
+                    .accessibilityLabel("显示播放控制栏")
+                    .accessibilityIdentifier("restorePortraitLyricsControls")
+                }
+            }
+
             // One controls tree remains in place for both content presentations.
             Group {
                 if showsFullControls {
@@ -1051,8 +1083,10 @@ struct NowPlayingView: View {
         // Anti-mistap: tapping the large cover collapses the player instead of
         // jumping to the album page; the small header cover keeps the album link,
         // unless the mini-cover preference sends it back to the large cover.
+        // With tapArtworkToToggleLyrics on, the large cover instead switches
+        // straight to the lyrics page (mirror of the mini-cover preference).
         if !expanded && settings.enhancedFeaturesEnabled && settings.lyricsTapMiniCoverReturnsToCover {
-            Button {
+            artworkTapTarget(size: size, label: "切换回大封面视图", identifier: "portraitSmallArtwork") {
                 var transaction = Transaction(animation: nil)
                 transaction.disablesAnimations = true
                 withTransaction(transaction) {
@@ -1061,36 +1095,48 @@ struct NowPlayingView: View {
                 playlistTrack = nil
                 iPadPanel = .lyrics
                 showsSingleColumnLyrics = false
-            } label: {
-                Color.clear
-                    .frame(width: size, height: size)
-                    .contentShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
             }
-            .buttonStyle(.plain)
-            .noFocusRing()
-            .accessibilityLabel("切换回大封面视图")
-            .accessibilityIdentifier("portraitSmallArtwork")
+        } else if expanded && settings.enhancedFeaturesEnabled && settings.tapArtworkToToggleLyrics {
+            artworkTapTarget(size: size, label: "切换至歌词视图", identifier: "portraitLargeArtwork") {
+                var transaction = Transaction(animation: nil)
+                transaction.disablesAnimations = true
+                withTransaction(transaction) {
+                    portraitControlsCollapsed = false
+                }
+                playlistTrack = nil
+                iPadPanel = .lyrics
+                showsSingleColumnLyrics = true
+            }
         } else if expanded || (player.currentTrack?.album.id ?? 0) != 0 {
-            Button {
+            artworkTapTarget(
+                size: size,
+                label: expanded ? "收起播放页" : "打开专辑：\(player.currentTrack?.album.name ?? "")",
+                identifier: expanded ? "portraitLargeArtwork" : "portraitSmallArtwork"
+            ) {
                 if expanded {
                     close()
                 } else if let album = player.currentTrack?.album, album.id != 0 {
                     openTrackDestination(.album(album.id))
                 }
-            } label: {
-                Color.clear
-                    .frame(width: size, height: size)
-                    .contentShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
             }
-            .buttonStyle(.plain)
-            .noFocusRing()
-            .accessibilityLabel(expanded ? "收起播放页" : "打开专辑：\(player.currentTrack?.album.name ?? "")")
-            .accessibilityIdentifier(expanded ? "portraitLargeArtwork" : "portraitSmallArtwork")
         } else {
             Color.clear.frame(width: size, height: size)
                 .allowsHitTesting(false)
                 .accessibilityHidden(true)
         }
+    }
+
+    private func artworkTapTarget(size: CGFloat, label: LocalizedStringKey,
+                                  identifier: String, action: @escaping () -> Void) -> some View {
+        Button(action: action) {
+            Color.clear
+                .frame(width: size, height: size)
+                .contentShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
+        }
+        .buttonStyle(.plain)
+        .noFocusRing()
+        .accessibilityLabel(label)
+        .accessibilityIdentifier(identifier)
     }
 
     private var portraitMetadataActionsWidth: CGFloat {
