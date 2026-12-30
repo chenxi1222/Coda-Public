@@ -594,7 +594,7 @@ struct TrackRow: View {
         Button { onPlay() } label: {
             Label("播放", systemImage: "play")
         }
-        TrackDownloadActions(track: track, showsIcons: true)
+        TrackDownloadActions(track: track, showsIcons: true, externalState: downloadState)
         Button {
             player.addToPlayNext(track)
         } label: {
@@ -618,6 +618,14 @@ struct TrackRow: View {
             }
         }
         let trackProvider = account.provider(for: track)
+        if trackProvider.supportsFavoriteChanges {
+            let liked = account.isLiked(track.id)
+            Button {
+                Task { await account.toggleLike(track: track) }
+            } label: {
+                Label(liked ? "取消喜欢" : "喜欢", systemImage: liked ? "heart.slash" : "heart")
+            }
+        }
         if trackProvider.supportsFavoriteChanges || trackProvider.supports(.playlistTrackAddition) {
             Button {
                 AddToPlaylistPresenter.shared.track = track
@@ -693,8 +701,18 @@ struct TrackRow: View {
                 Label("查看歌手", systemImage: "music.mic")
             }
         }
+        Divider()
+        Button {
+            // #67: defer pasteboard/toast past menu teardown; real share URL, never hardcoded.
+            let shareText = track.musicShareURL?.absoluteString ?? "\(track.name) - \(track.artistNames)"
+            DispatchQueue.main.async {
+                Platform.copyToPasteboard(string: shareText)
+                ToastCenter.shared.show(String(localized: "已复制链接"))
+            }
+        } label: {
+            Label("复制链接", systemImage: "link")
+        }
         if let url = track.musicShareURL {
-            Divider()
             ShareLink(item: url) {
                 Label("分享", systemImage: "square.and.arrow.up")
             }
@@ -707,17 +725,39 @@ struct TrackRow: View {
 private struct TrackRowFavoriteIcon: View {
     let track: Track
     @EnvironmentObject private var account: AccountStore
+    @State private var isToggling = false
 
     var body: some View {
         if account.provider(for: track).supportsFavoriteChanges {
             let liked = account.isLiked(track.id)
-            PlayerFavoriteIcon(liked: liked, size: 16, tint: Theme.accent)
-                .frame(width: 20, height: 20)
-                .opacity(liked ? 1 : 0)
-                .allowsHitTesting(false)
-                .accessibilityElement(children: .ignore)
-                .accessibilityLabel("已收藏")
-                .accessibilityHidden(!liked)
+            if liked {
+                // #60: red star is directly tappable to unlike, without playing the row.
+                Button {
+                    guard !isToggling else { return }
+                    isToggling = true
+                    #if os(iOS)
+                    UIImpactFeedbackGenerator(style: .light).impactOccurred()
+                    #endif
+                    Task { @MainActor in
+                        defer { isToggling = false }
+                        await account.toggleLike(track: track)
+                    }
+                } label: {
+                    PlayerFavoriteIcon(liked: true, size: 16, tint: Theme.accent)
+                        .frame(width: 28, height: 28)
+                        .contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
+                .disabled(isToggling)
+                .accessibilityLabel("取消喜欢")
+                .help("取消喜欢")
+            } else {
+                PlayerFavoriteIcon(liked: false, size: 16, tint: Theme.accent)
+                    .frame(width: 20, height: 20)
+                    .opacity(0)
+                    .allowsHitTesting(false)
+                    .accessibilityHidden(true)
+            }
         }
     }
 }

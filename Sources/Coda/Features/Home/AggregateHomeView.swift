@@ -47,7 +47,8 @@ struct AggregateHomeView: View {
                         }
                         // One flat list, one view per section: platforms that expand into a
                         // changing number of rows make the lazy stack lose track of its rows.
-                        ForEach(AggregateSection.all(in: model.homes, featured: featured)) { section in
+                        ForEach(AggregateSection.all(in: model.homes, featured: featured,
+                                                     hidePlaylistsAndRadios: settings.enhancedFeaturesEnabled && settings.hideHomePlaylistsAndRadios)) { section in
                             AggregateSectionView(section: section)
                                 .equatable()
                                 .pageSection(kind: section.kind, estimatedHeight: 260)
@@ -240,8 +241,15 @@ private struct AggregateSection: Identifiable, Equatable {
     /// Qishui's listening modes, every platform's songs, then playlists, then albums and artists.
     /// `featured` playlists already have a card in the first row.
     @MainActor
-    static func all(in homes: [AggregateProviderHome], featured: Set<Int>) -> [AggregateSection] {
+    static func all(in homes: [AggregateProviderHome], featured: Set<Int>,
+                    hidePlaylistsAndRadios: Bool = false) -> [AggregateSection] {
+        // #52/#53: optionally drop playlist/radio shelves for a track-focused home.
         let sections = homes.flatMap { modules(of: $0, featured: featured) }
+            .filter { section in
+                guard hidePlaylistsAndRadios else { return true }
+                if case .playlists = section.content { return false }
+                return true
+            }
         return (0...4).flatMap { group in sections.filter { $0.group == group } }
     }
 

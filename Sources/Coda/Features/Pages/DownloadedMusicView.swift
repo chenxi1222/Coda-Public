@@ -452,6 +452,14 @@ private struct DownloadTaskRow: View {
 struct TrackDownloadActions: View {
     let track: Track
     var showsIcons = false
+    /// Passed by menu hosts that already observe the track's state, so menu
+    /// evaluation does not create/mutate `trackStates` (#67). This fork's
+    /// body reads `DownloadManager.jobsByTrackID`, so it is accepted for
+    /// call-site compatibility and not otherwise consulted.
+    var externalState: TrackDownloadState? = nil
+    /// Menu hosts may defer presentation until menu teardown finishes (#67);
+    /// without one, presentation is deferred a runloop turn on iOS below.
+    var onBeforePresent: ((@escaping () -> Void) -> Void)? = nil
     @ObservedObject private var downloads = DownloadManager.shared
     @ObservedObject private var localStore = LocalAudioLibraryStore.shared
     @State private var showLocalManager = false
@@ -477,7 +485,10 @@ struct TrackDownloadActions: View {
         } else if let job, job.status.canResume {
             Button { resume(job) } label: { actionLabel("继续下载", systemImage: "play") }
         } else {
-            Button { MeteredDownloadCenter.shared.chooseSource(for: track) } label: {
+            Button {
+                let track = track
+                runBeforePresent { MeteredDownloadCenter.shared.chooseSource(for: track) }
+            } label: {
                 actionLabel("下载…", systemImage: "arrow.down.circle")
             }
         }
@@ -489,9 +500,24 @@ struct TrackDownloadActions: View {
         else { Text(title) }
     }
 
+    private func runBeforePresent(_ action: @escaping () -> Void) {
+        if let onBeforePresent { onBeforePresent(action) }
+        else {
+            #if os(iOS)
+            // Let UIMenu / contextMenu teardown finish before presenting (#67).
+            DispatchQueue.main.async { action() }
+            #else
+            action()
+            #endif
+        }
+    }
+
     private func resume(_ job: DownloadJob) {
-        MeteredDownloadCenter.shared.request(bulk: false, count: 1, network: downloads.network) { metered in
-            Task { await downloads.resume(job.id, allowsMetered: metered) }
+        let jobID = job.id
+        runBeforePresent {
+            MeteredDownloadCenter.shared.request(bulk: false, count: 1, network: downloads.network) { metered in
+                Task { await downloads.resume(jobID, allowsMetered: metered) }
+            }
         }
     }
 }

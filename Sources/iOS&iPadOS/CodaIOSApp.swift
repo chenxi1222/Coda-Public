@@ -5,9 +5,11 @@ import CodaCore
 @main
 struct CodaIOSApp: App {
     @UIApplicationDelegateAdaptor(DownloadAppDelegate.self) private var downloadDelegate
+    @ObservedObject private var rootAppearance = IOSAppRootAppearance.shared
     var body: some Scene {
         WindowGroup {
             IOSMainWindow()
+                .preferredColorScheme(rootAppearance.colorScheme)
                 .onOpenURL { url in
                     guard url.scheme?.lowercased() == "coda" else { return }
                     let host = (url.host ?? "").lowercased()

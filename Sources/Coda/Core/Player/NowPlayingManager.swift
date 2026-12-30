@@ -34,6 +34,7 @@ final class NowPlayingManager {
     private var baseAlbum: String = ""
     private var appliedDisplay: DisplayFields?
     private var liveLyricBoundaryTask: Task<Void, Never>?
+    private var residualClearTask: Task<Void, Never>?
     private var representedTrack: Track?
 
     #if os(iOS)
@@ -139,6 +140,25 @@ final class NowPlayingManager {
         isBluetoothOrCar: Bool
     ) -> TimeInterval {
         (hasFullScreenAnimatedArtwork && !isBluetoothOrCar) ? 0.85 : 0.08
+    }
+
+    /// Whether switching/connecting on a Bluetooth route with Bluetooth
+    /// lyrics OFF must immediately flush clean base metadata (bypassing the
+    /// unchanged-fields guard) to clear residual lyric text cached by a car
+    /// head unit's AVRCP parser.
+    nonisolated static func shouldForceClearResidualBluetoothLyrics(
+        isBluetoothRoute: Bool,
+        bluetoothDeviceLyricsEnabled: Bool,
+        forceRepublish: Bool,
+        currentPublishedTitle: String,
+        currentPublishedArtist: String,
+        baseTitle: String,
+        baseArtist: String
+    ) -> Bool {
+        guard isBluetoothRoute && !bluetoothDeviceLyricsEnabled else { return false }
+        if forceRepublish { return true }
+        let safeArtist = baseArtist.isEmpty ? "Coda" : baseArtist
+        return currentPublishedTitle != baseTitle || currentPublishedArtist != safeArtist
     }
 
     struct LiveLyricContext: Equatable, Sendable {
@@ -438,11 +458,18 @@ final class NowPlayingManager {
             .store(in: &playbackStateCancellables)
 
         BluetoothAudioMonitor.shared.$isBluetoothConnected
-            .combineLatest(BluetoothAudioMonitor.shared.$isCarAudioConnected)
-            .removeDuplicates { $0.0 == $1.0 && $0.1 == $1.1 }
+            .combineLatest(
+                BluetoothAudioMonitor.shared.$isCarAudioConnected,
+                BluetoothAudioMonitor.shared.$currentConnectionSessionID
+            )
+            .removeDuplicates { $0.0 == $1.0 && $0.1 == $1.1 && $0.2 == $1.2 }
             .receive(on: DispatchQueue.main)
-            .sink { [weak self] _ in
-                self?.refreshBluetoothLyricsState(immediate: true)
+            .sink { [weak self] bt, car, _ in
+                // A fresh Bluetooth/car session with lyrics OFF must flush
+                // clean metadata so the head unit drops any residual lyric.
+                let forceClear = (bt || car)
+                    && !SettingsManager.shared.bluetoothDeviceLyricsEnabled
+                self?.refreshBluetoothLyricsState(immediate: true, forceRepublish: forceClear)
             }
             .store(in: &playbackStateCancellables)
 
@@ -585,6 +612,8 @@ final class NowPlayingManager {
         if !sameTrack {
             liveLyricBoundaryTask?.cancel()
             liveLyricBoundaryTask = nil
+            residualClearTask?.cancel()
+            residualClearTask = nil
         }
         let artworkChanged = forceArtworkReload
             || !sameTrack
@@ -803,6 +832,8 @@ final class NowPlayingManager {
         artworkTask = nil
         liveLyricBoundaryTask?.cancel()
         liveLyricBoundaryTask = nil
+        residualClearTask?.cancel()
+        residualClearTask = nil
         #if os(iOS)
         animatedArtworkTask?.cancel()
         animatedArtworkTask = nil
@@ -834,12 +865,12 @@ final class NowPlayingManager {
     private var carLyricsActive: Bool {
         let settings = SettingsManager.shared
         guard settings.enhancedFeaturesEnabled else { return false }
-        let isCarPlay = isCarPlayConnected
-        let enabled = settings.carBluetoothLyricsEnabled
-            || (isCarPlay && settings.carPlayNowPlayingLyricsEnabled)
-        let onRoute = BluetoothAudioMonitor.shared.isRouteBluetoothOrCar
-            || (isCarPlay && settings.carPlayNowPlayingLyricsEnabled)
-        return enabled && onRoute
+        // Bluetooth route first: its switch alone decides (OFF must not be
+        // overridden by the CarPlay switch); CarPlay only off Bluetooth.
+        if BluetoothAudioMonitor.shared.isRouteBluetoothOrCar {
+            return settings.bluetoothDeviceLyricsEnabled
+        }
+        return isCarPlayConnected && settings.carPlayNowPlayingLyricsEnabled
     }
 
     /// Upstream lock-screen fields, unless a car route's AVRCP/CarPlay
@@ -859,6 +890,16 @@ final class NowPlayingManager {
                 return DisplayFields(title: baseTitle, artist: context.current,
                                      album: baseAlbum.isEmpty ? safeArtist : baseAlbum)
             }
+        }
+        // HARD GATE: on a Bluetooth/car route with Bluetooth lyrics OFF,
+        // never fall back to lock-screen lyrics — iOS sends the same
+        // MPNowPlayingInfoCenter fields over AVRCP, so the fallback would
+        // leak lyrics onto the head unit after the user turned them off.
+        // (CarPlay's own lyrics switch still applies on a CarPlay route.)
+        if BluetoothAudioMonitor.shared.isRouteBluetoothOrCar,
+           !(settings.enhancedFeaturesEnabled && settings.bluetoothDeviceLyricsEnabled),
+           !(isCarPlayConnected && settings.carPlayNowPlayingLyricsEnabled) {
+            return base
         }
         #if os(iOS)
         guard settings.showLockScreenLyrics,
@@ -888,21 +929,72 @@ final class NowPlayingManager {
         }
     }
 
+    /// Immediately applies a toggle of the independent
+    /// `bluetoothDeviceLyricsEnabled` switch. Turning it OFF cancels pending
+    /// lyric pushes, restores the real title/artist/album at once and
+    /// force-republishes so no residual lyric stays on the head unit.
+    func handleBluetoothLyricsToggleChanged(enabled: Bool) {
+        residualClearTask?.cancel()
+        residualClearTask = nil
+        if !enabled {
+            liveLyricBoundaryTask?.cancel()
+            liveLyricBoundaryTask = nil
+        }
+        refreshBluetoothLyricsState(immediate: true, forceRepublish: !enabled)
+    }
+
     /// Re-resolves the title/artist/album fields (lock-screen lyric or car
-    /// AVRCP lyric) and pushes only when they actually change. Name kept
-    /// from the car-lyrics feature; settings didSets call it too.
+    /// AVRCP lyric) and pushes only when they actually change (or when
+    /// `forceRepublish` clears residual Bluetooth lyrics). Name kept from
+    /// the car-lyrics feature; settings didSets call it too.
     /// `publish: false` only resolves the fields into `info`; the caller
     /// (updateElapsed) then publishes once with its explicit clock.
-    func refreshBluetoothLyricsState(immediate: Bool = false, publish: Bool = true) {
+    func refreshBluetoothLyricsState(immediate: Bool = false, publish: Bool = true,
+                                     forceRepublish: Bool = false) {
         guard !info.isEmpty, baseTrackKey != nil, let player else { return }
         let display = resolveDisplayFields(isPlaying: player.isPlaying)
-        guard display != appliedDisplay else { return }
+        let clearingResidual = Self.shouldForceClearResidualBluetoothLyrics(
+            isBluetoothRoute: BluetoothAudioMonitor.shared.isRouteBluetoothOrCar,
+            bluetoothDeviceLyricsEnabled: SettingsManager.shared.bluetoothDeviceLyricsEnabled,
+            forceRepublish: forceRepublish,
+            currentPublishedTitle: info[MPMediaItemPropertyTitle] as? String ?? "",
+            currentPublishedArtist: info[MPMediaItemPropertyArtist] as? String ?? "",
+            baseTitle: baseTitle,
+            baseArtist: baseArtist
+        )
+        guard forceRepublish || clearingResidual || display != appliedDisplay else { return }
         applyDisplayFields(display)
+        if clearingResidual && publish {
+            reassertRemoteCommands()
+            scheduleResidualBluetoothMetadataFlush(expectedTrackKey: baseTrackKey)
+        }
         // Text-only lyric update: publishNowPlayingInfo re-anchors
         // elapsed/rate from the live engine and leaves the artwork keys
         // untouched, so the scrubber never snaps back to the track start
         // and the cover is not re-pushed per line.
         if publish { publishNowPlayingInfo() }
+    }
+
+    /// One clean follow-up metadata flush (~350ms later) after clearing
+    /// Bluetooth lyrics, for head units that drop a single rapid AVRCP
+    /// attribute update. Playback and remote controls are untouched.
+    private func scheduleResidualBluetoothMetadataFlush(expectedTrackKey: String?) {
+        residualClearTask?.cancel()
+        guard let expectedTrackKey else { return }
+        residualClearTask = Task { @MainActor [weak self] in
+            try? await Task.sleep(for: .milliseconds(350))
+            guard !Task.isCancelled,
+                  let self,
+                  self.baseTrackKey == expectedTrackKey,
+                  !self.info.isEmpty,
+                  BluetoothAudioMonitor.shared.isRouteBluetoothOrCar,
+                  !SettingsManager.shared.bluetoothDeviceLyricsEnabled else { return }
+            self.applyDisplayFields(DisplayFields(
+                title: self.baseTitle, artist: self.baseArtist, album: self.baseAlbum))
+            self.publishNowPlayingInfo()
+            self.reassertRemoteCommands()
+            self.residualClearTask = nil
+        }
     }
 
     /// Car-route lyric context with AVRCP/CarPlay advance compensation and

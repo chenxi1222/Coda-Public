@@ -1643,6 +1643,24 @@ struct NowPlayingView: View {
                 togglePlaylistPanel()
             }
             .disabled(player.currentTrack == nil)
+
+        case .transition:
+            let active = settings.gaplessPlaybackEnabled || settings.automixEnabled
+            Menu {
+                songTransitionMenuButtons(settings: settings)
+            } label: {
+                Image(systemName: "arrow.triangle.merge")
+                    .font(.system(size: 20, weight: .medium))
+                    .foregroundStyle(active ? Theme.accent : .white.opacity(0.65))
+                    .frame(width: 44, height: 44)
+                    .background {
+                        RoundedRectangle(cornerRadius: 10, style: .continuous)
+                            .fill(.white.opacity(active ? 0.16 : 0))
+                            .padding(3)
+                    }
+                    .contentShape(Rectangle())
+            }
+            .accessibilityLabel("歌曲过渡")
         }
     }
 
@@ -2238,6 +2256,54 @@ private struct NowPlayingTrackInfoRow: View {
     }
 }
 
+/// #58 song-transition quick switch: plain cut / gapless / AutoMix smart /
+/// AutoMix fixed crossfade, shared by the action-bar item and the
+/// more-menu entry. Gapless and AutoMix are mutually exclusive switches.
+@MainActor
+@ViewBuilder
+private func songTransitionMenuButtons(settings: SettingsManager) -> some View {
+    let prefs = AutoMixPreferences.shared
+    let isOff = !settings.gaplessPlaybackEnabled && !settings.automixEnabled
+    let isGapless = settings.gaplessPlaybackEnabled && !settings.automixEnabled
+    let isSmart = settings.automixEnabled && prefs.mode == .smart
+    let isFixed = settings.automixEnabled && prefs.mode == .fixed
+
+    Button {
+        settings.gaplessPlaybackEnabled = false
+        settings.automixEnabled = false
+        ToastCenter.shared.show("歌曲过渡已关闭（普通切歌）")
+    } label: {
+        Label("关闭（普通切歌）", systemImage: isOff ? "checkmark" : "arrow.right")
+    }
+
+    Button {
+        settings.automixEnabled = false
+        settings.gaplessPlaybackEnabled = true
+        ToastCenter.shared.show("已开启无间隙播放（0ms）")
+    } label: {
+        Label("无间隙播放（0ms）", systemImage: isGapless ? "checkmark" : "waveform")
+    }
+
+    Button {
+        settings.gaplessPlaybackEnabled = false
+        prefs.mode = .smart
+        settings.automixEnabled = true
+        ToastCenter.shared.show("已开启 AutoMix · 智能混音")
+    } label: {
+        Label("AutoMix · 智能混音", systemImage: isSmart ? "checkmark" : "sparkles")
+    }
+
+    Button {
+        settings.gaplessPlaybackEnabled = false
+        prefs.mode = .fixed
+        settings.automixEnabled = true
+        ToastCenter.shared.show("已开启固定交叉淡化（\(Int(prefs.fixedDuration)) 秒）")
+    } label: {
+        Label("AutoMix · 固定交叉淡化（\(Int(prefs.fixedDuration)) 秒）", systemImage: isFixed ? "checkmark" : "slider.horizontal.3")
+    }
+
+}
+
 struct NowPlayingTrackMoreMenu: View {
     @EnvironmentObject private var player: PlayerService
     let track: Track
@@ -2388,6 +2454,12 @@ struct NowPlayingTrackMoreMenu: View {
         Divider()
         SleepTimerMenu(player: player)
         #endif
+
+        Menu {
+            songTransitionMenuButtons(settings: SettingsManager.shared)
+        } label: {
+            Label("歌曲过渡", systemImage: "arrow.triangle.merge")
+        }
         TrackDownloadActions(track: track, showsIcons: true)
         if SettingsManager.shared.enhancedFeaturesEnabled {
         Divider()
@@ -2440,6 +2512,12 @@ struct NowPlayingTrackMoreMenu: View {
         Divider()
         SleepTimerMenu(player: player)
         #endif
+
+        Menu {
+            songTransitionMenuButtons(settings: SettingsManager.shared)
+        } label: {
+            Label("歌曲过渡", systemImage: "arrow.triangle.merge")
+        }
         TrackDownloadActions(track: track, showsIcons: true)
 
         Divider()

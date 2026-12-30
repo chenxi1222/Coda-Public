@@ -8,6 +8,7 @@ struct LibraryView: View {
     @EnvironmentObject private var account: AccountStore
     @ObservedObject private var aggregate = AggregateMode.shared
     @State private var showSettings = false
+    @State private var showLibraryVisibility = false
 
     var phoneLayout = PhonePageLayout()
     private var isPhone: Bool { phoneLayout.isEnabled }
@@ -62,6 +63,10 @@ struct LibraryView: View {
                 showSettings = false
                 openDestination(destination)
             })
+        }
+        .sheet(isPresented: $showLibraryVisibility) {
+            LibraryVisibilitySheet()
+                .environmentObject(account)
         }
     }
 
@@ -130,12 +135,17 @@ struct LibraryView: View {
     }
 
     private var profileMenuExtras: [LibraryShortcut] {
-        guard aggregate.providers.contains(where: { $0.supports(.playRanking) }) else { return [] }
-        return [
-            LibraryShortcut(title: String(localized: "排行"), icon: "chart.bar") {
+        var extras: [LibraryShortcut] = []
+        if aggregate.providers.contains(where: { $0.supports(.playRanking) }) {
+            extras.append(LibraryShortcut(title: String(localized: "排行"), icon: "chart.bar") {
                 openPhoneShortcut(.playRanking)
-            }
-        ]
+            })
+        }
+        // #53: manage Library section / playlist / podcast visibility.
+        extras.append(LibraryShortcut(title: String(localized: "管理歌单与分区显示"), icon: "eye") {
+            showLibraryVisibility = true
+        })
+        return extras
     }
 
     private func openPhoneShortcut(_ destination: Destination, requiresLogin: Bool = true) {

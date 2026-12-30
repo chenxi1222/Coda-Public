@@ -463,6 +463,7 @@ final class SettingsManager: ObservableObject {
         static let autoCheckUpdates = "settings.autoCheckUpdates"
         static let desktopLyrics = "settings.showDesktopLyrics"
         static let automix = "settings.automixEnabled"
+        static let gaplessPlaybackEnabled = "settings.gaplessPlaybackEnabled"
         /// Removed with the old macOS AutoMix stack, deleted at launch.
         static let legacyAutoMixKeys = [
             "settings.automixTransitions", "settings.automixOrder",
@@ -525,6 +526,7 @@ final class SettingsManager: ObservableObject {
         static let carPlayNowPlayingLyricsEnabled = "settings.carPlayNowPlayingLyricsEnabled"
         static let carPlayDynamicLyricsPromptEnabled = "settings.carPlayDynamicLyricsPromptEnabled"
         static let enforceBluetoothCarControl = "settings.enforceBluetoothCarControl"
+        static let bluetoothDeviceLyricsEnabled = "settings.bluetoothDeviceLyricsEnabled"
         static let carBluetoothLyricsEnabled = "settings.carBluetoothLyricsEnabled"
         static let carBluetoothLyricsMode = "settings.carBluetoothLyricsMode"
         static let carLyricOffset = "settings.carLyricOffset"
@@ -554,6 +556,9 @@ final class SettingsManager: ObservableObject {
         static let localPlaylistsEnabled = "settings.localPlaylistsEnabled"
         static let homeSnapshotCacheEnabled = "settings.homeSnapshotCacheEnabled"
         static let showRecentCollectionsSection = "settings.showRecentCollectionsSection"
+        static let showLibraryPlaylistsSection = "settings.showLibraryPlaylistsSection"
+        static let showLibraryPodcastsSection = "settings.showLibraryPodcastsSection"
+        static let showLibraryAlbumsSection = "settings.showLibraryAlbumsSection"
         static let hideHomePlaylistsAndRadios = "settings.hideHomePlaylistsAndRadios"
     }
 
@@ -838,7 +843,18 @@ final class SettingsManager: ObservableObject {
         didSet {
             RunLog.setting("AutoMix", oldValue, automixEnabled)
             UserDefaults.standard.set(automixEnabled, forKey: Keys.automix)
+            if automixEnabled, gaplessPlaybackEnabled { gaplessPlaybackEnabled = false }
             AudioStudioManager.shared.broadcast()
+        }
+    }
+
+    /// Gapless (0ms) hand-over, mutually exclusive with AutoMix (#58).
+    /// Missing key defaults to `!automixEnabled` to preserve legacy behavior.
+    @Published var gaplessPlaybackEnabled: Bool {
+        didSet {
+            RunLog.setting("无间隙播放", oldValue, gaplessPlaybackEnabled)
+            UserDefaults.standard.set(gaplessPlaybackEnabled, forKey: Keys.gaplessPlaybackEnabled)
+            if gaplessPlaybackEnabled, automixEnabled { automixEnabled = false }
         }
     }
 
@@ -1093,6 +1109,30 @@ final class SettingsManager: ObservableObject {
         didSet {
             RunLog.setting("音乐库显示最近播放歌单栏", oldValue, showRecentCollectionsSection)
             UserDefaults.standard.set(showRecentCollectionsSection, forKey: Keys.showRecentCollectionsSection)
+        }
+    }
+
+    /// Shows the playlists section inside Library (default ON, #53).
+    @Published var showLibraryPlaylistsSection: Bool {
+        didSet {
+            RunLog.setting("音乐库显示歌单分区", oldValue, showLibraryPlaylistsSection)
+            UserDefaults.standard.set(showLibraryPlaylistsSection, forKey: Keys.showLibraryPlaylistsSection)
+        }
+    }
+
+    /// Shows the NetEase podcasts shelf inside Library (default ON, #53).
+    @Published var showLibraryPodcastsSection: Bool {
+        didSet {
+            RunLog.setting("音乐库显示播客分区", oldValue, showLibraryPodcastsSection)
+            UserDefaults.standard.set(showLibraryPodcastsSection, forKey: Keys.showLibraryPodcastsSection)
+        }
+    }
+
+    /// Shows the saved albums shelf inside Library (default ON, #53).
+    @Published var showLibraryAlbumsSection: Bool {
+        didSet {
+            RunLog.setting("音乐库显示收藏专辑分区", oldValue, showLibraryAlbumsSection)
+            UserDefaults.standard.set(showLibraryAlbumsSection, forKey: Keys.showLibraryAlbumsSection)
         }
     }
 
@@ -1515,6 +1555,22 @@ final class SettingsManager: ObservableObject {
         }
     }
 
+    /// Independent switch for synced lyrics over Bluetooth AVRCP (#53/蓝牙歌词);
+    /// kept in sync with the legacy `carBluetoothLyricsEnabled` alias below.
+    /// Toggling refreshes Now Playing at once so residual lyric titles clear.
+    @Published var bluetoothDeviceLyricsEnabled: Bool {
+        didSet {
+            RunLog.setting("蓝牙设备显示歌词", oldValue, bluetoothDeviceLyricsEnabled)
+            UserDefaults.standard.set(bluetoothDeviceLyricsEnabled, forKey: Keys.bluetoothDeviceLyricsEnabled)
+            UserDefaults.standard.set(bluetoothDeviceLyricsEnabled, forKey: Keys.carBluetoothLyricsEnabled)
+            if carBluetoothLyricsEnabled != bluetoothDeviceLyricsEnabled {
+                carBluetoothLyricsEnabled = bluetoothDeviceLyricsEnabled
+            }
+            NowPlayingManager.shared.handleBluetoothLyricsToggleChanged(enabled: bluetoothDeviceLyricsEnabled)
+            NotificationCenter.default.post(name: .codaCarPlaySettingsChanged, object: nil)
+        }
+    }
+
     /// Push the live lyric line into car Bluetooth AVRCP metadata (default
     /// OFF). The metadata injection itself lives in `NowPlayingManager`;
     /// toggling refreshes it at once so the head unit picks up (or drops)
@@ -1522,6 +1578,10 @@ final class SettingsManager: ObservableObject {
     @Published var carBluetoothLyricsEnabled: Bool {
         didSet {
             UserDefaults.standard.set(carBluetoothLyricsEnabled, forKey: Keys.carBluetoothLyricsEnabled)
+            UserDefaults.standard.set(carBluetoothLyricsEnabled, forKey: Keys.bluetoothDeviceLyricsEnabled)
+            if bluetoothDeviceLyricsEnabled != carBluetoothLyricsEnabled {
+                bluetoothDeviceLyricsEnabled = carBluetoothLyricsEnabled
+            }
             NowPlayingManager.shared.refreshBluetoothLyricsState(immediate: true)
             NotificationCenter.default.post(name: .codaCarPlaySettingsChanged, object: nil)
         }
@@ -1748,6 +1808,7 @@ final class SettingsManager: ObservableObject {
         if let v = defaults.object(forKey: Keys.enhancedFeaturesEnabled) as? Bool { enhancedFeaturesEnabled = v }
         if let v = defaults.object(forKey: Keys.autoPlayOnLaunchEnabled) as? Bool { autoPlayOnLaunchEnabled = v }
         if let v = defaults.object(forKey: Keys.automix) as? Bool { automixEnabled = v }
+        if let v = defaults.object(forKey: Keys.gaplessPlaybackEnabled) as? Bool { gaplessPlaybackEnabled = v }
         if let v = defaults.object(forKey: Keys.localAudioLibraryEnabled) as? Bool { localAudioLibraryEnabled = v }
         if let v = defaults.object(forKey: Keys.localPlaylistsEnabled) as? Bool { localPlaylistsEnabled = v }
         if let v = defaults.object(forKey: Keys.mainWindowAmbientBackgroundIntensity) as? Double {
@@ -1759,6 +1820,11 @@ final class SettingsManager: ObservableObject {
         if let v = defaults.object(forKey: Keys.lowPowerMode) as? Bool { lowPowerMode = v }
         if let v = defaults.object(forKey: Keys.desktopLyrics) as? Bool { showDesktopLyrics = v }
         if let v = defaults.object(forKey: Keys.tapArtworkToToggleLyrics) as? Bool { tapArtworkToToggleLyrics = v }
+        if let v = defaults.object(forKey: Keys.showLibraryPlaylistsSection) as? Bool { showLibraryPlaylistsSection = v }
+        if let v = defaults.object(forKey: Keys.showLibraryPodcastsSection) as? Bool { showLibraryPodcastsSection = v }
+        if let v = defaults.object(forKey: Keys.showLibraryAlbumsSection) as? Bool { showLibraryAlbumsSection = v }
+        if let v = defaults.object(forKey: Keys.bluetoothDeviceLyricsEnabled) as? Bool
+            ?? defaults.object(forKey: Keys.carBluetoothLyricsEnabled) as? Bool { bluetoothDeviceLyricsEnabled = v }
         hiddenLibraryPlaylistIDs = Set(defaults.stringArray(forKey: Keys.hiddenLibraryPlaylistIDs) ?? [])
         hiddenLibraryPodcastIDs = Set((defaults.array(forKey: Keys.hiddenLibraryPodcastIDs) as? [Int]) ?? [])
         objectWillChange.send()
@@ -1826,7 +1892,7 @@ final class SettingsManager: ObservableObject {
         showDesktopLyrics = defaults.object(forKey: Keys.desktopLyrics) as? Bool ?? false
         let storedAutomix = defaults.object(forKey: Keys.automix) as? Bool ?? false
         automixEnabled = storedAutomix
-        defaults.removeObject(forKey: "settings.gaplessPlaybackEnabled")
+        gaplessPlaybackEnabled = defaults.object(forKey: Keys.gaplessPlaybackEnabled) as? Bool ?? !storedAutomix
         motionCoverFallbackBreathingEnabled = defaults.object(forKey: Keys.motionCoverFallbackBreathingEnabled) as? Bool ?? true
         let storedEnhanced = defaults.object(forKey: Keys.enhancedFeaturesEnabled) as? Bool ?? true
         enhancedFeaturesEnabled = storedEnhanced
@@ -1834,6 +1900,9 @@ final class SettingsManager: ObservableObject {
         localAudioLibraryEnabled = defaults.object(forKey: Keys.localAudioLibraryEnabled) as? Bool ?? false
         localPlaylistsEnabled = defaults.object(forKey: Keys.localPlaylistsEnabled) as? Bool ?? false
         showRecentCollectionsSection = defaults.object(forKey: Keys.showRecentCollectionsSection) as? Bool ?? false
+        showLibraryPlaylistsSection = defaults.object(forKey: Keys.showLibraryPlaylistsSection) as? Bool ?? true
+        showLibraryPodcastsSection = defaults.object(forKey: Keys.showLibraryPodcastsSection) as? Bool ?? true
+        showLibraryAlbumsSection = defaults.object(forKey: Keys.showLibraryAlbumsSection) as? Bool ?? true
         homeSnapshotCacheEnabled = defaults.object(forKey: Keys.homeSnapshotCacheEnabled) as? Bool ?? true
         hideHomePlaylistsAndRadios = defaults.object(forKey: Keys.hideHomePlaylistsAndRadios) as? Bool ?? false
         compactFeaturedCards = defaults.object(forKey: Keys.compactFeaturedCards) as? Bool ?? false
@@ -1950,7 +2019,11 @@ final class SettingsManager: ObservableObject {
         carPlayNowPlayingLyricsEnabled = defaults.object(forKey: Keys.carPlayNowPlayingLyricsEnabled) as? Bool ?? true
         carPlayDynamicLyricsPromptEnabled = defaults.object(forKey: Keys.carPlayDynamicLyricsPromptEnabled) as? Bool ?? true
         enforceBluetoothCarControl = defaults.object(forKey: Keys.enforceBluetoothCarControl) as? Bool ?? true
-        carBluetoothLyricsEnabled = defaults.object(forKey: Keys.carBluetoothLyricsEnabled) as? Bool ?? false
+        let storedBluetoothLyrics = defaults.object(forKey: Keys.bluetoothDeviceLyricsEnabled) as? Bool
+            ?? defaults.object(forKey: Keys.carBluetoothLyricsEnabled) as? Bool
+            ?? false
+        bluetoothDeviceLyricsEnabled = storedBluetoothLyrics
+        carBluetoothLyricsEnabled = storedBluetoothLyrics
         carBluetoothLyricsMode = defaults.string(forKey: Keys.carBluetoothLyricsMode)
             .flatMap(CarBluetoothLyricsMode.init) ?? .title
         carLyricOffset = (defaults.object(forKey: Keys.carLyricOffset) as? Double)
@@ -2168,6 +2241,7 @@ enum PlayerActionBarItem: String, CaseIterable, Identifiable, Codable, Sendable 
     case abLoop
     case download
     case addToPlaylist
+    case transition
 
     var id: String { rawValue }
 
@@ -2190,6 +2264,7 @@ enum PlayerActionBarItem: String, CaseIterable, Identifiable, Codable, Sendable 
         case .abLoop: return "A-B 片段循环"
         case .download: return "一键下载"
         case .addToPlaylist: return "收藏到歌单"
+        case .transition: return "歌曲过渡"
         }
     }
 
@@ -2207,6 +2282,7 @@ enum PlayerActionBarItem: String, CaseIterable, Identifiable, Codable, Sendable 
         case .abLoop: return "点选 A/B 两点自动复读练唱或扒谱"
         case .download: return "一键缓存离线播放（已下载绿色高亮）"
         case .addToPlaylist: return "快速将当前歌曲收入个人歌单"
+        case .transition: return "快捷切换普通切歌、无间隙播放与 AutoMix 智能混音/交叉淡化"
         }
     }
 
@@ -2224,6 +2300,7 @@ enum PlayerActionBarItem: String, CaseIterable, Identifiable, Codable, Sendable 
         case .abLoop: return "repeat.1.circle"
         case .download: return "arrow.down.circle"
         case .addToPlaylist: return "text.badge.plus"
+        case .transition: return "arrow.triangle.merge"
         }
     }
 

@@ -4840,13 +4840,22 @@ final class PlayerService: ObservableObject {
             self.autoMixStatus.end()
             self.releaseOutgoingResources()
         }
-        autoMixSettingObservation = SettingsManager.shared.$automixEnabled
-            .removeDuplicates()
-            .dropFirst()
-            .sink { [weak self] _ in
-                self?.cancelAutoMixPreparation()
+        // #58: re-plan the hand-over whenever the transition choice itself
+        // changes — not just the master switches, but also AutoMix mode /
+        // fixed duration picked from the Now Playing quick-switch menu.
+        autoMixSettingObservation = Publishers.CombineLatest4(
+            SettingsManager.shared.$automixEnabled.removeDuplicates(),
+            SettingsManager.shared.$gaplessPlaybackEnabled.removeDuplicates(),
+            AutoMixPreferences.shared.$mode.removeDuplicates(),
+            AutoMixPreferences.shared.$fixedDuration.removeDuplicates()
+        )
+        .dropFirst()
+        .sink { [weak self] automixOn, gaplessOn, _, _ in
+            self?.cancelAutoMixPreparation()
+            if automixOn || gaplessOn {
                 self?.prepareAutoMixIfNeeded()
             }
+        }
     }
 
     /// The song the player would move to on its own, when a hand-over into it
@@ -4865,8 +4874,13 @@ final class PlayerService: ObservableObject {
     private func prepareAutoMixIfNeeded() {
         guard let track = currentTrack, let url = currentAudioURL else { return }
         let automixOn = SettingsManager.shared.automixEnabled
-        // Gapless hand-over is the default whenever AutoMix is off.
-        let gaplessOn = !automixOn
+        // #58: gapless is its own switch now; both off means a plain
+        // (non-gapless) track change, so no hand-over is prepared at all.
+        let gaplessOn = SettingsManager.shared.gaplessPlaybackEnabled && !automixOn
+        guard automixOn || gaplessOn else {
+            cancelAutoMixPreparation()
+            return
+        }
         let enabled = !isSwitchingAudioQuality && stallRecoveryTask == nil && pendingSeek == nil
         let target = enabled ? autoMixTarget() : nil
         guard let target else {
