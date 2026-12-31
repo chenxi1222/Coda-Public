@@ -2442,25 +2442,28 @@ struct NowPlayingTrackMoreMenu: View {
 
     @ViewBuilder
     private var portraitMenuContents: some View {
-        if showsPlaybackControls {
-            playbackControls
+        // Grouped to stay within ViewBuilder's 10-child buildBlock limit.
+        Group {
+            if showsPlaybackControls {
+                playbackControls
+                Divider()
+            }
+            LyricsSourceMenu()
+            if showsLyricsAdjustment {
+                lyricsTimingControls
+            }
+            #if os(iOS)
             Divider()
-        }
-        LyricsSourceMenu()
-        if showsLyricsAdjustment {
-            lyricsTimingControls
-        }
-        #if os(iOS)
-        Divider()
-        SleepTimerMenu(player: player)
-        #endif
+            SleepTimerMenu(player: player)
+            #endif
 
-        Menu {
-            songTransitionMenuButtons(settings: SettingsManager.shared)
-        } label: {
-            Label("歌曲过渡", systemImage: "arrow.triangle.merge")
+            Menu {
+                songTransitionMenuButtons(settings: SettingsManager.shared)
+            } label: {
+                Label("歌曲过渡", systemImage: "arrow.triangle.merge")
+            }
+            TrackDownloadActions(track: track, showsIcons: true)
         }
-        TrackDownloadActions(track: track, showsIcons: true)
         if SettingsManager.shared.enhancedFeaturesEnabled {
         Divider()
         Button {
@@ -2697,6 +2700,30 @@ struct LyricsMoreMenuRowStyle: ButtonStyle {
 
 // MARK: - Scrubber (white-on-dark variant)
 
+#if os(iOS)
+/// SpatialTapGesture needs iOS 17; on iOS 16 the badge relies on its own
+/// Button (finger taps there are the known limitation noted above).
+private struct QualityBadgeSpatialTap: ViewModifier {
+    var showsQualityControl: Bool
+    var qualityBadgeFrame: CGRect
+    var player: PlayerService
+
+    func body(content: Content) -> some View {
+        if #available(iOS 17.0, *) {
+            content.simultaneousGesture(
+                SpatialTapGesture(coordinateSpace: .named(NowPlayingQualityControl.rowSpace))
+                    .onEnded { value in
+                        guard showsQualityControl, qualityBadgeFrame.contains(value.location) else { return }
+                        NowPlayingQualityControl.open(player: player)
+                    }
+            )
+        } else {
+            content
+        }
+    }
+}
+#endif
+
 /// What the scrubber's refresh task depends on; a change restarts it.
 private struct ScrubberTick: Equatable {
     var interval: TimeInterval
@@ -2754,10 +2781,9 @@ struct NowPlayingScrubber: View {
                 // takes the tap itself (Pencil, iOS 17+) this does not run.
                 // Only a tap whose point is on the drawn badge counts.
                 .contentShape(Rectangle())
-                .simultaneousGesture(SpatialTapGesture(coordinateSpace: .named(NowPlayingQualityControl.rowSpace)).onEnded { value in
-                    guard showsQualityControl, qualityBadgeFrame.contains(value.location) else { return }
-                    NowPlayingQualityControl.open(player: player)
-                })
+                .modifier(QualityBadgeSpatialTap(showsQualityControl: showsQualityControl,
+                                                 qualityBadgeFrame: qualityBadgeFrame,
+                                                 player: player))
                 #endif
                 .task(id: ScrubberTick(interval: interval, running: updatesContinuously)) {
                     guard updatesContinuously else { return }
