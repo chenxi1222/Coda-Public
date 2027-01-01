@@ -67,6 +67,9 @@ struct SettingsView: View {
                 SettingsPageLink(page: .shortcuts, title: "快捷键", systemImage: "keyboard")
                 #else
                 SettingsPageLink(page: .general, title: "通用", systemImage: "gearshape")
+                if UIDevice.current.userInterfaceIdiom == .phone {
+                    ExperimentalFeaturesSettingsLink()
+                }
                 #endif
                 QualityCacheSettingsLink()
                 AutoMixSettingsLink()
@@ -159,6 +162,19 @@ extension SettingsPageLink where Status == EmptyView {
         self.init(page: page, title: title, systemImage: systemImage) { EmptyView() }
     }
 }
+
+#if os(iOS)
+/// Root-level entry (same level as 通用), plain white text without an icon.
+private struct ExperimentalFeaturesSettingsLink: View {
+    @EnvironmentObject private var settings: SettingsManager
+
+    var body: some View {
+        SettingsPageLink(page: .experimentalFeatures, title: "实验性功能") {
+            Text(settings.motionCoverEnabled ? "已开启" : "已关闭")
+        }
+    }
+}
+#endif
 
 private struct QualityCacheSettingsLink: View {
     @EnvironmentObject private var settings: SettingsManager
@@ -438,13 +454,6 @@ private struct GeneralSettingsPage: View {
                 }
             } footer: {
                 Text(SiriCapabilityDiagnostics.shared.detailMessage)
-            }
-            if UIDevice.current.userInterfaceIdiom == .phone {
-                Section {
-                    SettingsPageLink(page: .experimentalFeatures, title: "实验性功能") {
-                        Text(settings.motionCoverEnabled ? "已开启" : "已关闭")
-                    }
-                }
             }
         }
         .settingsPageTitle("通用")
