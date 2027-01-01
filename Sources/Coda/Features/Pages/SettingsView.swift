@@ -67,9 +67,6 @@ struct SettingsView: View {
                 SettingsPageLink(page: .shortcuts, title: "快捷键", systemImage: "keyboard")
                 #else
                 SettingsPageLink(page: .general, title: "通用", systemImage: "gearshape")
-                if UIDevice.current.userInterfaceIdiom == .phone {
-                    ExperimentalFeaturesSettingsLink()
-                }
                 #endif
                 QualityCacheSettingsLink()
                 AutoMixSettingsLink()
@@ -86,6 +83,11 @@ struct SettingsView: View {
             }
 
             Section {
+                #if os(iOS)
+                if UIDevice.current.userInterfaceIdiom == .phone {
+                    ExperimentalFeaturesSettingsLink()
+                }
+                #endif
                 SettingsPageLink(page: .runLog, title: "运行日志", systemImage: "list.bullet.rectangle")
                 SettingsPageLink(page: .about, title: "关于", systemImage: "info.circle")
             }
@@ -164,12 +166,12 @@ extension SettingsPageLink where Status == EmptyView {
 }
 
 #if os(iOS)
-/// Root-level entry (same level as 通用), plain white text without an icon.
+/// Root-level entry above 运行日志, with an icon like the other root rows.
 private struct ExperimentalFeaturesSettingsLink: View {
     @EnvironmentObject private var settings: SettingsManager
 
     var body: some View {
-        SettingsPageLink(page: .experimentalFeatures, title: "实验性功能") {
+        SettingsPageLink(page: .experimentalFeatures, title: "实验性功能", systemImage: "flask") {
             Text(settings.motionCoverEnabled ? "已开启" : "已关闭")
         }
     }
