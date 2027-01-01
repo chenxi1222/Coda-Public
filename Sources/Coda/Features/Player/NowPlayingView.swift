@@ -1452,15 +1452,13 @@ struct NowPlayingView: View {
     }
     #endif
 
-    /// Action-bar items with the quick-hub entry pinned at the far right of
-    /// the player footer (replacing the former EQ entry), even if the user
-    /// removed it from their custom bar.
+    /// Action-bar items exactly as configured in Settings › 播放页功能栏自定义:
+    /// selection and order (including the quick-hub entry) follow the custom
+    /// bar, so removing or reordering an item there matches the player footer
+    /// and the settings preview.
     private var effectiveActionBarItems: [PlayerActionBarItem] {
         guard settings.enhancedFeaturesEnabled else { return [.comments, .queue, .lyrics] }
-        var items = settings.playerActionBarItems
-        items.removeAll { $0 == .quickHub }
-        items.append(.quickHub)
-        return items
+        return settings.playerActionBarItems
     }
 
     private func lyricsPanelSelected(singleColumn: Bool) -> Bool {
