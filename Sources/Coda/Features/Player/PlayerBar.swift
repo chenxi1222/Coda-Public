@@ -1029,29 +1029,6 @@ struct VolumeSlider: View {
 }
 
 #if os(iOS)
-/// Align the window-owned dock with the detail column without making the
-/// navigation hierarchy observe every split-view geometry update.
-struct IPadMainColumnPlayerBar: View {
-    @ObservedObject var geometry: MainColumnGeometry
-
-    var body: some View {
-        Group {
-            // A zero-width proposal still lets the fixed-size transport
-            // buttons draw outside the window during the first scene layout.
-            if geometry.layout.width > 0 {
-                IPadDockedPlayerBar()
-                    // Preserve artwork and native controls across rotation;
-                    // changing identity on every width update flashes the dock.
-                    .transaction { $0.animation = nil }
-                    .padding(.horizontal, Theme.Layout.iPadPlayerBarHorizontalMargin)
-                    .padding(.bottom, Theme.Layout.iPadPlayerBarBottomMargin)
-                    .frame(width: geometry.layout.width)
-                    .frame(maxWidth: .infinity, alignment: .trailing)
-            }
-        }
-    }
-}
-
 /// Same shape and contrast rules on supported iPadOS versions; the OS only
 /// changes the material implementation.
 struct IPadFloatingSurface: ViewModifier {
@@ -1066,20 +1043,7 @@ struct IPadFloatingSurface: ViewModifier {
     }
 }
 
-/// A floating playback surface shared by all iPad destinations.
-struct IPadDockedPlayerBar: View {
-    @Environment(\.nowPlayingTransitionNamespace) private var transitionNamespace
-
-    var body: some View {
-        DockedPlayerBar()
-            .modifier(IPadFloatingSurface(isZoomSource: transitionNamespace != nil))
-            .nowPlayingTransitionSource(in: transitionNamespace)
-            .accessibilityIdentifier("iPadPlayerDock")
-    }
-}
-
 #endif
-
 
 /// Pure icon transport button supporting both quick tap-to-cycle and long-press-to-open-menu
 /// while preserving native Coda press scaling, symbol replace transition, bounce, and haptics.

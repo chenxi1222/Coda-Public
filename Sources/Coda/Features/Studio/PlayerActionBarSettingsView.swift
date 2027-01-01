@@ -123,9 +123,9 @@ struct PlayerActionBarSettingsPage: View {
         VStack(alignment: .leading, spacing: 10) {
             HStack(spacing: 8) {
                 HStack(spacing: 4) {
-                    Image(systemName: "airpodspro")
+                    Image(systemName: "iphone")
                         .font(.system(size: 13, weight: .semibold))
-                    Text("设备")
+                    Text("iPhone")
                         .font(.caption.weight(.medium))
                 }
                 .foregroundStyle(.white.opacity(0.75))

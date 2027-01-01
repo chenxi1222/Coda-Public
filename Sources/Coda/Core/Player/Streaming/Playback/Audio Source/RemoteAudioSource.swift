@@ -8,10 +8,6 @@ import AVFoundation
 import Foundation
 import Network
 
-enum RemoteAudioSourceError: Error {
-    case mp4NotSeekable
-}
-
 public class RemoteAudioSource: AudioStreamSource {
     public weak var delegate: AudioStreamSourceDelegate?
 

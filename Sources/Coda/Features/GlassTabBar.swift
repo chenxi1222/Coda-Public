@@ -63,7 +63,6 @@ enum WindowLayout {
     }
 }
 
-
 /// The navigation capsule stays fully expanded; every tab, search included,
 /// is a regular item in it (zhay1 v0.1.703 layout: 推荐 / 探索 / 搜索 / 音乐库).
 struct GlassTabBar: View {
@@ -1061,27 +1060,6 @@ private struct MiniPlayerCurrentRow: View, Equatable {
     }
 }
 
-private struct MiniPlayerAdjacentRow: View, Equatable {
-    let track: MiniPlayerTrackSnapshot
-    let artworkSize: CGFloat
-
-    var body: some View {
-        HStack(spacing: 8) {
-            CachedAsyncImage(url: track.picUrl?.resizedImageURL(128), animated: false)
-                .frame(width: artworkSize, height: artworkSize)
-                .clipShape(RoundedRectangle(cornerRadius: 5, style: .continuous))
-
-            Text(track.name)
-                .font(.footnote.weight(.semibold))
-                .foregroundStyle(.primary)
-                .lineLimit(1)
-                .frame(maxWidth: .infinity, alignment: .leading)
-        }
-        .frame(maxWidth: .infinity, alignment: .leading)
-        .allowsHitTesting(false)
-    }
-}
-
 /// Where the round buttons beside the mini player lead.
 enum LandscapeShortcut: Hashable {
     case tab(IOSTab)
@@ -1123,7 +1101,6 @@ enum LandscapeShortcut: Hashable {
         }
     }
 }
-
 
 /// The iPhone's landscape chrome: the shortcuts gathered into two tab-bar capsules on
 /// either side of the mini player, in place of the tab bar. Laid out against the whole

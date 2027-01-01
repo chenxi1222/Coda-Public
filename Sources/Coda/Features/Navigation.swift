@@ -780,20 +780,4 @@ struct DesktopFloatingSurface: ViewModifier {
     }
 }
 
-private struct DesktopDestinationBackButton: View {
-    @Environment(\.dismiss) private var dismiss
-
-    var body: some View {
-        Button { dismiss() } label: {
-            Image(systemName: "chevron.backward")
-                .font(.body.weight(.semibold))
-                .frame(width: 36, height: 36)
-                .contentShape(Rectangle())
-        }
-        .buttonStyle(.pressable)
-        .foregroundStyle(Theme.accent)
-        .modifier(DesktopFloatingSurface())
-        .accessibilityLabel("返回")
-    }
-}
 #endif
