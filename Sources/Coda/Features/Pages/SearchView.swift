@@ -8,6 +8,7 @@ final class SearchViewModel: ObservableObject {
         case artists = "歌手"
         case albums = "专辑"
         case playlists = "歌单"
+        case users = "用户"
 
         var id: String { rawValue }
     }
@@ -19,6 +20,7 @@ final class SearchViewModel: ObservableObject {
         case .artists: return provider.supports(.searchArtists)
         case .albums: return provider.supports(.searchAlbums)
         case .playlists: return provider.supports(.searchPlaylists)
+        case .users: return SettingsManager.shared.enhancedFeaturesEnabled
         }
     }
 
@@ -104,6 +106,7 @@ final class SearchViewModel: ObservableObject {
     func load(tab: Tab) async {
         let trimmed = query.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !trimmed.isEmpty else { return }
+        if tab == .users { loadedTabs.insert(tab); return }
         isLoadingMoreSongs = false
         songPageError = nil
         loadingCards = []
@@ -861,6 +864,7 @@ private struct SearchResultsView: View {
         case .artists: return model.artists.isEmpty
         case .albums: return model.albums.isEmpty
         case .playlists: return model.playlists.isEmpty
+        case .users: return false
         }
     }
 
@@ -923,6 +927,14 @@ private struct SearchResultsView: View {
                     playlistCards(model.playlists.prefix(visibleCount))
                 }
             }
+            if SettingsManager.shared.enhancedFeaturesEnabled {
+                VStack(alignment: .leading, spacing: HomeLayout.songHeaderSpacing) {
+                    SectionHeader(title: "用户") { model.tab = .users }
+                        .frame(minHeight: HomeLayout.songHeaderHeight)
+                        .padding(.horizontal, Theme.Layout.contentInset)
+                    SocialUserSearchSection(query: query, compactPreview: true)
+                }
+            }
             if currentEmpty, !model.isLoading {
                 EmptyStateView(icon: "magnifyingglass", title: "没有找到相关结果")
                     .frame(minHeight: 300)
@@ -945,6 +957,8 @@ private struct SearchResultsView: View {
                 playlistCards(model.playlists)
             }
             .padding(.horizontal, Theme.Layout.contentInset)
+        case .users:
+            SocialUserSearchSection(query: query, compactPreview: false)
         }
     }
 

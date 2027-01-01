@@ -177,6 +177,9 @@ enum Destination: Hashable {
     case neteasePodcasts
     case neteasePodcast(NeteasePodcastRadio)
     case mergedCollection
+    case socialFeed
+    case socialUser(SocialUser)
+    case socialPlaylist(SocialPlaylistSummary)
 }
 
 extension Destination {
@@ -292,6 +295,12 @@ struct DestinationsModifier: ViewModifier {
             AccountDetailsView(rankingOnly: true)
         case .listeningReport:
             ListeningReportView()
+        case .socialFeed:
+            SocialFeedView()
+        case .socialUser(let user):
+            SocialUserProfileView(initialUser: user)
+        case .socialPlaylist(let playlist):
+            SocialPlaylistView(playlist: playlist)
         case .collections:
             CollectionsView()
         case .recentCollections:

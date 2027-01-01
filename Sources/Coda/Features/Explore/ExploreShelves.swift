@@ -30,12 +30,17 @@ struct ExploreView: View {
 struct ExploreShelves: View {
     @EnvironmentObject private var account: AccountStore
     @ObservedObject private var catalog = ExploreCatalog.shared
+    @ObservedObject private var settings = SettingsManager.shared
     @State private var group: ExploreShelfGroup = .featured
     private var phoneLayout = PhonePageLayout()
 
     var body: some View {
         let categories = catalog.categories.filter { $0.group == group }
         PageSectionStack(spacing: HomeLayout.sectionSpacing) {
+            if settings.enhancedFeaturesEnabled && settings.socialDiscoveryEnabled {
+                SocialFeedEntryBanner()
+                    .pageSection(kind: "social-feed-banner", estimatedHeight: 72)
+            }
             groupChips
                 .pageSection(kind: "explore-groups", estimatedHeight: 44)
                 .aboveHorizontalScroller()

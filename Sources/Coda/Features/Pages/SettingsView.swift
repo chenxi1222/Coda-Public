@@ -1184,6 +1184,13 @@ private struct InterfaceSwitchesSection: View {
                         .font(.caption).foregroundStyle(.secondary)
                 }
             }
+            Toggle(isOn: $settings.socialDiscoveryEnabled) {
+                VStack(alignment: .leading, spacing: 2) {
+                    Text("动态与关注入口")
+                    Text("音乐库显示跨平台动态广场、个人主页与关注更新。关闭后仍可在搜索页直接搜用户。")
+                        .font(.caption).foregroundStyle(.secondary)
+                }
+            }
             HostSwitch(.returnToTrack, "封面流停留 5 秒回到当前歌", "滑动 Browse 后松手 5 秒自动归位。")
             #if os(iOS)
             HostSwitch(.exploreFocus, "再点探索自动聚焦搜索框", "适用于 iPhone 自定义底栏。")

@@ -96,10 +96,9 @@ final class HomeViewModel: ObservableObject {
             defer { if refreshGate.isCurrent(ticket) { loadingModules.remove(.toplists) } }
             guard let charts = try? await MusicLibrary.toplists(), acceptContent() else { return false }
             let ordered = Self.leadingFirst(charts)
-            await withTaskGroup(of: Void.self) { group in
-                for chart in ordered.prefix(3) {
-                    group.addTask { await self.loadToplistTracks(id: chart.id, force: force) }
-                }
+            // Sequential: MainActor TaskGroup hand-back can crash on iOS 27.
+            for chart in ordered.prefix(3) {
+                await loadToplistTracks(id: chart.id, force: force)
             }
             guard acceptContent() else { return false }
             toplists = ordered

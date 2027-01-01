@@ -358,6 +358,7 @@ final class LocalSyncBackupManager: ObservableObject {
         AudioStudioManager.shared.reloadFromDisk()
         await ListeningLog.shared.reloadFromDisk()
         await LocalPlaybackHistory.shared.reloadFromDisk()
+        SocialFollowStore.shared.reloadFromDisk()
 
         // 4. Restore plugin indexes & packages (best-effort so accounts/settings never fail).
         var restoredPlugins = 0

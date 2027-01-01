@@ -22,16 +22,16 @@ struct ListeningReportShareSheet: View {
                             .font(.caption.weight(.semibold))
                             .foregroundStyle(.secondary)
                         Spacer()
-                        if settings.effectiveReportPosterAuthorName != "7obu" {
-                            Button("恢复 7obu") {
-                                settings.reportPosterAuthorName = "7obu"
+                        if settings.effectiveReportPosterAuthorName != "Chenxi1222" {
+                            Button("恢复 Chenxi1222") {
+                                settings.reportPosterAuthorName = "Chenxi1222"
                             }
                             .font(.caption.weight(.medium))
                             .buttonStyle(.bordered)
                             .controlSize(.mini)
                         }
                     }
-                    TextField("输入你的署名（默认 7obu）", text: $settings.reportPosterAuthorName)
+                    TextField("输入你的署名（默认 Chenxi1222）", text: $settings.reportPosterAuthorName)
                         .textFieldStyle(.roundedBorder)
                 }
                 .frame(maxWidth: 340)

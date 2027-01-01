@@ -896,27 +896,18 @@ final class AggregateRoamingService: ObservableObject {
         var results: [String: LaneFetchResult] = [:]
         var didEarlyStart = false
 
-        await withTaskGroup(of: LaneFetchResult.self) { group in
-            for lane in lanes {
-                group.addTask { [weak self] in
-                    guard let self else {
-                        return LaneFetchResult(lane: lane, tracks: [], error: nil)
-                    }
-                    return await self.fetchSingleLaneWithTimeout(
-                        lane: lane,
-                        taste: taste,
-                        tasteBoost: tasteBoost,
-                        excludingTracks: excludingTracks
-                    )
-                }
-            }
-
-            for await result in group {
-                results[result.lane.key] = result
-                if !didEarlyStart, let earlyStart, !result.tracks.isEmpty {
-                    didEarlyStart = true
-                    earlyStart(result.tracks)
-                }
+        // Sequential: MainActor TaskGroup hand-back can crash on iOS 27.
+        for lane in lanes {
+            let result = await fetchSingleLaneWithTimeout(
+                lane: lane,
+                taste: taste,
+                tasteBoost: tasteBoost,
+                excludingTracks: excludingTracks
+            )
+            results[result.lane.key] = result
+            if !didEarlyStart, let earlyStart, !result.tracks.isEmpty {
+                didEarlyStart = true
+                earlyStart(result.tracks)
             }
         }
         return results

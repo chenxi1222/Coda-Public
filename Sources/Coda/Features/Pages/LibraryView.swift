@@ -7,6 +7,7 @@ struct LibraryView: View {
     @Environment(\.openDestination) private var openDestination
     @EnvironmentObject private var account: AccountStore
     @ObservedObject private var aggregate = AggregateMode.shared
+    @ObservedObject private var settings = SettingsManager.shared
     @State private var showSettings = false
     @State private var showLibraryVisibility = false
 
@@ -157,7 +158,7 @@ struct LibraryView: View {
     }
 
     private var profileExtras: [LibraryShortcut] {
-        [
+        var extras: [LibraryShortcut] = [
             LibraryShortcut(title: String(localized: "云盘"), icon: "icloud", isDisabled: !aggregate.hasCloud) {
                 openPhoneShortcut(.cloud)
             },
@@ -165,6 +166,12 @@ struct LibraryView: View {
                 openPhoneShortcut(.listeningReport, requiresLogin: false)
             }
         ]
+        if settings.enhancedFeaturesEnabled && settings.socialDiscoveryEnabled {
+            extras.append(LibraryShortcut(title: String(localized: "动态与关注"), icon: "sparkles.rectangle.stack") {
+                openPhoneShortcut(.socialFeed, requiresLogin: false)
+            })
+        }
+        return extras
     }
 }
 

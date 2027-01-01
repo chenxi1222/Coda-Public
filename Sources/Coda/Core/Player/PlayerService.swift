@@ -786,7 +786,11 @@ final class PlayerService: ObservableObject {
             if !network.connected {
                 self?.cancelStallRecovery()
             }
+            if network.connected {
+                PlatformCloudSyncManager.shared.scheduleFlushIfNeeded()
+            }
         }
+        PlatformCloudSyncManager.shared.autoPullIfStale()
         observePrefetchInputs()
         setUpAutoMix()
         // Check the total storage budget on launch without blocking startup.

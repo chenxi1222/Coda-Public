@@ -27,7 +27,7 @@ class PlatformQRLogin: ObservableObject {
         let name: String
     }
 
-    struct Confirmed {
+    struct Confirmed: Sendable {
         let credentials: [String: String]
         let nickname: String
     }
@@ -98,7 +98,7 @@ class PlatformQRLogin: ObservableObject {
         return (4...8).contains(digits.count) ? digits : nil
     }
 
-    enum PollResult {
+    enum PollResult: Sendable {
         case waiting, scanned, expired
         case error(String)
         case success(Confirmed)

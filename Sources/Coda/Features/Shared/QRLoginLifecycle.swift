@@ -49,15 +49,16 @@ enum QRLoginForeground {
     /// until the request timeout and the sheet would not react after the user
     /// confirmed in the official app. The request is dropped and a transient
     /// error thrown, so the loop asks again at once with the same code.
-    static func request<T>(_ operation: @escaping @MainActor () async throws -> T) async throws -> T {
+    nonisolated static func request<T: Sendable>(_ operation: @escaping @MainActor () async throws -> T) async throws -> T {
         #if os(iOS)
+        // Group runs off the main actor (iOS 27 MainActor TaskGroup hand-back crash).
         return try await withThrowingTaskGroup(of: T?.self) { group in
             group.addTask { @MainActor in try await operation() }
-            group.addTask { @MainActor in
-                var wasAway = UIApplication.shared.applicationState != .active
+            group.addTask {
+                var wasAway = await MainActor.run { UIApplication.shared.applicationState != .active }
                 while true {
                     try await Task.sleep(for: .milliseconds(250))
-                    let active = UIApplication.shared.applicationState == .active
+                    let active = await MainActor.run { UIApplication.shared.applicationState == .active }
                     if !active { wasAway = true } else if wasAway { break }
                 }
                 throw URLError(.networkConnectionLost)
@@ -69,7 +70,7 @@ enum QRLoginForeground {
             throw CancellationError()
         }
         #else
-        return try await operation()
+        return try await MainActor.run { try await operation() }
         #endif
     }
 

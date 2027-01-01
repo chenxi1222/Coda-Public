@@ -457,7 +457,6 @@ final class SettingsManager: ObservableObject {
         static let showRomaji = "settings.showLyricsRomaji"  // migrated to `annotation`
         static let annotation = "settings.lyricsAnnotation"
         static let verbatimLyrics = "settings.verbatimLyrics"
-        static let fmMode = "settings.fmMode"
         /// Removed settings from older builds, deleted at launch.
         static let legacySourceKeys = ["settings.enableUnblock", "settings.enabledUnblockSources"]
         static let autoCheckUpdates = "settings.autoCheckUpdates"
@@ -509,6 +508,8 @@ final class SettingsManager: ObservableObject {
         static let ripple2Duration = "settings.ripple2Duration"
         static let ripple2Softness = "settings.ripple2Softness"
         static let aggregateRoamingEnabled = "settings.aggregateRoamingEnabled"
+        static let platformCloudSyncEnabled = "settings.platformCloudSyncEnabled"
+        static let socialDiscoveryEnabled = "settings.socialDiscoveryEnabled"
         static let aggregateRoamingProviders = "settings.aggregateRoamingProviders"
         static let aggregateRoamingModes = "settings.aggregateRoamingModes"
         static let aggregateRoamingSelections = "settings.aggregateRoamingSelections"
@@ -1464,6 +1465,21 @@ final class SettingsManager: ObservableObject {
         }
     }
 
+    @Published var platformCloudSyncEnabled: Bool {
+        didSet {
+            RunLog.setting("平台云端双向同步", oldValue, platformCloudSyncEnabled)
+            UserDefaults.standard.set(platformCloudSyncEnabled, forKey: Keys.platformCloudSyncEnabled)
+        }
+    }
+
+    /// Shows cross-platform social discovery entries (动态广场 / 搜索用户 / 关注更新). Default OFF.
+    @Published var socialDiscoveryEnabled: Bool {
+        didSet {
+            RunLog.setting("跨平台动态与关注入口", oldValue, socialDiscoveryEnabled)
+            UserDefaults.standard.set(socialDiscoveryEnabled, forKey: Keys.socialDiscoveryEnabled)
+        }
+    }
+
     /// Empty array = use all signed-in platforms; non-empty = explicit subset of `MusicProvider.rawValue`.
     @Published var aggregateRoamingProviders: [String] {
         didSet {
@@ -1867,13 +1883,13 @@ final class SettingsManager: ObservableObject {
     @Published var reportPosterAuthorName: String {
         didSet {
             let trimmed = reportPosterAuthorName.trimmingCharacters(in: .whitespacesAndNewlines)
-            UserDefaults.standard.set(trimmed.isEmpty ? "7obu" : trimmed, forKey: Keys.reportPosterAuthorName)
+            UserDefaults.standard.set(trimmed.isEmpty ? "Chenxi1222" : trimmed, forKey: Keys.reportPosterAuthorName)
         }
     }
 
     var effectiveReportPosterAuthorName: String {
         let trimmed = reportPosterAuthorName.trimmingCharacters(in: .whitespacesAndNewlines)
-        return trimmed.isEmpty ? "7obu" : trimmed
+        return trimmed.isEmpty ? "Chenxi1222" : trimmed
     }
 
     /// Reloads portable published settings after a local backup import so UI
@@ -1913,6 +1929,8 @@ final class SettingsManager: ObservableObject {
         if let v = defaults.object(forKey: Keys.chorusPreviewModeEnabled) as? Bool { chorusPreviewModeEnabled = v }
         if let v = defaults.object(forKey: Keys.mergedCollectionEnabled) as? Bool { mergedCollectionEnabled = v }
         if let v = defaults.object(forKey: Keys.aggregateRoamingEnabled) as? Bool { aggregateRoamingEnabled = v }
+        platformCloudSyncEnabled = defaults.object(forKey: Keys.platformCloudSyncEnabled) as? Bool ?? true
+        socialDiscoveryEnabled = defaults.object(forKey: Keys.socialDiscoveryEnabled) as? Bool ?? false
         if let v = defaults.object(forKey: Keys.lowPowerMode) as? Bool { lowPowerMode = v }
         if let v = defaults.object(forKey: Keys.desktopLyrics) as? Bool { showDesktopLyrics = v }
         if let v = defaults.object(forKey: Keys.tapArtworkToToggleLyrics) as? Bool { tapArtworkToToggleLyrics = v }
@@ -2071,6 +2089,8 @@ final class SettingsManager: ObservableObject {
         ripple2Duration = min(max(defaults.object(forKey: Keys.ripple2Duration) as? Double ?? 2.0, 0.6), 4.0)
         ripple2Softness = min(max(defaults.object(forKey: Keys.ripple2Softness) as? Double ?? 100, 20), 240)
         aggregateRoamingEnabled = defaults.object(forKey: Keys.aggregateRoamingEnabled) as? Bool ?? true
+        platformCloudSyncEnabled = defaults.object(forKey: Keys.platformCloudSyncEnabled) as? Bool ?? true
+        socialDiscoveryEnabled = defaults.object(forKey: Keys.socialDiscoveryEnabled) as? Bool ?? false
         aggregateRoamingProviders = defaults.stringArray(forKey: Keys.aggregateRoamingProviders) ?? []
         aggregateRoamingModes = (defaults.dictionary(forKey: Keys.aggregateRoamingModes) as? [String: String]) ?? [:]
         if let selData = defaults.data(forKey: Keys.aggregateRoamingSelections),
@@ -2162,7 +2182,7 @@ final class SettingsManager: ObservableObject {
         hiddenLibraryPodcastIDs = Set((defaults.array(forKey: Keys.hiddenLibraryPodcastIDs) as? [Int]) ?? [])
         let storedReportAuthor = defaults.string(forKey: Keys.reportPosterAuthorName)?
             .trimmingCharacters(in: .whitespacesAndNewlines)
-        reportPosterAuthorName = (storedReportAuthor?.isEmpty == false) ? storedReportAuthor! : "7obu"
+        reportPosterAuthorName = (storedReportAuthor?.isEmpty == false) ? storedReportAuthor! : "Chenxi1222"
     }
 }
 
