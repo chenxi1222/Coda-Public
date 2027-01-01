@@ -95,7 +95,7 @@ struct PlatformPlaylistsView: View {
                     }
                     .padding(.horizontal, Theme.Layout.contentInset)
                 }
-                if provider == .netease && settings.showLibraryPodcastsSection && account.isLoggedIn(on: .netease) {
+                if provider == .netease && account.isLoggedIn(on: .netease) {
                     NeteasePodcastLibraryShelf(inset: Theme.Layout.contentInset)
                 }
                 PlayerClearanceSpacer()
@@ -329,16 +329,14 @@ struct AggregateLibrarySections: View {
         if !phoneRedesign {
             recentCollectionsIfEnabled
         }
-        if settings.showLibraryPlaylistsSection {
-            playlistSection
-        }
+        playlistSection
         if phoneRedesign {
             recentCollectionsIfEnabled
         }
-        if (phoneRedesign || layout == .merged) && settings.showLibraryPodcastsSection && account.isLoggedIn(on: .netease) {
+        if (phoneRedesign || layout == .merged) && account.isLoggedIn(on: .netease) {
             NeteasePodcastLibraryShelf(inset: inset)
         }
-        if settings.showLibraryAlbumsSection && !collections.albums.isEmpty { albumSection }
+        if !collections.albums.isEmpty { albumSection }
     }
 
     @ViewBuilder
@@ -635,7 +633,7 @@ struct AggregateLibrarySections: View {
                     .padding(.horizontal, inset)
                 }
             }
-            if !collapsed, provider == .netease && settings.showLibraryPodcastsSection && account.isLoggedIn(on: .netease) {
+            if !collapsed, provider == .netease && account.isLoggedIn(on: .netease) {
                 NeteasePodcastLibraryShelf(inset: inset)
                     .padding(.top, Theme.Spacing.small)
             }

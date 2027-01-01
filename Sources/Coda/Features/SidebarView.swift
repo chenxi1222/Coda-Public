@@ -11,7 +11,7 @@ struct AccountDetailsView: View {
     @State private var displayedAccount: String?
     @State private var displayedRecordsKey = ""
     @State private var statisticsRevision = 0
-    @State private var week = true
+    @State private var week = false
     /// The period of a platform with its own ranking periods (`PlatformRankingPeriods`).
     @State private var rankPeriod = 2
     @State private var records: [PlayRecordItem] = []
@@ -26,7 +26,7 @@ struct AccountDetailsView: View {
 
     var body: some View {
         Group {
-            if rankingOnly ? account.profile != nil : aggregate.hasLibrary {
+            if rankingOnly ? (account.profile != nil || rankingProvider != nil) : aggregate.hasLibrary {
                 ProfileDetailPage(artworkBackdropURL: rankingOnly ? account.profile?.avatarUrl : libraryEntries.first?.avatarURL,
                                   usesArtworkBackdrop: true) {
                     if !rankingOnly {
@@ -35,16 +35,23 @@ struct AccountDetailsView: View {
                             .padding(.top, Theme.Spacing.component)
                             .accessibilityIdentifier("accountPageHeader")
                     }
-                    if rankingOnly, account.provider.supports(.playRanking) {
-                        rankingHeader.padding(.horizontal, layout.contentInset)
-                        rankingSongs
+                    if rankingOnly {
+                        if rankingProvider != nil {
+                            rankingHeader.padding(.horizontal, layout.contentInset)
+                            rankingSongs
+                        } else {
+                            EmptyStateView(icon: "chart.bar.xaxis", title: "暂无可用的听歌排行",
+                                           subtitle: "当前已登录平台不支持听歌排行，登录支持排行的平台后可在这里查看")
+                                .frame(maxWidth: .infinity, minHeight: 220)
+                                .padding(.horizontal, layout.contentInset)
+                        }
                     }
                     if !rankingOnly {
                         AggregateLibrarySections(sectionSpacing: layout.sectionSpacing)
                     }
                     PlayerClearanceSpacer()
                 }
-                .id(rankingOnly ? account.profile.map { String($0.userId) } : libraryEntries.map(\.provider.rawValue).joined())
+                .id(rankingOnly ? rankingIdentity : libraryEntries.map(\.provider.rawValue).joined())
                 .accessibilityIdentifier("accountProfileScroll")
             } else {
                 #if os(iOS)
@@ -83,7 +90,7 @@ struct AccountDetailsView: View {
             // Playback reports invalidate statistics even inside their normal cache lifetime.
             statisticsRevision += 1
         }
-        .panelRefresh(key: "account:\(week):\(rankPeriod):\(account.libraryRevision):\(statisticsRevision)") { force in
+        .panelRefresh(key: "account:\(rankingIdentity):\(week):\(rankPeriod):\(account.libraryRevision):\(statisticsRevision)") { force in
             if displayedAccount != MusicProviderContext.shared.authenticationKey {
                 displayedAccount = MusicProviderContext.shared.authenticationKey
                 detail = nil; records = []; detailFailed = false
@@ -98,6 +105,26 @@ struct AccountDetailsView: View {
     }
 
     private var libraryEntries: [LibraryAccountEntry] { LibraryAccountEntry.enabled }
+
+    /// The account whose ranking is shown: the primary platform when it
+    /// supports rankings, otherwise the first signed-in, enabled platform
+    /// that does (in the user's platform order). The primary platform is
+    /// never switched just to read another account's ranking.
+    private var rankingProvider: MusicProvider? {
+        if account.provider.supports(.playRanking), account.isLoggedIn { return account.provider }
+        return aggregate.providers.first { $0.supports(.playRanking) }
+    }
+
+    private var rankingUserID: Int? {
+        guard let provider = rankingProvider else { return nil }
+        if provider == account.provider { return account.profile?.userId }
+        return aggregate.userID(of: provider).flatMap(Int.init)
+    }
+
+    private var rankingIdentity: String {
+        guard let provider = rankingProvider else { return "ranking:none" }
+        return "ranking:\(provider.rawValue):\(rankingUserID.map(String.init) ?? "unknown")"
+    }
 
     /// Every enabled account side by side, in the user's platform order.
     private var libraryHeader: some View {
@@ -200,7 +227,7 @@ struct AccountDetailsView: View {
 
     /// A platform's own ranking periods; a plugin platform without any has none.
     private var ownRankingPeriods: (any PlatformRankingPeriods)? {
-        (account.provider.platform as? any PlatformRankingPeriods).flatMap { $0.rankingPeriods.isEmpty ? nil : $0 }
+        (rankingProvider?.platform as? any PlatformRankingPeriods).flatMap { $0.rankingPeriods.isEmpty ? nil : $0 }
     }
 
     @ViewBuilder
@@ -276,14 +303,18 @@ struct AccountDetailsView: View {
 
     @MainActor
     private func loadRecords(force: Bool = true) async {
-        guard account.provider.supports(.playRanking), account.isLoggedIn, let uid = account.profile?.userId else {
+        guard let provider = rankingProvider else {
+            records = []
+            displayedRecordsKey = ""
+            recordError = nil
             isLoadingRecords = false
             return
         }
         let requestedWeek = week
         let period = rankPeriod
-        let binding = MusicProviderContext.shared.authenticationKey
-        let key = "\(binding ?? "guest"):\(uid):\(week):\(period)"
+        let requestedUserID = rankingUserID
+        let uid = requestedUserID ?? 0
+        let key = "\(provider.rawValue):\(uid):\(week):\(period)"
         guard let ticket = recordsRefresh.begin(key: "\(key):\(SidebarResources.playbackRevision):\(statisticsRevision)", lifetime: 300, force: force) else { return }
         if displayedRecordsKey != key { records = []; displayedRecordsKey = key }
         recordError = nil
@@ -295,14 +326,20 @@ struct AccountDetailsView: View {
         }
         do {
             let ranking = ownRankingPeriods
-            let fetched = try await (ranking != nil ? ranking!.listeningRank(period: period)
-                : MusicLibrary.playRecords(uid: uid, week: requestedWeek))
-            guard recordsRefresh.accepts(ticket), MusicProviderContext.shared.authenticationKey == binding, week == requestedWeek, rankPeriod == period else { return }
+            let fetched = try await MusicProviderContext.scope(provider) {
+                if let ranking {
+                    return try await ranking.listeningRank(period: period)
+                }
+                return try await MusicLibrary.playRecords(uid: uid, week: requestedWeek)
+            }
+            guard recordsRefresh.accepts(ticket), rankingProvider == provider, rankingUserID == requestedUserID,
+                  week == requestedWeek, rankPeriod == period else { return }
             records = fetched
             success = true
             isLoadingRecords = false
         } catch {
-            guard recordsRefresh.accepts(ticket), MusicProviderContext.shared.authenticationKey == binding, week == requestedWeek, rankPeriod == period else { return }
+            guard recordsRefresh.accepts(ticket), rankingProvider == provider, rankingUserID == requestedUserID,
+                  week == requestedWeek, rankPeriod == period else { return }
             recordError = "听歌排行加载失败，请重试"
             isLoadingRecords = false
         }

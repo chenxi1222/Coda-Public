@@ -563,9 +563,6 @@ final class SettingsManager: ObservableObject {
         static let localPlaylistsEnabled = "settings.localPlaylistsEnabled"
         static let homeSnapshotCacheEnabled = "settings.homeSnapshotCacheEnabled"
         static let showRecentCollectionsSection = "settings.showRecentCollectionsSection"
-        static let showLibraryPlaylistsSection = "settings.showLibraryPlaylistsSection"
-        static let showLibraryPodcastsSection = "settings.showLibraryPodcastsSection"
-        static let showLibraryAlbumsSection = "settings.showLibraryAlbumsSection"
         static let hideHomePlaylistsAndRadios = "settings.hideHomePlaylistsAndRadios"
     }
 
@@ -1209,29 +1206,6 @@ final class SettingsManager: ObservableObject {
         }
     }
 
-    /// Shows the playlists section inside Library (default ON, #53).
-    @Published var showLibraryPlaylistsSection: Bool {
-        didSet {
-            RunLog.setting("音乐库显示歌单分区", oldValue, showLibraryPlaylistsSection)
-            UserDefaults.standard.set(showLibraryPlaylistsSection, forKey: Keys.showLibraryPlaylistsSection)
-        }
-    }
-
-    /// Shows the NetEase podcasts shelf inside Library (default ON, #53).
-    @Published var showLibraryPodcastsSection: Bool {
-        didSet {
-            RunLog.setting("音乐库显示播客分区", oldValue, showLibraryPodcastsSection)
-            UserDefaults.standard.set(showLibraryPodcastsSection, forKey: Keys.showLibraryPodcastsSection)
-        }
-    }
-
-    /// Shows the saved albums shelf inside Library (default ON, #53).
-    @Published var showLibraryAlbumsSection: Bool {
-        didSet {
-            RunLog.setting("音乐库显示收藏专辑分区", oldValue, showLibraryAlbumsSection)
-            UserDefaults.standard.set(showLibraryAlbumsSection, forKey: Keys.showLibraryAlbumsSection)
-        }
-    }
 
     /// Caches Home first-screen snapshot on disk so cold relaunch opens instantaneously without blank wait.
     @Published var homeSnapshotCacheEnabled: Bool {
@@ -1934,9 +1908,6 @@ final class SettingsManager: ObservableObject {
         if let v = defaults.object(forKey: Keys.lowPowerMode) as? Bool { lowPowerMode = v }
         if let v = defaults.object(forKey: Keys.desktopLyrics) as? Bool { showDesktopLyrics = v }
         if let v = defaults.object(forKey: Keys.tapArtworkToToggleLyrics) as? Bool { tapArtworkToToggleLyrics = v }
-        if let v = defaults.object(forKey: Keys.showLibraryPlaylistsSection) as? Bool { showLibraryPlaylistsSection = v }
-        if let v = defaults.object(forKey: Keys.showLibraryPodcastsSection) as? Bool { showLibraryPodcastsSection = v }
-        if let v = defaults.object(forKey: Keys.showLibraryAlbumsSection) as? Bool { showLibraryAlbumsSection = v }
         if let v = defaults.object(forKey: Keys.bluetoothDeviceLyricsEnabled) as? Bool
             ?? defaults.object(forKey: Keys.carBluetoothLyricsEnabled) as? Bool { bluetoothDeviceLyricsEnabled = v }
         customAudioSourceOrderEnabled = defaults.object(forKey: Keys.customAudioSourceOrderEnabled) as? Bool ?? false
@@ -2022,9 +1993,6 @@ final class SettingsManager: ObservableObject {
         localAudioLibraryEnabled = defaults.object(forKey: Keys.localAudioLibraryEnabled) as? Bool ?? false
         localPlaylistsEnabled = defaults.object(forKey: Keys.localPlaylistsEnabled) as? Bool ?? false
         showRecentCollectionsSection = defaults.object(forKey: Keys.showRecentCollectionsSection) as? Bool ?? false
-        showLibraryPlaylistsSection = defaults.object(forKey: Keys.showLibraryPlaylistsSection) as? Bool ?? true
-        showLibraryPodcastsSection = defaults.object(forKey: Keys.showLibraryPodcastsSection) as? Bool ?? true
-        showLibraryAlbumsSection = defaults.object(forKey: Keys.showLibraryAlbumsSection) as? Bool ?? true
         homeSnapshotCacheEnabled = defaults.object(forKey: Keys.homeSnapshotCacheEnabled) as? Bool ?? true
         hideHomePlaylistsAndRadios = defaults.object(forKey: Keys.hideHomePlaylistsAndRadios) as? Bool ?? false
         compactFeaturedCards = defaults.object(forKey: Keys.compactFeaturedCards) as? Bool ?? false
