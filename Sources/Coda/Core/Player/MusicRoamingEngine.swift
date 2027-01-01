@@ -402,7 +402,7 @@ final class MusicRoamingEngine: ObservableObject {
         // 3. Cached cloud playlists snapshots (fast disk read, zero network)
         if let scope = AccountStore.shared.offlineScope {
             for summary in AccountStore.shared.userPlaylists.prefix(12) {
-                if let snap = PlaylistSnapshotStore.shared.load(id: summary.id, scope: scope) {
+                if let snap = await PlaylistSnapshotStore.shared.load(id: summary.id, scope: scope) {
                     let originID = "playlist:\(summary.id)"
                     let isFavList = AccountStore.shared.likedSongsPlaylist?.id == summary.id
                     for track in snap.detail.tracks {
