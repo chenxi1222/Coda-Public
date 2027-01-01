@@ -113,14 +113,22 @@ final class AggregateRoamingService: ObservableObject {
 
     // MARK: - Directory & Multi-Lane Selection
 
-    /// Synchronous baseline directory (including cached Qishui scenes), always ready without waiting on network.
-    func rebuildDirectorySync() {
+    /// Pure, side-effect-free directory snapshot safe to read from SwiftUI view bodies.
+    private func buildDirectorySnapshot() -> [MusicProvider: [AggregateListeningMode]] {
         let providers = orderedAvailableProviders
         var next: [MusicProvider: [AggregateListeningMode]] = [:]
         for provider in providers {
             next[provider] = buildModes(for: provider, qishuiScenes: cachedQishuiScenes())
         }
-        directory = next
+        return next
+    }
+
+    /// Synchronous baseline directory (including cached Qishui scenes), always ready without waiting on network.
+    func rebuildDirectorySync() {
+        let next = buildDirectorySnapshot()
+        if directory != next {
+            directory = next
+        }
     }
 
     /// Refreshes dynamic listening modes (such as Qishui scene music channels) asynchronously.
@@ -274,8 +282,9 @@ final class AggregateRoamingService: ObservableObject {
     }
 
     /// Effective multi-lane selection map (`provider.rawValue -> [modeID]`), migrating legacy settings if needed.
+    /// Pure read: never mutates `@Published var directory` during SwiftUI view evaluation.
     var effectiveSelection: [String: [String]] {
-        if directory.isEmpty { rebuildDirectorySync() }
+        let resolvedDirectory = directory.isEmpty ? buildDirectorySnapshot() : directory
         let settings = SettingsManager.shared
         let stored = settings.aggregateRoamingSelections
         if !stored.isEmpty {
@@ -288,16 +297,17 @@ final class AggregateRoamingService: ObservableObject {
             return AggregateFeedMixer.fromLegacySingleModes(
                 providers: providers,
                 legacyModes: settings.aggregateRoamingModes,
-                directory: directory
+                directory: resolvedDirectory
             )
         }
-        return AggregateFeedMixer.defaultSelection(directory: directory)
+        return AggregateFeedMixer.defaultSelection(directory: resolvedDirectory)
     }
 
     var activeLanes: [AggregateRoamingLane] {
-        AggregateFeedMixer.lanes(
+        let resolvedDirectory = directory.isEmpty ? buildDirectorySnapshot() : directory
+        return AggregateFeedMixer.lanes(
             selection: effectiveSelection,
-            directory: directory,
+            directory: resolvedDirectory,
             providerOrder: orderedAvailableProviders
         )
     }

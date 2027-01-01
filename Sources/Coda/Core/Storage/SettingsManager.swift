@@ -484,6 +484,15 @@ final class SettingsManager: ObservableObject {
         static let mainWindowAmbientBackground = "settings.showMainWindowAmbientBackground"
         static let mainWindowAmbientBackgroundIntensity = "settings.mainWindowAmbientBackgroundIntensity"
         static let enableAudioCache = "settings.enableAudioCache"
+        static let crossPlatformCacheReuseEnabled = "settings.crossPlatformCacheReuseEnabled"
+        static let customAudioSourceOrderEnabled = "settings.customAudioSourceOrderEnabled"
+        static let audioSourceOrder = "settings.audioSourceOrder"
+        static let disabledAudioSourcePlatforms = "settings.disabledAudioSourcePlatforms"
+        static let customLyricsSourceOrderEnabled = "settings.customLyricsSourceOrderEnabled"
+        static let lyricsSourceOrder = "settings.lyricsSourceOrder"
+        static let disabledLyricsSources = "settings.disabledLyricsSources"
+        static let alphabetIndexBarEnabled = "settings.alphabetIndexBarEnabled"
+        static let artistBioAndLatestReleaseEnabled = "settings.artistBioAndLatestReleaseEnabled"
         static let audioCacheSizeMB = "settings.audioCacheSizeMB"
         static let audioCacheAutomatic = "settings.audioCacheAutomatic"
         static let storageLimitIncludedCategories = "settings.storageLimitIncludedCategories"
@@ -568,6 +577,7 @@ final class SettingsManager: ObservableObject {
         didSet {
             RunLog.setting("播放音质", oldValue, audioQuality)
             UserDefaults.standard.set(audioQuality.rawValue, forKey: Keys.quality)
+            if oldValue != audioQuality { AudioCache.invalidateBestOffers() }
             storeActiveLevel()
         }
     }
@@ -576,6 +586,7 @@ final class SettingsManager: ObservableObject {
         didSet {
             RunLog.setting("始终最高音质", oldValue, alwaysHighestAudioQuality)
             UserDefaults.standard.set(alwaysHighestAudioQuality, forKey: Keys.highestQuality)
+            if oldValue != alwaysHighestAudioQuality { AudioCache.invalidateBestOffers() }
             storeActiveLevel()
         }
     }
@@ -604,7 +615,7 @@ final class SettingsManager: ObservableObject {
     /// Asks for the spatial mix (Dolby Atmos and the like) first, whatever
     /// the slider says, and plays the slider's tier when a song has none.
     @Published var preferSpatialAudio: Bool {
-        didSet { RunLog.setting("优先空间音频", oldValue, preferSpatialAudio); UserDefaults.standard.set(preferSpatialAudio, forKey: Keys.preferSpatialAudio) }
+        didSet { RunLog.setting("优先空间音频", oldValue, preferSpatialAudio); UserDefaults.standard.set(preferSpatialAudio, forKey: Keys.preferSpatialAudio); if oldValue != preferSpatialAudio { AudioCache.invalidateBestOffers() } }
     }
 
     nonisolated static let stallAutoSwitchThresholdRange = 2...5
@@ -642,7 +653,7 @@ final class SettingsManager: ObservableObject {
     }
 
     @Published var playbackSourceMode: PlaybackSourceMode {
-        didSet { RunLog.setting("音源模式", oldValue, playbackSourceMode); UserDefaults.standard.set(playbackSourceMode.rawValue, forKey: Keys.sourceMode) }
+        didSet { RunLog.setting("音源模式", oldValue, playbackSourceMode); UserDefaults.standard.set(playbackSourceMode.rawValue, forKey: Keys.sourceMode); if oldValue != playbackSourceMode { AudioCache.invalidateBestOffers() } }
     }
 
     private var isApplyingLevel = false
@@ -729,6 +740,161 @@ final class SettingsManager: ObservableObject {
     /// retain completed remote playback for future requests.
     @Published var enableAudioCache: Bool {
         didSet { RunLog.setting("歌曲缓存", oldValue, enableAudioCache); UserDefaults.standard.set(enableAudioCache, forKey: Keys.enableAudioCache) }
+    }
+
+    /// Reuses cached or downloaded audio across different platforms when title, artist, album, version and duration match.
+    @Published var crossPlatformCacheReuseEnabled: Bool {
+        didSet {
+            RunLog.setting("跨平台音频缓存与下载复用", oldValue, crossPlatformCacheReuseEnabled)
+            UserDefaults.standard.set(crossPlatformCacheReuseEnabled, forKey: Keys.crossPlatformCacheReuseEnabled)
+        }
+    }
+
+    /// Enables custom drag-reordered priority and per-source switches for official platforms & custom audio sources.
+    @Published var customAudioSourceOrderEnabled: Bool {
+        didSet {
+            RunLog.setting("自定义音源优选顺序", oldValue, customAudioSourceOrderEnabled)
+            UserDefaults.standard.set(customAudioSourceOrderEnabled, forKey: Keys.customAudioSourceOrderEnabled)
+            AudioCache.invalidateBestOffers()
+        }
+    }
+
+    /// Unified priority order (`platform:<rawValue>` / `custom:<id>`) used when `customAudioSourceOrderEnabled` is true.
+    @Published var audioSourceOrder: [String] {
+        didSet {
+            UserDefaults.standard.set(audioSourceOrder, forKey: Keys.audioSourceOrder)
+            AudioCache.invalidateBestOffers()
+        }
+    }
+
+    /// Official platform rawValues disabled as audio playback sources (browsing unaffected).
+    @Published var disabledAudioSourcePlatforms: Set<String> {
+        didSet {
+            UserDefaults.standard.set(Array(disabledAudioSourcePlatforms).sorted(), forKey: Keys.disabledAudioSourcePlatforms)
+            AudioCache.invalidateBestOffers()
+        }
+    }
+
+    /// Enables custom drag-reordered priority and per-source switches for automatic lyrics matching.
+    @Published var customLyricsSourceOrderEnabled: Bool {
+        didSet {
+            RunLog.setting("自定义歌词优选顺序", oldValue, customLyricsSourceOrderEnabled)
+            UserDefaults.standard.set(customLyricsSourceOrderEnabled, forKey: Keys.customLyricsSourceOrderEnabled)
+            Task { await LyricsSelectionCache.shared.clear() }
+        }
+    }
+
+    /// Ordered `LyricsSource.rawValue` list used when `customLyricsSourceOrderEnabled` is true.
+    @Published var lyricsSourceOrder: [String] {
+        didSet {
+            UserDefaults.standard.set(lyricsSourceOrder, forKey: Keys.lyricsSourceOrder)
+            Task { await LyricsSelectionCache.shared.clear() }
+        }
+    }
+
+    /// Disabled `LyricsSource.rawValue` set for automatic lyrics lookup.
+    @Published var disabledLyricsSources: Set<String> {
+        didSet {
+            UserDefaults.standard.set(Array(disabledLyricsSources).sorted(), forKey: Keys.disabledLyricsSources)
+            Task { await LyricsSelectionCache.shared.clear() }
+        }
+    }
+
+    /// Shows the A-Z quick alphabet index scrubber along the trailing edge of sorted song lists.
+    @Published var alphabetIndexBarEnabled: Bool {
+        didSet {
+            RunLog.setting("列表右侧 A-Z 字母索引栏", oldValue, alphabetIndexBarEnabled)
+            UserDefaults.standard.set(alphabetIndexBarEnabled, forKey: Keys.alphabetIndexBarEnabled)
+        }
+    }
+
+    /// Shows the Artist biography sheet entry and the Latest Release card on Artist detail pages.
+    @Published var artistBioAndLatestReleaseEnabled: Bool {
+        didSet {
+            RunLog.setting("歌手简介与最新发布卡片", oldValue, artistBioAndLatestReleaseEnabled)
+            UserDefaults.standard.set(artistBioAndLatestReleaseEnabled, forKey: Keys.artistBioAndLatestReleaseEnabled)
+        }
+    }
+
+    func isAudioSourcePlatformEnabled(_ provider: MusicProvider) -> Bool {
+        guard customAudioSourceOrderEnabled else { return true }
+        return !disabledAudioSourcePlatforms.contains(provider.rawValue)
+    }
+
+    func setAudioSourcePlatformEnabled(_ provider: MusicProvider, enabled: Bool) {
+        if enabled {
+            disabledAudioSourcePlatforms.remove(provider.rawValue)
+        } else {
+            disabledAudioSourcePlatforms.insert(provider.rawValue)
+        }
+    }
+
+    func resolvedAudioSourceKeys(platforms: [MusicProvider], customSources: [CustomSource]) -> [String] {
+        let defaultKeys = platforms.map(AudioSourcePreferenceKey.platform)
+            + customSources.map { AudioSourcePreferenceKey.custom($0.id) }
+        guard customAudioSourceOrderEnabled else { return defaultKeys }
+        let valid = Set(defaultKeys)
+        var ordered: [String] = []
+        var seen = Set<String>()
+        for key in audioSourceOrder where valid.contains(key) && seen.insert(key).inserted {
+            ordered.append(key)
+        }
+        for key in defaultKeys where seen.insert(key).inserted {
+            ordered.append(key)
+        }
+        return ordered
+    }
+
+    func resetAudioSourcePreferences() {
+        audioSourceOrder = []
+        disabledAudioSourcePlatforms = []
+    }
+
+    func isLyricsSourceEnabled(_ source: LyricsSource) -> Bool {
+        guard customLyricsSourceOrderEnabled else { return true }
+        return !disabledLyricsSources.contains(source.rawValue)
+    }
+
+    @discardableResult
+    func setLyricsSourceEnabled(
+        _ source: LyricsSource,
+        enabled: Bool,
+        active: [LyricsSource]? = nil
+    ) -> Bool {
+        if enabled {
+            disabledLyricsSources.remove(source.rawValue)
+            return true
+        }
+        let pool = active ?? LyricsSource.activeProviders
+        let remainingEnabled = pool.filter { candidate in
+            candidate != source && !disabledLyricsSources.contains(candidate.rawValue)
+        }
+        guard !remainingEnabled.isEmpty else {
+            return false
+        }
+        disabledLyricsSources.insert(source.rawValue)
+        return true
+    }
+
+    func resolvedLyricsSources(active: [LyricsSource]) -> [LyricsSource] {
+        guard customLyricsSourceOrderEnabled else { return active }
+        let byRaw = Dictionary(uniqueKeysWithValues: active.map { ($0.rawValue, $0) })
+        var ordered: [LyricsSource] = []
+        var seen = Set<LyricsSource>()
+        for raw in lyricsSourceOrder {
+            if let source = byRaw[raw], seen.insert(source).inserted {
+                ordered.append(source)
+            }
+        }
+        for source in active where seen.insert(source).inserted {
+            ordered.append(source)
+        }
+        return ordered
+    }
+
+    func resetLyricsSourcePreferences() {
+        lyricsSourceOrder = []
+        disabledLyricsSources = []
     }
 
     /// Size the song cache from the device's free space instead of
@@ -1825,6 +1991,14 @@ final class SettingsManager: ObservableObject {
         if let v = defaults.object(forKey: Keys.showLibraryAlbumsSection) as? Bool { showLibraryAlbumsSection = v }
         if let v = defaults.object(forKey: Keys.bluetoothDeviceLyricsEnabled) as? Bool
             ?? defaults.object(forKey: Keys.carBluetoothLyricsEnabled) as? Bool { bluetoothDeviceLyricsEnabled = v }
+        customAudioSourceOrderEnabled = defaults.object(forKey: Keys.customAudioSourceOrderEnabled) as? Bool ?? false
+        audioSourceOrder = defaults.stringArray(forKey: Keys.audioSourceOrder) ?? []
+        disabledAudioSourcePlatforms = Set(defaults.stringArray(forKey: Keys.disabledAudioSourcePlatforms) ?? [])
+        customLyricsSourceOrderEnabled = defaults.object(forKey: Keys.customLyricsSourceOrderEnabled) as? Bool ?? false
+        lyricsSourceOrder = defaults.stringArray(forKey: Keys.lyricsSourceOrder) ?? []
+        disabledLyricsSources = Set(defaults.stringArray(forKey: Keys.disabledLyricsSources) ?? [])
+        alphabetIndexBarEnabled = defaults.object(forKey: Keys.alphabetIndexBarEnabled) as? Bool ?? true
+        artistBioAndLatestReleaseEnabled = defaults.object(forKey: Keys.artistBioAndLatestReleaseEnabled) as? Bool ?? true
         hiddenLibraryPlaylistIDs = Set(defaults.stringArray(forKey: Keys.hiddenLibraryPlaylistIDs) ?? [])
         hiddenLibraryPodcastIDs = Set((defaults.array(forKey: Keys.hiddenLibraryPodcastIDs) as? [Int]) ?? [])
         objectWillChange.send()
@@ -1867,6 +2041,15 @@ final class SettingsManager: ObservableObject {
         autoSkipUnplayableInBackground = defaults.object(forKey: Keys.autoSkipUnplayableInBackground) as? Bool ?? true
         backgroundTransitionKeepAlive = defaults.object(forKey: Keys.backgroundTransitionKeepAlive) as? Bool ?? true
         enableAudioCache = defaults.object(forKey: Keys.enableAudioCache) as? Bool ?? true
+        crossPlatformCacheReuseEnabled = defaults.object(forKey: Keys.crossPlatformCacheReuseEnabled) as? Bool ?? true
+        customAudioSourceOrderEnabled = defaults.object(forKey: Keys.customAudioSourceOrderEnabled) as? Bool ?? false
+        audioSourceOrder = defaults.stringArray(forKey: Keys.audioSourceOrder) ?? []
+        disabledAudioSourcePlatforms = Set(defaults.stringArray(forKey: Keys.disabledAudioSourcePlatforms) ?? [])
+        customLyricsSourceOrderEnabled = defaults.object(forKey: Keys.customLyricsSourceOrderEnabled) as? Bool ?? false
+        lyricsSourceOrder = defaults.stringArray(forKey: Keys.lyricsSourceOrder) ?? []
+        disabledLyricsSources = Set(defaults.stringArray(forKey: Keys.disabledLyricsSources) ?? [])
+        alphabetIndexBarEnabled = defaults.object(forKey: Keys.alphabetIndexBarEnabled) as? Bool ?? true
+        artistBioAndLatestReleaseEnabled = defaults.object(forKey: Keys.artistBioAndLatestReleaseEnabled) as? Bool ?? true
         // A size somebody chose stays chosen; the untouched default becomes automatic.
         audioCacheAutomatic = defaults.object(forKey: Keys.audioCacheAutomatic) as? Bool
             ?? (defaults.object(forKey: Keys.audioCacheSizeMB) as? Int).map { $0 == AudioCache.defaultMaximumSizeMB } ?? true
@@ -2317,5 +2500,30 @@ enum PlayerActionBarItem: String, CaseIterable, Identifiable, Codable, Sendable 
     static func decoded(from rawValues: [String]) -> [PlayerActionBarItem] {
         let parsed = rawValues.compactMap(PlayerActionBarItem.init(rawValue:))
         return normalized(parsed)
+    }
+}
+
+/// Stable keys for unified ordering of official music platforms and imported custom sources.
+enum AudioSourcePreferenceKey {
+    static func platform(_ provider: MusicProvider) -> String {
+        "platform:\(provider.rawValue)"
+    }
+
+    static func custom(_ scriptID: String) -> String {
+        "custom:\(scriptID)"
+    }
+
+    static func provider(from key: String) -> MusicProvider? {
+        guard key.hasPrefix("platform:") else { return nil }
+        return MusicProvider(rawValue: String(key.dropFirst("platform:".count)))
+    }
+
+    static func customID(from key: String) -> String? {
+        guard key.hasPrefix("custom:") else { return nil }
+        return String(key.dropFirst("custom:".count))
+    }
+
+    static func rank(for key: String, order: [String]) -> Int {
+        order.firstIndex(of: key) ?? Int.max
     }
 }

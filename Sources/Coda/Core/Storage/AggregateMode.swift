@@ -107,6 +107,11 @@ final class AggregateMode: ObservableObject {
         order.filter { isEnabled($0) && userID(of: $0) != nil }
     }
 
+    /// Deterministic signature of currently signed-in, enabled platforms (without exposing user IDs).
+    var signedInSignature: String {
+        providers.map(\.rawValue).sorted().joined(separator: ",")
+    }
+
     /// Enabled platforms whose recommendations and charts are aggregated:
     /// the signed-in ones plus those switched on as a guest.
     var browsingProviders: [MusicProvider] {
@@ -148,10 +153,13 @@ final class AggregateMode: ObservableObject {
     }
 
     /// A platform uses one account at a time: enabling a second one replaces the first.
+    /// Never steals an already signed-in primary account on another platform when toggling a secondary platform.
     func toggle(_ item: MusicAccount) async throws {
         if isUsing(item) {
             setEnabled(false, provider: item.provider)
-            await adoptBase()
+            if item.provider == account.provider {
+                await adoptBase()
+            }
         } else {
             if item.provider == account.provider {
                 try await manager.makeBase(item)
@@ -159,7 +167,9 @@ final class AggregateMode: ObservableObject {
                 try manager.useSession(of: item)
             }
             setEnabled(true, provider: item.provider)
-            await adoptBase()
+            if !account.hasAuthCookie {
+                await adoptBase()
+            }
             await refresh(force: true)
         }
         account.objectWillChange.send()
@@ -186,6 +196,7 @@ final class AggregateMode: ObservableObject {
             libraries[provider] = nil
             loadingProviders.remove(provider)
         }
+        Task { await LyricsSelectionCache.shared.clear() }
         account.objectWillChange.send()
     }
 

@@ -19,6 +19,8 @@ enum SettingsPage: Hashable {
     case shortcuts
     #endif
     case qualityCache
+    case audioSourcePreferences
+    case lyricsSourcePreferences
     case autoMix
     case customSources
     case plugins
@@ -30,6 +32,13 @@ enum SettingsPage: Hashable {
 }
 
 /// The settings root: account management in place, everything else one level down.
+///
+/// iPad black-screen guard (upstream v1.7.4 hotfix 588d39e): never nest a
+/// `NavigationStack` inside this view. On wide iPad layouts it already lives
+/// in the main column's outer `NavigationStack` (and on iPhone in the sheet's
+/// own stack); a nested stack blanks the screen and desyncs the outer path.
+/// Sub-pages are pushed as `Destination.settings(_:)` values on that outer
+/// stack via `SettingsPageLink`, exactly like the upstream fix.
 struct SettingsView: View {
     @StateObject private var accountsPresentation = MusicAccountsPresentation()
     #if os(iOS)
@@ -106,6 +115,8 @@ struct SettingsPageView: View {
         case .shortcuts: ShortcutSettingsView()
         #endif
         case .qualityCache: QualityCacheSettingsPage()
+        case .audioSourcePreferences: AudioSourcePreferencesPage()
+        case .lyricsSourcePreferences: LyricsSourcePreferencesPage()
         case .autoMix: AutoMixSettingsPage()
         case .customSources: CustomSourcesSettingsPage()
         case .plugins: PluginsView()
@@ -1208,6 +1219,20 @@ private struct InterfaceSwitchesSection: View {
                 }
             }
             Toggle("经典歌词逐字高亮", isOn: $settings.verbatimLyrics)
+            Toggle(isOn: $settings.alphabetIndexBarEnabled) {
+                VStack(alignment: .leading, spacing: 2) {
+                    Text("列表右侧 A-Z 字母索引栏")
+                    Text("在歌单、我喜欢、下载、最近播放与云盘等长列表右侧显示字母索引，滑动快速定位。")
+                        .font(.caption).foregroundStyle(.secondary)
+                }
+            }
+            Toggle(isOn: $settings.artistBioAndLatestReleaseEnabled) {
+                VStack(alignment: .leading, spacing: 2) {
+                    Text("歌手简介与最新发布卡片")
+                    Text("歌手页显示最新发布卡片，并在更多菜单中提供歌手简介。")
+                        .font(.caption).foregroundStyle(.secondary)
+                }
+            }
             HostSwitch(.returnToTrack, "封面流停留 5 秒回到当前歌", "滑动 Browse 后松手 5 秒自动归位。")
             #if os(iOS)
             HostSwitch(.exploreFocus, "再点探索自动聚焦搜索框", "适用于 iPhone 自定义底栏。")
@@ -1381,6 +1406,19 @@ private struct QualityCacheSettingsPage: View {
     var body: some View {
         SettingsPageForm {
             PlaybackSourceModeSection()
+
+            Section {
+                SettingsPageLink(page: .audioSourcePreferences, title: "音源优选顺序", systemImage: "list.number") {
+                    Text(settings.customAudioSourceOrderEnabled ? "已开启" : "自动")
+                }
+                SettingsPageLink(page: .lyricsSourcePreferences, title: "歌词优选顺序", systemImage: "quote.bubble") {
+                    Text(settings.customLyricsSourceOrderEnabled ? "已开启" : "自动")
+                }
+            } header: {
+                Text("优选顺序")
+            } footer: {
+                Text("拖动调整音源与歌词来源的优先顺序，并可单独开关每个来源；关闭后恢复自动竞速与默认策略。")
+            }
 
             PlaybackQualitySection()
 

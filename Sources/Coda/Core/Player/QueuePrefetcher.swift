@@ -225,7 +225,7 @@ final class QueuePrefetcher {
             activeTrackID = track.id
             defer { if activeTrackID == track.id { activeTrackID = nil } }
             do {
-                if let cached = try await cache.entry(for: track.id, goal: Self.goal(request.quality)) {
+                if let cached = try await cache.entry(for: track, goal: Self.goal(request.quality)) {
                     guard isCurrent(ticket) else { return }
                     guard cached.metadata.byteCount <= limits.bytes - windowBytes else { windowStopped = true; return }
                     windowBytes += cached.metadata.byteCount
@@ -235,7 +235,7 @@ final class QueuePrefetcher {
                 guard let source = try await resolve(track, quality: request.quality) else { continue }
                 guard isCurrent(ticket) else { return }
                 // A better copy is already cached: nothing to fetch.
-                guard try await cache.keeps(trackID: track.id, served: source.servedQuality) else { continue }
+                guard try await cache.keeps(track: track, served: source.servedQuality) else { continue }
                 guard isCurrent(ticket) else { return }
                 guard !pendingDownloadTrackIDs.contains(track.id) else { visitedTrackIDs.remove(track.id); continue }
                 let limitMB = await cacheLimitMB()
@@ -327,7 +327,7 @@ final class QueuePrefetcher {
             ?? "audio"
         let session = try await cache.beginWrite(trackID: track.id, requestedQuality: quality, servedQuality: source.servedQuality,
                                                  source: source.cacheSource, servedBitrate: source.servedBitrate,
-                                                 origin: source.origin, fileExtension: fileExtension, maximumSizeMB: limitMB)
+                                                 origin: source.origin, recording: AudioCacheRecording(track: track), fileExtension: fileExtension, maximumSizeMB: limitMB)
         do {
             try fileManager.removeItem(at: session.partialFileURL)
             try fileManager.moveItem(at: temporary, to: session.partialFileURL)

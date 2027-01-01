@@ -39,6 +39,104 @@ enum AudioCacheSource: Codable, Equatable, Sendable {
     }
 }
 
+/// Track metadata stored alongside a cached audio file so another platform's
+/// entry for the same recording (same song, artist, album, version, and
+/// duration) can reuse the file without re-downloading it.
+struct AudioCacheRecording: Codable, Hashable, Sendable {
+    let title: String
+    let artists: [String]
+    let album: String
+    let duration: TimeInterval
+    var aliases: [String] = []
+    /// Raw value of `MusicProvider` that originally owned this cached entry.
+    var provider: String? = nil
+
+    init(title: String, artists: [String], album: String, duration: TimeInterval,
+         aliases: [String] = [], provider: String? = nil) {
+        self.title = title
+        self.artists = artists
+        self.album = album
+        self.duration = duration
+        self.aliases = aliases
+        self.provider = provider
+    }
+
+    init(track: Track) {
+        self.init(
+            title: track.name,
+            artists: track.artists.map(\.name),
+            album: track.album.name,
+            duration: track.duration,
+            aliases: track.alias + track.transNames,
+            provider: track.provider.rawValue
+        )
+    }
+
+    /// Index keys under which this recording can be found quickly.
+    var lookupKeys: Set<String> {
+        RecordingTitle(title).names(aliases: aliases)
+    }
+
+    /// Whether a candidate recording matches `target` strictly enough to reuse
+    /// its audio file across platforms: same title and version tags, main
+    /// artist credited, duration within playback bounds, and same album when
+    /// both sides specify one.
+    static func matches(
+        title: String,
+        artists: [String],
+        album: String,
+        duration: TimeInterval,
+        aliases: [String] = [],
+        target: RecordingTarget
+    ) -> Double? {
+        let candidateAlbum = RecordingTitle(album).base
+        if !candidateAlbum.isEmpty, !target.album.isEmpty, candidateAlbum != target.album {
+            return nil
+        }
+        if let score = RecordingMatcher.score(
+            title: title,
+            artists: artists,
+            album: album,
+            duration: duration,
+            target: target,
+            policy: .playback
+        ) {
+            return score
+        }
+        // Symmetric alias check when the cached entry's alias matches the target's title.
+        // Require the primary title's version tags (e.g. Live / Instrumental / Remix) to match
+        // so an untagged translated alias never bypasses version filtering.
+        let candidateVersions = RecordingTitle(title).versions
+        guard candidateVersions == target.title.versions else {
+            return nil
+        }
+        for alias in aliases where !alias.isEmpty {
+            if let score = RecordingMatcher.score(
+                title: alias,
+                artists: artists,
+                album: album,
+                duration: duration,
+                target: target,
+                policy: .playback
+            ) {
+                return score - 2
+            }
+        }
+        return nil
+    }
+
+    func matchScore(for target: RecordingTarget) -> Double? {
+        Self.matches(
+            title: title,
+            artists: artists,
+            album: album,
+            duration: duration,
+            aliases: aliases,
+            target: target
+        )
+    }
+}
+
 struct AudioCacheMetadata: Codable, Equatable, Sendable {
     let trackID: Int
     let requestedQuality: String
@@ -60,6 +158,8 @@ struct AudioCacheMetadata: Codable, Equatable, Sendable {
     /// takes this copy for the same goal without asking again.
     var bestFor: QualityRace.Goal? = nil
     var bestCheckedAt: Date? = nil
+    /// Recording identity for cross-platform cache reuse; absent in older entries.
+    var recording: AudioCacheRecording? = nil
 }
 
 /// Where a cached file came from, and whether it was the best on offer.
@@ -86,6 +186,8 @@ struct AudioCacheWriteSession: Sendable {
     let source: AudioCacheSource
     var servedBitrate: Int? = nil
     var origin = AudioCacheOrigin()
+    var recording: AudioCacheRecording? = nil
+    var allowLowerQuality = false
 }
 
 enum AudioCacheCommitResult: Sendable {
@@ -154,6 +256,7 @@ actor AudioCache {
     /// track are tracked accurately without collisions or directory re-scans.
     private var index: [String: IndexedEntry]?
     private var trackIndex: [Int: Set<String>] = [:]
+    private var recordingIndex: [String: Set<String>] = [:]
     private var totalIndexedBytes: Int64 = 0
 
     /// Where the cache lives, for storage accounting.
@@ -189,6 +292,30 @@ actor AudioCache {
     /// How long "the best on offer" is believed before the sources are asked again.
     static let bestLifetime: TimeInterval = 3 * 24 * 3600
 
+    private static let bestOffersInvalidatedAtKey = "audioCache.bestOffersInvalidatedAt"
+    private static let bestOffersInvalidationLock = NSLock()
+    private nonisolated(unsafe) static var bestOffersInvalidatedAtCache: TimeInterval?
+
+    /// Marks every cached `bestFor` stamp recorded before now as stale so
+    /// changing audio source mode, platform toggles, or custom sources
+    /// immediately re-queries sources instead of reusing old lower-tier ceilings.
+    nonisolated static func invalidateBestOffers(at now: Date = Date()) {
+        let timestamp = now.timeIntervalSince1970
+        bestOffersInvalidationLock.lock()
+        bestOffersInvalidatedAtCache = timestamp
+        bestOffersInvalidationLock.unlock()
+        UserDefaults.standard.set(timestamp, forKey: bestOffersInvalidatedAtKey)
+    }
+
+    private nonisolated static func bestOffersInvalidatedAt() -> TimeInterval {
+        bestOffersInvalidationLock.lock()
+        defer { bestOffersInvalidationLock.unlock() }
+        if let cached = bestOffersInvalidatedAtCache { return cached }
+        let stored = UserDefaults.standard.double(forKey: bestOffersInvalidatedAtKey)
+        bestOffersInvalidatedAtCache = stored
+        return stored
+    }
+
     /// The song's cached copy when it is good enough for `goal`, judged by the
     /// tier it actually serves rather than the tier it was asked for: one that
     /// meets the goal's tier, or one that was the best every source had for
@@ -203,9 +330,11 @@ actor AudioCache {
     nonisolated static func satisfies(_ metadata: AudioCacheMetadata, goal: QualityRace.Goal,
                                       now: Date = Date()) -> Bool {
         let served = metadata.servedQuality.flatMap(AudioQuality.init(rawValue:))
-        if goal.meetsTier(served) { return true }
+        if goal.meets(served) { return true }
         guard served != nil else { return false }
+        let invalidatedAt = bestOffersInvalidatedAt()
         if let best = metadata.bestFor, let checked = metadata.bestCheckedAt,
+           checked.timeIntervalSince1970 >= invalidatedAt,
            now.timeIntervalSince(checked) < bestLifetime, best.covers(goal) { return true }
         return false
     }
@@ -249,9 +378,188 @@ actor AudioCache {
         return (trackIndex[trackID] ?? []).compactMap { map[$0]?.entry }
     }
 
+
+    // MARK: - Track-Aware Cross-Platform Lookup
+
+    func entry(for track: Track, goal: QualityRace.Goal, now: Date = Date()) throws -> AudioCacheEntry? {
+        let candidates = try matchingEntries(for: track)
+            .filter { Self.satisfies($0.entry.metadata, goal: goal, now: now) }
+        guard !candidates.isEmpty else { return nil }
+        let match: AudioCacheEntry?
+        if goal.strict, !goal.spatial {
+            // Manual/strict tier: an exact-tier copy wins, so a lower-tier
+            // cached copy never hijacks a manually chosen quality.
+            match = candidates
+                .filter { $0.entry.metadata.servedQuality == goal.wanted.rawValue }
+                .max(by: Self.isLessPreferredCandidate)?.entry
+                ?? candidates.max(by: Self.isLessPreferredCandidate)?.entry
+        } else {
+            match = candidates.max(by: Self.isLessPreferredCandidate)?.entry
+        }
+        guard let match else { return nil }
+        try touch(match.fileURL)
+        return match
+    }
+
+    func entry(for track: Track, quality: AudioQuality) throws -> AudioCacheEntry? {
+        let candidates = try matchingEntries(for: track)
+        let exactServed = candidates
+            .filter { $0.entry.metadata.servedQuality == quality.rawValue }
+            .max(by: Self.isLessPreferredCandidate)?.entry
+        let match = exactServed ?? candidates
+            .filter {
+                ($0.entry.metadata.servedQuality ?? "").isEmpty
+                    && $0.entry.metadata.requestedQuality == quality.rawValue
+            }
+            .max(by: Self.isLessPreferredCandidate)?.entry
+        guard let match else { return nil }
+        try touch(match.fileURL)
+        return match
+    }
+
+    func cachedEntries(for track: Track) throws -> [AudioCacheEntry] {
+        try matchingEntries(for: track).map(\.entry)
+    }
+
+    func cachedQualities(for track: Track) throws -> Set<AudioQuality> {
+        Set(try matchingEntries(for: track).compactMap { candidate in
+            AudioQuality(rawValue: candidate.entry.metadata.servedQuality ?? candidate.entry.metadata.requestedQuality)
+        })
+    }
+
+    func bestEntry(for track: Track, minimumQuality: AudioQuality? = nil) throws -> AudioCacheEntry? {
+        let candidates = try matchingEntries(for: track)
+        guard !candidates.isEmpty else { return nil }
+        let match: AudioCacheEntry?
+        if let minimumQuality {
+            let minRank = Self.rank(minimumQuality.rawValue)
+            let exact = candidates
+                .filter { $0.entry.metadata.servedQuality == minimumQuality.rawValue }
+                .max(by: Self.isLessPreferredCandidate)?.entry
+                ?? candidates
+                .filter {
+                    ($0.entry.metadata.servedQuality ?? "").isEmpty
+                        && $0.entry.metadata.requestedQuality == minimumQuality.rawValue
+                }
+                .max(by: Self.isLessPreferredCandidate)?.entry
+            if let exact {
+                match = exact
+            } else {
+                match = candidates
+                    .filter { Self.rank($0.entry.metadata.servedQuality ?? $0.entry.metadata.requestedQuality) >= minRank }
+                    .max(by: Self.isLessPreferredCandidate)?.entry
+            }
+        } else {
+            match = candidates.max(by: Self.isLessPreferredCandidate)?.entry
+        }
+        guard let match else { return nil }
+        try touch(match.fileURL)
+        return match
+    }
+
+    func fallbackEntry(for track: Track) throws -> AudioCacheEntry? {
+        try bestEntry(for: track, minimumQuality: nil)
+    }
+
+    func storedEntry(for track: Track) throws -> AudioCacheEntry? {
+        // Like the trackID variant, showing a copy does not count as a use:
+        // pick without touching.
+        try matchingEntries(for: track).max(by: Self.isLessPreferredCandidate)?.entry
+    }
+
+    /// Whether a stream served at `served` is at least as good as any cached
+    /// copy of `track` (including a matching recording cached on another platform).
+    func keeps(track: Track, served: String?) throws -> Bool {
+        guard let previous = try storedEntry(for: track) else { return true }
+        return Self.rank(served) >= Self.rank(previous.metadata.servedQuality)
+    }
+
+    private struct MatchedCandidate {
+        let entry: AudioCacheEntry
+        let exactTrack: Bool
+        let matchScore: Double
+    }
+
+    private static func isLessPreferredCandidate(_ lhs: MatchedCandidate, _ rhs: MatchedCandidate) -> Bool {
+        let lRank = rank(lhs.entry.metadata.servedQuality ?? lhs.entry.metadata.requestedQuality)
+        let rRank = rank(rhs.entry.metadata.servedQuality ?? rhs.entry.metadata.requestedQuality)
+        if lRank != rRank { return lRank < rRank }
+        if lhs.exactTrack != rhs.exactTrack { return !lhs.exactTrack && rhs.exactTrack }
+        if lhs.matchScore != rhs.matchScore { return lhs.matchScore < rhs.matchScore }
+        return lhs.entry.metadata.completedAt < rhs.entry.metadata.completedAt
+    }
+
+    private func matchingEntries(for track: Track) throws -> [MatchedCandidate] {
+        let map = try ensureIndex()
+        var results: [MatchedCandidate] = (trackIndex[track.id] ?? [])
+            .compactMap { map[$0] }
+            .filter { fileManager.fileExists(atPath: $0.entry.fileURL.path) }
+            .map { MatchedCandidate(entry: $0.entry, exactTrack: true, matchScore: .greatestFiniteMagnitude) }
+        // An exact copy written before the index was built (or by another
+        // process) may not be indexed yet.
+        if results.isEmpty, let exact = try loadEntry(trackID: track.id) {
+            results.append(MatchedCandidate(entry: exact, exactTrack: true, matchScore: .greatestFiniteMagnitude))
+        }
+        let crossPlatformAllowed = UserDefaults.standard.object(forKey: "settings.crossPlatformCacheReuseEnabled") as? Bool ?? true
+        guard crossPlatformAllowed else { return results }
+        let target = RecordingTarget(track: track)
+        guard !target.names.isEmpty, !target.artists.isEmpty else { return results }
+        var candidateKeys: Set<String> = []
+        for name in target.names {
+            if let keys = recordingIndex[name] {
+                candidateKeys.formUnion(keys)
+            }
+        }
+        guard !candidateKeys.isEmpty else { return results }
+        for key in candidateKeys {
+            guard let item = map[key], item.entry.metadata.trackID != track.id else { continue }
+            guard let recording = item.entry.metadata.recording else { continue }
+            guard let score = recording.matchScore(for: target) else { continue }
+            if fileManager.fileExists(atPath: item.entry.fileURL.path) {
+                results.append(MatchedCandidate(entry: item.entry, exactTrack: false, matchScore: score))
+            } else {
+                removeIndexKey(key)
+                try? removeFileIfPresent(at: item.metadataURL)
+            }
+        }
+        return results
+    }
+
+    private func indexRecording(_ recording: AudioCacheRecording?, forKey key: String) {
+        guard let recording else { return }
+        for name in recording.lookupKeys where !name.isEmpty {
+            recordingIndex[name, default: []].insert(key)
+        }
+    }
+
+    private func unindexRecording(_ recording: AudioCacheRecording?, forKey key: String) {
+        guard let recording else { return }
+        for name in recording.lookupKeys {
+            recordingIndex[name]?.remove(key)
+            if recordingIndex[name]?.isEmpty == true {
+                recordingIndex.removeValue(forKey: name)
+            }
+        }
+    }
+
     func cachedTrackIDs() throws -> Set<Int> {
         _ = try ensureIndex()
         return Set(trackIndex.compactMap { $0.value.isEmpty ? nil : $0.key })
+    }
+
+    /// Recording identities of all completed cached entries, for cross-platform
+    /// cached-icon and offline-availability matching.
+    func cachedRecordings() throws -> Set<AudioCacheRecording> {
+        let crossPlatformAllowed = UserDefaults.standard.object(forKey: "settings.crossPlatformCacheReuseEnabled") as? Bool ?? true
+        guard crossPlatformAllowed else { return [] }
+        let map = try ensureIndex()
+        var recordings: Set<AudioCacheRecording> = []
+        for item in map.values {
+            if let recording = item.entry.metadata.recording {
+                recordings.insert(recording)
+            }
+        }
+        return recordings
     }
 
     /// Every complete cached copy, for the storage page's one-tap export.
@@ -294,12 +602,15 @@ actor AudioCache {
         source: AudioCacheSource,
         servedBitrate: Int? = nil,
         origin: AudioCacheOrigin = AudioCacheOrigin(),
+        recording: AudioCacheRecording? = nil,
         fileExtension: String,
-        maximumSizeMB: Int
+        maximumSizeMB: Int,
+        allowLowerQuality: Bool = false
     ) throws -> AudioCacheWriteSession {
         self.maximumSizeMB = max(maximumSizeMB, 0)
         try ensureDirectories()
-        if let previous = try loadEntry(trackID: trackID),
+        if !allowLowerQuality,
+           let previous = try loadEntry(trackID: trackID),
            Self.rank(servedQuality) < Self.rank(previous.metadata.servedQuality) {
             // Every source was asked and the best is below the cached copy:
             // the cached copy is still the best there is for that goal.
@@ -327,7 +638,9 @@ actor AudioCache {
             servedQuality: servedQuality,
             source: source,
             servedBitrate: servedBitrate,
-            origin: origin
+            origin: origin,
+            recording: recording,
+            allowLowerQuality: allowLowerQuality
         )
         activeWrites[id] = session
         return session
@@ -367,7 +680,8 @@ actor AudioCache {
         }
         let fileName = finalFileURL.lastPathComponent
         let previousEntry = try loadEntry(trackID: session.trackID)
-        if let previousEntry, Self.rank(session.servedQuality) < Self.rank(previousEntry.metadata.servedQuality) {
+        if !session.allowLowerQuality, let previousEntry,
+           Self.rank(session.servedQuality) < Self.rank(previousEntry.metadata.servedQuality) {
             // A better copy arrived while this one was being written.
             try removePartialFile(at: session.partialFileURL)
             throw AudioCacheError.keepsBetterCopy
@@ -387,7 +701,8 @@ actor AudioCache {
             sourceID: session.origin.sourceID?.rawValue,
             pin: session.origin.pin,
             bestFor: session.origin.bestFor,
-            bestCheckedAt: session.origin.bestFor == nil ? nil : .now
+            bestCheckedAt: session.origin.bestFor == nil ? nil : .now,
+            recording: session.recording
         )
         do {
             try JSONEncoder().encode(metadata).write(
@@ -523,6 +838,7 @@ actor AudioCache {
         let loaded = try completedEntriesWithMetadataURLs()
         var built: [String: IndexedEntry] = [:]
         var byTrack: [Int: Set<String>] = [:]
+        var builtRecordingIndex: [String: Set<String>] = [:]
         built.reserveCapacity(loaded.count)
         var total: Int64 = 0
         for (entry, metadataURL) in loaded {
@@ -534,10 +850,16 @@ actor AudioCache {
             }
             built[key] = IndexedEntry(entry: entry, metadataURL: metadataURL, allocatedBytes: bytes, modifiedAt: modDate)
             byTrack[entry.metadata.trackID, default: []].insert(key)
+            if let recording = entry.metadata.recording {
+                for name in recording.lookupKeys where !name.isEmpty {
+                    builtRecordingIndex[name, default: []].insert(key)
+                }
+            }
             total += bytes
         }
         index = built
         trackIndex = byTrack
+        recordingIndex = builtRecordingIndex
         totalIndexedBytes = total
         return built
     }
@@ -545,15 +867,18 @@ actor AudioCache {
     private func insertIndexed(_ item: IndexedEntry, key: String) {
         if let old = index?[key] {
             totalIndexedBytes = max(0, totalIndexedBytes - old.allocatedBytes)
+            unindexRecording(old.entry.metadata.recording, forKey: key)
         }
         index?[key] = item
         trackIndex[item.entry.metadata.trackID, default: []].insert(key)
+        indexRecording(item.entry.metadata.recording, forKey: key)
         totalIndexedBytes += item.allocatedBytes
     }
 
     private func removeIndexKey(_ key: String, trackID: Int? = nil) {
         if let removed = index?.removeValue(forKey: key) {
             totalIndexedBytes = max(0, totalIndexedBytes - removed.allocatedBytes)
+            unindexRecording(removed.entry.metadata.recording, forKey: key)
             let tid = trackID ?? removed.entry.metadata.trackID
             trackIndex[tid]?.remove(key)
             if trackIndex[tid]?.isEmpty == true {
@@ -573,7 +898,7 @@ actor AudioCache {
         try confirmBest(entry, for: goal)
     }
 
-    private func confirmBest(_ entry: AudioCacheEntry, for goal: QualityRace.Goal) throws {
+    func confirmBest(_ entry: AudioCacheEntry, for goal: QualityRace.Goal) throws {
         var metadata = entry.metadata
         metadata.bestFor = goal
         metadata.bestCheckedAt = .now

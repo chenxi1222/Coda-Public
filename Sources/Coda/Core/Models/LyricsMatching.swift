@@ -110,19 +110,35 @@ enum LyricsMatching {
     /// final word. Otherwise matched candidates vote: instrumental only when
     /// none of them has real lyrics, since an instrumental flag on a
     /// mismatched recording (an accompaniment upload) is the likelier error.
-    static func best(_ candidates: [LyricsCandidate], for track: Track) -> LyricsSelection? {
-        bestScored(candidates.compactMap { evaluate($0, for: track) })
+    static func best(_ candidates: [LyricsCandidate], for track: Track,
+                     preferredOrder: [LyricsSource] = LyricsSource.providers,
+                     honorPreferredOrder: Bool = false) -> LyricsSelection? {
+        bestScored(candidates.compactMap { evaluate($0, for: track) },
+                   preferredOrder: preferredOrder, honorPreferredOrder: honorPreferredOrder)
     }
 
-    static func bestScored(_ scored: [ScoredCandidate]) -> LyricsSelection? {
+    static func bestScored(_ scored: [ScoredCandidate],
+                           preferredOrder: [LyricsSource] = LyricsSource.providers,
+                           honorPreferredOrder: Bool = false) -> LyricsSelection? {
         if let native = scored.first(where: { $0.candidate.matchedByID && $0.instrumental }) {
             return LyricsSelection(source: native.candidate.source, response: native.candidate.response)
         }
+        // Custom lyrics order: earlier sources get a ranking bonus so the
+        // user's drag order genuinely steers automatic selection, while a
+        // clearly better match from a later source can still win.
+        func effectiveScore(_ item: ScoredCandidate) -> Double {
+            guard honorPreferredOrder, !item.instrumental,
+                  let rank = preferredOrder.firstIndex(of: item.candidate.source) else {
+                return item.score
+            }
+            return item.score + Double(max(0, preferredOrder.count - rank)) * 6.0
+        }
         let ranked = scored.sorted { lhs, rhs in
-            if lhs.score != rhs.score { return lhs.score > rhs.score }
-            let order = LyricsSource.providers
-            let left = order.firstIndex(of: lhs.candidate.source) ?? order.count
-            let right = order.firstIndex(of: rhs.candidate.source) ?? order.count
+            let leftScore = effectiveScore(lhs)
+            let rightScore = effectiveScore(rhs)
+            if leftScore != rightScore { return leftScore > rightScore }
+            let left = preferredOrder.firstIndex(of: lhs.candidate.source) ?? preferredOrder.count
+            let right = preferredOrder.firstIndex(of: rhs.candidate.source) ?? preferredOrder.count
             if left != right { return left < right }
             return lhs.candidate.id < rhs.candidate.id
         }

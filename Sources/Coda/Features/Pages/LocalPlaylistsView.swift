@@ -291,6 +291,7 @@ struct LocalPlaylistDetailView: View {
     @EnvironmentObject private var player: PlayerService
     @ObservedObject private var store = LocalPlaylistStore.shared
     @ObservedObject private var downloads = DownloadManager.shared
+    @ObservedObject private var settings = SettingsManager.shared
 
     @State private var searchText = ""
     @State private var showRenameAlert = false
@@ -519,16 +520,30 @@ struct LocalPlaylistDetailView: View {
                 .sheet(isPresented: $showImportDownloads) {
                     ImportDownloadsToLocalPlaylistSheet(playlistID: playlistID)
                 }
+                .overlay(alignment: .trailing) {
+                    if settings.alphabetIndexBarEnabled,
+                       let indexData = AlphabetIndexData.fromTracks(filteredTracks, filter: searchText) {
+                        AlphabetIndexBar(letters: indexData.letters) { letter in
+                            if let rawID = indexData.scrollTarget(for: letter), let targetID = Int(rawID) {
+                                scrollProxy.scrollTo(targetID, anchor: .top)
+                            }
+                        }
+                        .padding(.trailing, 4)
+                        .padding(.vertical, 24)
+                        .zIndex(2)
+                    }
+                }
                 .overlay(alignment: .bottomTrailing) {
                     if let playingID = player.currentTrack?.id,
                        filteredTracks.contains(where: { $0.id == playingID }) {
+                        let hasAlphaIndex = settings.alphabetIndexBarEnabled && AlphabetIndexData.fromTracks(filteredTracks, filter: searchText) != nil
                         LocatePlayingTrackButton {
                             withAnimation(.easeInOut(duration: 0.35)) {
                                 scrollProxy.scrollTo(playingID, anchor: .center)
                             }
                             TrackLocateCoordinator.shared.pulse(trackID: playingID)
                         }
-                        .padding(.trailing, 18)
+                        .padding(.trailing, hasAlphaIndex ? 44 : 18)
                         .padding(.bottom, 22)
                         .transition(.scale.combined(with: .opacity))
                     }

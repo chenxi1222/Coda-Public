@@ -77,6 +77,8 @@ struct CustomAudioSource: AudioSource {
             let results = CustomSourceResults.shared
             let stats = CustomSourceStats.shared
             let last = results.lastChosen(query)
+            let settings = SettingsManager.shared
+            let customOrder = settings.customAudioSourceOrderEnabled ? settings.audioSourceOrder : []
             let everyPlatform = Dictionary(uniqueKeysWithValues: searchablePlatforms.map { ($0, [String]()) })
             return store.enabledSources.flatMap { script in
                 // Platforms the script declared last time it loaded, or every one before that.
@@ -84,6 +86,16 @@ struct CustomAudioSource: AudioSource {
                 return platforms(for: query.origin, declared: declared).map { platform in
                     var score = stats.successRate(script.id, platform: platform) * 10
                     score += store.speedPriorityBonus(for: script.id)
+                    // Custom audio-source order: earlier scripts are asked
+                    // first (below known-stream / last-chosen bonuses, so a
+                    // proven stream still wins over mere preference).
+                    if !customOrder.isEmpty {
+                        let rank = AudioSourcePreferenceKey.rank(
+                            for: AudioSourcePreferenceKey.custom(script.id), order: customOrder)
+                        if rank != Int.max {
+                            score += Double(max(0, customOrder.count - rank)) * 3
+                        }
+                    }
                     if platform == platforms(for: query.origin, declared: everyPlatform).first { score += 20 }
                     if last?.sourceID == script.id, last?.platform == platform { score += 50 }
                     let known = tokenOrder.compactMap { token -> AudioSourceStream? in

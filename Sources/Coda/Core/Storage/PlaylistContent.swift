@@ -6,20 +6,35 @@ final class PlaylistContent: ObservableObject {
     let playlistID: Int
     @Published var detail: PlaylistDetail?
     @Published var tracks: [Track] = [] {
-        didSet { orderedTracks = sortOrder.sorted(tracks) }
+        didSet {
+            orderedTracks = sortOrder.sorted(tracks)
+            recomputeDerivedTrackState()
+        }
     }
     @Published var sortOrder: PlaylistTrackSort {
         didSet {
-            UserDefaults.standard.set(sortOrder.rawValue, forKey: Self.sortStorageKey(for: playlistID))
+            if !suppressSortPersistence {
+                UserDefaults.standard.set(sortOrder.rawValue, forKey: Self.sortStorageKey(for: playlistID))
+            }
             orderedTracks = sortOrder.sorted(tracks)
+            recomputeDerivedTrackState()
         }
     }
+    private var suppressSortPersistence = false
     private(set) var orderedTracks: [Track] = []
+    private(set) var cachedFilteredTracks: [Track] = []
+    private(set) var cachedAlphabetIndex: AlphabetIndexData?
     @Published var privileges: [Int: TrackPrivilege] = [:]
     @Published var isLoading = true
     @Published var isLoadingMore = false
     @Published var errorMessage: String?
-    @Published var filter = ""
+    @Published var filter = "" {
+        didSet {
+            if filter != oldValue {
+                recomputeDerivedTrackState()
+            }
+        }
+    }
     private(set) var loadedScope: String?
     private var reducedRecommendationIDs: Set<Int> = []
     private var recommendationReplacements: [Int: Track] = [:]
@@ -53,14 +68,34 @@ final class PlaylistContent: ObservableObject {
         return detail.trackIds.count == detail.trackCount && Set(tracks.map(\.id)) == Set(detail.trackIds.map(\.id))
     }
 
+    /// Switches sort order for the current page session (e.g. A-Z index jump)
+    /// without overwriting the playlist's saved default sort preference.
+    func applyTemporarySortOrder(_ order: PlaylistTrackSort) {
+        suppressSortPersistence = true
+        defer { suppressSortPersistence = false }
+        sortOrder = order
+    }
+
     var filteredTracks: [Track] {
+        cachedFilteredTracks
+    }
+
+    var alphabetIndex: AlphabetIndexData? {
+        cachedAlphabetIndex
+    }
+
+    private func recomputeDerivedTrackState() {
         let query = filter.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !query.isEmpty else { return orderedTracks }
-        return orderedTracks.filter {
-            $0.name.localizedStandardContains(query)
-                || $0.artistNames.localizedStandardContains(query)
-                || $0.album.name.localizedStandardContains(query)
+        if query.isEmpty {
+            cachedFilteredTracks = orderedTracks
+        } else {
+            cachedFilteredTracks = orderedTracks.filter {
+                $0.name.localizedStandardContains(query)
+                    || $0.artistNames.localizedStandardContains(query)
+                    || $0.album.name.localizedStandardContains(query)
+            }
         }
+        cachedAlphabetIndex = sortOrder.alphabetIndexData(for: cachedFilteredTracks, filter: filter)
     }
 
     func load(allowNetwork: Bool = true, summary: PlaylistSummary? = nil, background: Bool = false) async {
@@ -214,14 +249,23 @@ final class PlaylistContent: ObservableObject {
     }
 
     func remove(_ track: Track) async {
-        removedTrackIDs.insert(track.id)
-        tracks.removeAll { $0.id == track.id }
-        detail?.tracks.removeAll { $0.id == track.id }
-        detail?.trackIds.removeAll { $0.id == track.id }
+        await remove(trackIDs: [track.id])
+    }
+
+    func remove(trackIDs: Set<Int>) async {
+        guard !trackIDs.isEmpty else { return }
+        removedTrackIDs.formUnion(trackIDs)
+        tracks.removeAll { trackIDs.contains($0.id) }
+        detail?.tracks.removeAll { trackIDs.contains($0.id) }
+        detail?.trackIds.removeAll { trackIDs.contains($0.id) }
         detail?.trackCount = detail?.trackIds.count ?? 0
-        privileges[track.id] = nil
+        for id in trackIDs {
+            privileges[id] = nil
+        }
         if let scope = loadedScope, scope == accountScope() {
-            try? await snapshots?.remove(trackID: track.id, playlistID: playlistID, scope: scope)
+            for id in trackIDs {
+                try? await snapshots?.remove(trackID: id, playlistID: playlistID, scope: scope)
+            }
         }
     }
 

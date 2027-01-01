@@ -490,6 +490,12 @@ actor ImageCache {
         return reclaimed
     }
 
+    /// Drops decoded pixels only; disk cache and in-flight loads stay, so
+    /// memory warnings / backgrounding shed RAM without losing artwork.
+    func clearMemory() {
+        memory.removeAllObjects()
+    }
+
     /// Existing views may finish loading their image, but requests started
     /// before the clear cannot refill either disk or memory caches afterwards.
     func clear() throws {
@@ -541,6 +547,34 @@ struct CachedImageState {
         self.image = image
     }
 }
+
+#if os(iOS)
+import UIKit
+
+public enum CodaMemoryPressure {
+    @MainActor private static var installed = false
+
+    @MainActor public static func installObservers() {
+        guard !installed else { return }
+        installed = true
+        NotificationCenter.default.addObserver(
+            forName: UIApplication.didReceiveMemoryWarningNotification,
+            object: nil,
+            queue: .main
+        ) { _ in
+            Task { await ImageCache.shared.clearMemory() }
+            RunLog.info(.performance, "收到系统内存告警，已清理内存图片缓存")
+        }
+        NotificationCenter.default.addObserver(
+            forName: UIApplication.didEnterBackgroundNotification,
+            object: nil,
+            queue: .main
+        ) { _ in
+            Task { await ImageCache.shared.clearMemory() }
+        }
+    }
+}
+#endif
 
 /// AsyncImage replacement backed by `ImageCache`, with a crossfade reveal.
 struct CachedAsyncImage<Placeholder: View>: View {

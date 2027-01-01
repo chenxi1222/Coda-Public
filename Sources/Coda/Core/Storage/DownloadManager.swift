@@ -50,6 +50,7 @@ final class TrackDownloadState: ObservableObject {
         var needsNetwork = false
     }
     let trackID: Int
+    fileprivate var track: Track?
     let progress = TrackProgressState()
     @Published private(set) var value = Value()
 
@@ -60,7 +61,10 @@ final class TrackDownloadState: ObservableObject {
     var isOffline: Bool { value.isOffline }
     var needsNetwork: Bool { value.needsNetwork }
 
-    fileprivate init(trackID: Int) { self.trackID = trackID }
+    fileprivate init(trackID: Int, track: Track? = nil) {
+        self.trackID = trackID
+        self.track = track
+    }
     fileprivate func apply(_ new: Value) { if new != value { value = new } }
 }
 
@@ -100,6 +104,90 @@ final class DownloadManager: ObservableObject {
     private(set) var jobsByTrackID: [Int: DownloadJob] = [:]
     private(set) var pendingJobsByTrackID: [Int: DownloadJob] = [:]
     func isDownloaded(trackID: Int) -> Bool { downloadedTrackIDs.contains(trackID) }
+
+    private var offlineTracksByTitleKey: [String: [OfflineLibraryTrack]] = [:]
+    private var cachedRecordings: Set<AudioCacheRecording> = []
+    private var cachedRecordingsByTitleKey: [String: [AudioCacheRecording]] = [:]
+    func isDownloaded(track: Track) -> Bool {
+        if downloadedTrackIDs.contains(track.id) { return true }
+        guard SettingsManager.shared.crossPlatformCacheReuseEnabled else { return false }
+        return !matchingOfflineTracks(for: track, downloadedOnly: true).isEmpty
+    }
+    func isCached(track: Track) -> Bool {
+        isCached(track: track, precomputedTarget: nil)
+    }
+    private func isCached(track: Track, precomputedTarget: RecordingTarget?) -> Bool {
+        if cachedTrackIDs.contains(track.id) { return true }
+        guard SettingsManager.shared.crossPlatformCacheReuseEnabled else { return false }
+        guard !cachedRecordingsByTitleKey.isEmpty else { return false }
+        let target = precomputedTarget ?? cachedRecordingTarget(for: track)
+        guard !target.names.isEmpty, !target.artists.isEmpty else { return false }
+        for name in target.names {
+            guard let bucket = cachedRecordingsByTitleKey[name] else { continue }
+            for recording in bucket where recording.matchScore(for: target) != nil {
+                return true
+            }
+        }
+        return false
+    }
+    func isAvailableOffline(trackID: Int) -> Bool { offlineTracksByID[trackID] != nil || cachedTrackIDs.contains(trackID) }
+    func isAvailableOffline(track: Track) -> Bool {
+        if isAvailableOffline(trackID: track.id) { return true }
+        guard SettingsManager.shared.crossPlatformCacheReuseEnabled else { return false }
+        return !matchingOfflineTracks(for: track).isEmpty || isCached(track: track)
+    }
+
+    /// Downloaded/offline tracks from any platform that match `track`'s exact
+    /// recording (same song, artist, album, version, and duration), with an
+    /// exact `track.id` match placed first.
+    func matchingOfflineTracks(for track: Track, downloadedOnly: Bool = false) -> [OfflineLibraryTrack] {
+        matchingOfflineTracks(for: track, downloadedOnly: downloadedOnly, precomputedTarget: nil)
+    }
+
+    private func matchingOfflineTracks(
+        for track: Track,
+        downloadedOnly: Bool,
+        precomputedTarget: RecordingTarget?
+    ) -> [OfflineLibraryTrack] {
+        var results: [OfflineLibraryTrack] = []
+        if let exact = offlineTracksByID[track.id], !downloadedOnly || exact.isDownloaded {
+            results.append(exact)
+        }
+        guard SettingsManager.shared.crossPlatformCacheReuseEnabled else { return results }
+        guard !offlineTracksByTitleKey.isEmpty else { return results }
+        let target = precomputedTarget ?? cachedRecordingTarget(for: track)
+        guard !target.names.isEmpty, !target.artists.isEmpty else { return results }
+        var seen: Set<Int> = [track.id]
+        var scored: [(item: OfflineLibraryTrack, score: Double)] = []
+        for name in target.names {
+            guard let bucket = offlineTracksByTitleKey[name] else { continue }
+            for item in bucket where seen.insert(item.id).inserted {
+                if downloadedOnly, !item.isDownloaded { continue }
+                if let score = AudioCacheRecording.matches(
+                    title: item.track.name,
+                    artists: item.track.artists.map(\.name),
+                    album: item.track.album.name,
+                    duration: item.track.duration,
+                    aliases: item.track.alias + item.track.transNames,
+                    target: target
+                ) {
+                    scored.append((item, score))
+                }
+            }
+        }
+        scored.sort {
+            if $0.score != $1.score { return $0.score > $1.score }
+            return $0.item.byteCount > $1.item.byteCount
+        }
+        results.append(contentsOf: scored.map(\.item))
+        return results
+    }
+
+    func matchingOfflineTrackIDs(for track: Track, downloadedOnly: Bool = false) -> [Int] {
+        let matched = matchingOfflineTracks(for: track, downloadedOnly: downloadedOnly).map(\.id)
+        if matched.contains(track.id) { return matched }
+        return [track.id] + matched
+    }
     var pendingJobs: [DownloadJob] {
         jobs.filter { !$0.owners.isEmpty && $0.status != .complete && $0.status != .cancelled }
     }
@@ -171,6 +259,21 @@ final class DownloadManager: ObservableObject {
     /// for it holds the only strong reference.
     private struct WeakTrackState { weak var state: TrackDownloadState? }
     private var trackStates: [Int: WeakTrackState] = [:]
+    private var reusePreferenceCancellable: AnyCancellable?
+    private var recordingTargetCache: [Int: (signature: String, target: RecordingTarget)] = [:]
+
+    private func cachedRecordingTarget(for track: Track) -> RecordingTarget {
+        let signature = "\(track.name)|\(track.artistNames)|\(track.album.name)|\(Int(track.duration))"
+        if let cached = recordingTargetCache[track.id], cached.signature == signature {
+            return cached.target
+        }
+        let target = RecordingTarget(track: track)
+        if recordingTargetCache.count >= 2048 {
+            recordingTargetCache.removeAll(keepingCapacity: true)
+        }
+        recordingTargetCache[track.id] = (signature, target)
+        return target
+    }
 
     init(store: OfflineStore, metadata: OfflineMetadataStore, persistence: DownloadCatalogStore,
          transport: any DownloadTransport,
@@ -189,6 +292,13 @@ final class DownloadManager: ObservableObject {
         self.metadataReader = metadataReader ?? { await metadata.track(id: $0, scope: $1) }
         self.cachedTracks = cachedTracks
         self.retrySleep = retrySleep
+        self.reusePreferenceCancellable = SettingsManager.shared.$crossPlatformCacheReuseEnabled
+            .dropFirst()
+            .sink { [weak self] _ in
+                Task { @MainActor [weak self] in
+                    self?.refreshTrackStates()
+                }
+            }
     }
 
     func start() async {
@@ -268,6 +378,7 @@ final class DownloadManager: ObservableObject {
                 }
             }
             for receipt in receipts { await handle(.finished(receipt)) }
+            for worker in Array(workers.values) { await worker.task.value }
             try await persist()
             isReady = true
             errorMessage = nil
@@ -302,8 +413,9 @@ final class DownloadManager: ObservableObject {
         try? await persist()
     }
 
+    @discardableResult
     func enqueue(track: Track, quality: String, allowsMetered: Bool, pin: CustomSourcePin? = nil,
-                 preferOfficial: Bool = false) async {
+                 preferOfficial: Bool = false) async -> Bool {
         await enqueue(tracks: [track], owner: "single:\(track.id)", name: nil, quality: quality, allowsMetered: allowsMetered,
                       pin: pin, preferOfficial: preferOfficial)
     }
@@ -316,12 +428,20 @@ final class DownloadManager: ObservableObject {
                     : "添加下载 \(tracks.count) 首（\(owner.split(separator: ":").first ?? "")），音质 \(quality)\(allowsMetered ? "，允许蜂窝网络" : "")")
         if !preferOfficial {
             guard await requiresCustomSource() else {
-                errorMessage = CustomSourceDownload.Failure.noSource.localizedDescription
+                let message = String(localized: "没有可用的自定义音源，请先在「设置 › 自定义源管理」导入并启用音源")
+                errorMessage = message
+                ToastCenter.shared.show(message)
                 return false
             }
         }
         await start()
-        guard isReady, !tracks.isEmpty else { return false }
+        guard isReady, !tracks.isEmpty else {
+            if !isReady {
+                let message = errorMessage ?? String(localized: "下载服务初始化失败，请重试")
+                ToastCenter.shared.show(message)
+            }
+            return false
+        }
         if let name {
             catalog.collections.removeAll { $0.id == owner }
             catalog.collections.append(.init(id: owner, name: name, tracks: tracks, savedAt: Date()))
@@ -376,7 +496,12 @@ final class DownloadManager: ObservableObject {
         await resumeJobs(resumableIDs, allowsMetered: allowsMetered, restartingActive: true)
         publish()
         do { try await persist(); errorMessage = nil; schedule(); return true }
-        catch { errorMessage = String(localized: "无法保存下载任务"); return false }
+        catch {
+            let message = String(localized: "无法保存下载任务")
+            errorMessage = message
+            ToastCenter.shared.show(message)
+            return false
+        }
     }
 
     /// Tests inject their own resolver and need no imported source.
@@ -573,6 +698,7 @@ final class DownloadManager: ObservableObject {
     }
 
     func setNetwork(_ value: DownloadNetworkState) {
+        let previousNetwork = network
         network = value
         let metered = value.connected && (value.expensive || value.constrained)
         // Offline says nothing about which slider applies; keep the last one.
@@ -584,23 +710,31 @@ final class DownloadManager: ObservableObject {
                 && [.downloading, .waitingNetwork].contains($0.status) && $0.allowsMetered && !$0.liveTransferAllowsMetered
         }.map(\.id))
         if !widened.isEmpty { Task { await resumeJobs(widened, restartingActive: true) } }
+        var jobsChanged = false
         for i in catalog.jobs.indices where !catalog.jobs[i].owners.isEmpty {
             if !value.permits(catalog.jobs[i]) { cancelNetworkRetry(catalog.jobs[i].id) }
             if !value.permits(catalog.jobs[i]), catalog.jobs[i].status == .resolving {
                 workers.removeValue(forKey: catalog.jobs[i].id)?.task.cancel()
                 catalog.jobs[i].attempt = nil
                 catalog.jobs[i].status = .waitingNetwork
+                jobsChanged = true
             }
             if !value.permits(catalog.jobs[i]), [.queued, .downloading].contains(catalog.jobs[i].status) {
                 catalog.jobs[i].status = .waitingNetwork
+                jobsChanged = true
             } else if value.permits(catalog.jobs[i]), catalog.jobs[i].status == .waitingNetwork,
                       networkRetryTasks[catalog.jobs[i].id] == nil {
                 catalog.jobs[i].status = catalog.jobs[i].attempt == nil ? .queued : .downloading
+                jobsChanged = true
             }
         }
-        publish()
+        if jobsChanged {
+            publish()
+        } else if previousNetwork.isKnown != value.isKnown || previousNetwork.connected != value.connected {
+            refreshTrackStates()
+        }
         if value.isKnown, !value.connected { Task { await refreshCachedTracks() } }
-        if isReady { Task { try? await persist() } }
+        if isReady && jobsChanged { Task { try? await persist() } }
         if isReady {
             for job in catalog.jobs where job.status == .complete && job.metadataPending { fetchMetadata(job) }
         }
@@ -804,21 +938,34 @@ final class DownloadManager: ObservableObject {
             publish()
             try? await persist()
             guard current(job) else { transport.acknowledge(receipt); return }
-            do {
-                let tagMetadata = (checksCustomSource && SettingsManager.shared.embedAudioMetadataOnDownload)
-                    ? await prepareTagMetadata(for: job.track, jobID: job.id)
-                    : nil
-                try await store.importDownload(
-                    at: transport.inbox.appendingPathComponent(receipt.fileName),
-                    descriptor: descriptor,
-                    name: Self.fileName(for: job.track),
-                    tagMetadata: tagMetadata
-                )
-                if current(job) { await complete(job: job, descriptor: descriptor) }
-                else { try? await store.remove(id: descriptor.identity.id) }
-            } catch { await fail(job: job, error: error) }
-            transport.acknowledge(receipt)
-            await store.releaseDownloadReservation(token: receipt.token)
+            let inboxURL = transport.inbox.appendingPathComponent(receipt.fileName)
+            let shouldTag = checksCustomSource && SettingsManager.shared.embedAudioMetadataOnDownload
+            let importAttempt = job.attempt
+            let importTask = Task { @MainActor [weak self] in
+                guard let self else { return }
+                defer {
+                    if self.workers[job.id]?.attempt == importAttempt {
+                        self.workers[job.id] = nil
+                    }
+                    self.transport.acknowledge(receipt)
+                    Task { await self.store.releaseDownloadReservation(token: receipt.token) }
+                }
+                do {
+                    let tagMetadata = shouldTag ? await self.prepareTagMetadata(for: job.track, jobID: job.id) : nil
+                    guard self.current(job) else { return }
+                    try await self.store.importDownload(
+                        at: inboxURL,
+                        descriptor: descriptor,
+                        name: Self.fileName(for: job.track),
+                        tagMetadata: tagMetadata
+                    )
+                    if self.current(job) { await self.complete(job: job, descriptor: descriptor) }
+                    else { try? await self.store.remove(id: descriptor.identity.id) }
+                } catch { await self.fail(job: job, error: error) }
+            }
+            if let attempt = importAttempt {
+                workers[job.id] = (attempt: attempt, task: importTask)
+            }
         case let .failed(token, domain, code, resumeData):
             guard let i = index(token: token), ![.complete, .paused, .cancelled].contains(catalog.jobs[i].status) else { return }
             let job = catalog.jobs[i]
@@ -852,13 +999,14 @@ final class DownloadManager: ObservableObject {
         }
     }
 
-    private func complete(job: DownloadJob, descriptor: OfflineAudioDescriptor) async {
-        guard current(job) else { return }
+    @discardableResult
+    private func complete(job: DownloadJob, descriptor: OfflineAudioDescriptor) async -> Bool {
+        guard current(job) else { return false }
         do {
             try await store.retain(id: descriptor.identity.id, owner: job.retentionOwner)
             guard current(job), let i = index(job.id) else {
                 try? await store.removeRetention(id: descriptor.identity.id, owner: job.retentionOwner)
-                return
+                return false
             }
             catalog.jobs[i].assetID = descriptor.identity.id
             catalog.jobs[i].descriptor = descriptor
@@ -870,7 +1018,7 @@ final class DownloadManager: ObservableObject {
             catalog.jobs[i].errorMessage = nil
             publish()
             try await persist()
-            guard current(job), let i = index(job.id) else { return }
+            guard current(job), let i = index(job.id) else { return false }
             // Move only the overlapping collection/single-song intentions to
             // the new version after it is complete. Other collections keep
             // their existing download, and failed upgrades leave it intact.
@@ -883,17 +1031,21 @@ final class DownloadManager: ObservableObject {
                 catalog.jobs[oldIndex].owners.subtract(catalog.jobs[newIndex].owners)
                 if catalog.jobs[oldIndex].owners.isEmpty { await cancel(oldID) }
             }
-            guard current(job) else { return }
+            guard current(job) else { return false }
             try await persist()
             try? await persistence.saveResumeData(nil, jobID: job.id)
             if let token = job.token { await store.releaseDownloadReservation(token: token) }
             await mergeLibraryEntry(trackID: job.track.id)
-            guard current(job), let i = index(job.id) else { return }
+            guard current(job), let i = index(job.id) else { return false }
             fetchMetadata(catalog.jobs[i])
             if !CodaIdentity.isRunningUnderUnitTests, store === OfflineStore.shared { StorageBudgetController.shared.requestCheck() }
             if workers[job.id]?.attempt == job.attempt { workers[job.id] = nil }
             schedule()
-        } catch { await fail(job: job, error: error) }
+            return true
+        } catch {
+            await fail(job: job, error: error)
+            return false
+        }
     }
 
     private func fail(job: DownloadJob, error: Error) async {
@@ -1180,8 +1332,19 @@ final class DownloadManager: ObservableObject {
 
     func refreshCachedTracks() async {
         let ids = await cachedTracks()
-        guard ids != cachedTrackIDs else { return }
+        let recordings: Set<AudioCacheRecording> = SettingsManager.shared.enableAudioCache
+            ? ((try? await AudioCache.shared.cachedRecordings()) ?? [])
+            : []
+        guard ids != cachedTrackIDs || recordings != cachedRecordings else { return }
         cachedTrackIDs = ids
+        cachedRecordings = recordings
+        var byTitleKey: [String: [AudioCacheRecording]] = [:]
+        for recording in recordings {
+            for key in recording.lookupKeys where !key.isEmpty {
+                byTitleKey[key, default: []].append(recording)
+            }
+        }
+        cachedRecordingsByTitleKey = byTitleKey
         refreshTrackStates()
     }
 
@@ -1237,8 +1400,8 @@ final class DownloadManager: ObservableObject {
         var seen: Set<Int> = []
         return tracks.filter {
             seen.insert($0.id).inserted
-                && cachedTrackIDs.contains($0.id)
-                && !downloadedTrackIDs.contains($0.id)
+                && isCached(track: $0)
+                && !isDownloaded(track: $0)
         }
     }
 
@@ -1289,9 +1452,9 @@ final class DownloadManager: ObservableObject {
     @discardableResult
     func saveCachedToDownloads(track: Track, notify: Bool = true) async -> Bool {
         await start()
-        guard isReady, !downloadedTrackIDs.contains(track.id) else { return false }
+        guard isReady, !isDownloaded(track: track) else { return false }
         guard SettingsManager.shared.enableAudioCache,
-              let cacheEntry = try? await AudioCache.shared.fallbackEntry(for: track.id) else {
+              let cacheEntry = try? await AudioCache.shared.fallbackEntry(for: track) else {
             if notify { ToastCenter.shared.show(String(localized: "未找到本地缓存文件")) }
             return false
         }
@@ -1409,8 +1572,8 @@ final class DownloadManager: ObservableObject {
                 name: Self.fileName(for: track),
                 tagMetadata: tagMetadata
             )
-            await complete(job: job, descriptor: descriptor)
-            let saved = downloadedTrackIDs.contains(track.id)
+            let completed = await complete(job: job, descriptor: descriptor)
+            let saved = completed && downloadedTrackIDs.contains(track.id)
             if saved {
                 // The local copy now owns the audio; drop the original cache
                 // entry so it no longer occupies a second copy. The lease
@@ -1563,7 +1726,10 @@ final class DownloadManager: ObservableObject {
         monitor.pathUpdateHandler = { [weak self] path in
             let value = DownloadNetworkState(connected: path.status == .satisfied, expensive: Self.isCellular(path),
                                              constrained: path.isConstrained)
-            Task { @MainActor in self?.setNetwork(value) }
+            Task { @MainActor in
+                guard let self, self.network != value else { return }
+                self.setNetwork(value)
+            }
         }
         monitor.start(queue: DispatchQueue(label: "wow.caicai.coda.download-network"))
         self.monitor = monitor
@@ -1593,6 +1759,14 @@ final class DownloadManager: ObservableObject {
     }
     private func rebuildDownloadIndex() {
         offlineTracksByID = Dictionary(offlineTracks.map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first })
+        var byTitleKey: [String: [OfflineLibraryTrack]] = [:]
+        for item in offlineTracks {
+            let keys = RecordingTitle(item.track.name).names(aliases: item.track.alias + item.track.transNames)
+            for key in keys where !key.isEmpty {
+                byTitleKey[key, default: []].append(item)
+            }
+        }
+        offlineTracksByTitleKey = byTitleKey
         downloadedTracks = offlineTracks.filter(\.isDownloaded)
         downloadedTrackIDs = Set(downloadedTracks.map(\.id))
         downloadedTrackIDs.formUnion(jobs.filter { $0.status == .complete && !$0.owners.isEmpty }.map { $0.track.id })
@@ -1609,6 +1783,22 @@ final class DownloadManager: ObservableObject {
         return state
     }
 
+    /// Track-aware overload so rows and menus stay consistent with cross-platform
+    /// cache and download reuse when enabled.
+    func trackState(for track: Track) -> TrackDownloadState {
+        if let existing = trackStates[track.id]?.state {
+            if existing.track == nil {
+                existing.track = track
+                refresh(existing)
+            }
+            return existing
+        }
+        let state = TrackDownloadState(trackID: track.id, track: track)
+        trackStates[track.id] = WeakTrackState(state: state)
+        refresh(state)
+        return state
+    }
+
     private func refreshTrackStates() {
         var dropped: [Int] = []
         for (trackID, box) in trackStates {
@@ -1621,9 +1811,24 @@ final class DownloadManager: ObservableObject {
         let job = pendingJobsByTrackID[state.trackID]
         // A cached copy only stands in when the network is gone; online, the
         // song's own playability decides, as it does upstream.
-        let cachedOffline = network.isKnown && !network.connected && cachedTrackIDs.contains(state.trackID)
-        let isOffline = offlineTracksByID[state.trackID] != nil || cachedOffline
-        state.apply(.init(jobID: job?.id, status: job?.status, isDownloaded: downloadedTrackIDs.contains(state.trackID),
+        let matchedOffline: [OfflineLibraryTrack]
+        let isCached: Bool
+        let isDownloaded: Bool
+        if let track = state.track {
+            let needsTarget = SettingsManager.shared.crossPlatformCacheReuseEnabled
+                && (!offlineTracksByTitleKey.isEmpty || !cachedRecordingsByTitleKey.isEmpty)
+            let precomputedTarget = needsTarget ? cachedRecordingTarget(for: track) : nil
+            matchedOffline = matchingOfflineTracks(for: track, downloadedOnly: false, precomputedTarget: precomputedTarget)
+            isCached = self.isCached(track: track, precomputedTarget: precomputedTarget)
+            isDownloaded = downloadedTrackIDs.contains(track.id) || matchedOffline.contains(where: \.isDownloaded)
+        } else {
+            matchedOffline = offlineTracksByID[state.trackID].map { [$0] } ?? []
+            isCached = cachedTrackIDs.contains(state.trackID)
+            isDownloaded = downloadedTrackIDs.contains(state.trackID)
+        }
+        let cachedOffline = network.isKnown && !network.connected && isCached
+        let isOffline = !matchedOffline.isEmpty || cachedOffline
+        state.apply(.init(jobID: job?.id, status: job?.status, isDownloaded: isDownloaded,
                           isOffline: isOffline, needsNetwork: network.isKnown && !network.connected && !isOffline))
         state.progress.apply(job.flatMap { progress.fraction(for: $0) })
     }

@@ -159,7 +159,7 @@ struct TrackRow: View {
         self.onRemoved = onRemoved
         self.onRecommendationReduced = onRecommendationReduced
         self.onPlay = onPlay
-        _downloadState = ObservedObject(wrappedValue: DownloadManager.shared.trackState(for: track.id))
+        _downloadState = ObservedObject(wrappedValue: DownloadManager.shared.trackState(for: track))
     }
 
     private var versions: [AggregateSearch.Hit<Track>] { trackVersions[track.id] ?? [] }
@@ -1105,8 +1105,11 @@ struct TrackListView: View {
     }
 
     private func rows(in range: Range<Int>) -> some View {
-        ForEach(range.map { (index: $0, id: rowIDs?[$0] ?? String(tracks[$0].id)) }, id: \.id) { index, _ in
+        ForEach(range.map { (index: $0, id: rowIDs?[$0] ?? String(tracks[$0].id)) }, id: \.id) { index, rowID in
+            // String identity matching `AlphabetIndexData.scrollTarget(for:)`
+            // so `ScrollViewProxy.scrollTo(String)` resolves off-screen rows.
             row(at: index)
+                .id(rowID)
         }
     }
 

@@ -793,6 +793,11 @@ struct NowPlayingView: View {
                     restartPortraitControlsIdleTimer()
                 }
             }
+            .onChange(of: portraitControlsCollapsed) { collapsed in
+                if collapsed {
+                    qualityMenu.dismiss()
+                }
+            }
             .task(id: portraitControlsActivityGeneration) {
                 // Idle delay before the controls collapse into full-screen
                 // lyrics; 0 = never, and the lock switch pins them open.
@@ -1214,6 +1219,7 @@ struct NowPlayingView: View {
             registerPortraitControlsActivity()
             return
         }
+        qualityMenu.dismiss()
         portraitControlsActivityGeneration &+= 1
         withAnimation(portraitInterfaceAnimation(duration: 0.34)) {
             portraitControlsCollapsed = true
@@ -1226,6 +1232,7 @@ struct NowPlayingView: View {
         } else {
             guard player.isPlaying, usesPortraitLyricsInterface, !playerVoiceOverEnabled,
                   !portraitControlsCollapsed, !portraitControlsInteractionActive else { return }
+            qualityMenu.dismiss()
             portraitControlsActivityGeneration &+= 1
             withAnimation(portraitInterfaceAnimation(duration: 0.34)) {
                 portraitControlsCollapsed = true
@@ -1621,7 +1628,7 @@ struct NowPlayingView: View {
 
         case .download:
             let track = player.currentTrack
-            let isDown = track.map { downloads.isDownloaded(trackID: $0.id) } ?? false
+            let isDown = track.map { downloads.isDownloaded(track: $0) } ?? false
             iPadPanelButton(isDown ? "checkmark.circle.fill" : "arrow.down.circle",
                             label: isDown ? "已下载" : "一键下载",
                             selected: isDown) {
@@ -1630,10 +1637,16 @@ struct NowPlayingView: View {
                     ToastCenter.shared.show("《\(track.name)》已离线下载")
                 } else {
                     let quality = settings.preferredDownloadQuality.rawValue
-                    Task {
-                        await downloads.enqueue(track: track, quality: quality, allowsMetered: true)
+                    MeteredDownloadCenter.shared.request(bulk: false, count: 1, network: downloads.network) { metered in
+                        Task {
+                            let started = await downloads.enqueue(track: track, quality: quality, allowsMetered: metered)
+                            if started {
+                                ToastCenter.shared.show("已开始下载《\(track.name)》")
+                            } else if let msg = downloads.errorMessage, !msg.isEmpty {
+                                ToastCenter.shared.show(msg)
+                            }
+                        }
                     }
-                    ToastCenter.shared.show("已开始下载《\(track.name)》")
                 }
             }
             .disabled(track == nil)

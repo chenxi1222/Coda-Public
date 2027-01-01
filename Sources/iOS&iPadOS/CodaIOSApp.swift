@@ -29,6 +29,7 @@ final class DownloadAppDelegate: NSObject, UIApplicationDelegate {
         // environments (LiveContainer etc.) finish their scene hooks first.
         DispatchQueue.main.async {
             CrashReportManager.shared.install()
+            CodaMemoryPressure.installObservers()
             PerformanceMonitor.shared.start()
             ShakeOrientationController.shared.activate()
             ControlCenterMediaSuggestionService.shared.start()
