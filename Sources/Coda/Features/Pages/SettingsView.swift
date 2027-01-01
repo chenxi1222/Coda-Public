@@ -1153,7 +1153,6 @@ private struct DetailedToggleRow: View {
 /// kept on the general page next to the appearance settings they affect.
 private struct InterfaceSwitchesSection: View {
     @EnvironmentObject private var settings: SettingsManager
-    @State private var showLibraryVisibility = false
 
     var body: some View {
         Section {
@@ -1190,26 +1189,6 @@ private struct InterfaceSwitchesSection: View {
             HostSwitch(.exploreFocus, "再点探索自动聚焦搜索框", "适用于 iPhone 自定义底栏。")
             HostSwitch(.shortcuts, "允许 Siri 和快捷指令控制播放")
             #endif
-            Button {
-                showLibraryVisibility = true
-            } label: {
-                HStack {
-                    Text("管理歌单与分区显示")
-                        .foregroundStyle(.primary)
-                    Spacer()
-                    let count = settings.hiddenLibraryPlaylistIDs.count + settings.hiddenLibraryPodcastIDs.count
-                    if count > 0 {
-                        Text("已隐藏 \(count) 项")
-                            .font(.caption.monospacedDigit())
-                            .foregroundStyle(.secondary)
-                    }
-                    Image(systemName: "chevron.right")
-                        .font(.caption.weight(.semibold))
-                        .foregroundStyle(.tertiary)
-                }
-                .contentShape(Rectangle())
-            }
-            .buttonStyle(.plain)
             if !settings.hiddenLibraryPlaylistIDs.isEmpty || !settings.hiddenLibraryPodcastIDs.isEmpty {
                 let count = settings.hiddenLibraryPlaylistIDs.count + settings.hiddenLibraryPodcastIDs.count
                 Button {
@@ -1230,10 +1209,6 @@ private struct InterfaceSwitchesSection: View {
             }
         } header: {
             Text("界面与歌词")
-        }
-        .sheet(isPresented: $showLibraryVisibility) {
-            LibraryVisibilitySheet()
-                .environmentObject(AccountStore.shared)
         }
     }
 }
