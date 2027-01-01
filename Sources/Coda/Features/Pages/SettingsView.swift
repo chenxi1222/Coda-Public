@@ -301,35 +301,7 @@ private struct AutoPlayModePickerRow: View {
 
 private struct GeneralSettingsPage: View {
     @EnvironmentObject private var settings: SettingsManager
-    @State private var showLibraryVisibility = false
-
-    var body: some View {
-        content
-            .sheet(isPresented: $showLibraryVisibility) {
-                LibraryVisibilitySheet()
-                    .environmentObject(AccountStore.shared)
-            }
-    }
-
-    private var libraryVisibilityEntry: some View {
-        Button {
-            showLibraryVisibility = true
-        } label: {
-            HStack {
-                Label("管理歌单与分区显示", systemImage: "eye")
-                Spacer()
-                let count = settings.hiddenLibraryPlaylistIDs.count + settings.hiddenLibraryPodcastIDs.count
-                if count > 0 {
-                    Text("已隐藏 \(count) 项")
-                        .font(.caption.monospacedDigit())
-                        .foregroundStyle(.secondary)
-                }
-                Image(systemName: "chevron.right")
-                    .font(.caption.weight(.semibold))
-                    .foregroundStyle(.tertiary)
-            }
-        }
-    }
+    var body: some View { content }
 
     /// Entry rows for the ported enhanced features; each opens its own
     /// sub-page under 通用 instead of expanding inline.
@@ -419,9 +391,6 @@ private struct GeneralSettingsPage: View {
             }
             InterfaceSwitchesSection()
             Section {
-                libraryVisibilityEntry
-            }
-            Section {
                 Toggle("点喜欢默认收藏到歌曲所属平台", isOn: $settings.directLikeToTrackPlatform)
                 Toggle("点喜欢同步收藏到所有已登录平台", isOn: $settings.syncLikeToAllSignedInPlatforms)
             } footer: {
@@ -447,24 +416,6 @@ private struct GeneralSettingsPage: View {
                 toggle("点喜欢同步收藏到所有已登录平台", detail: "默认关闭；开启后每次点击红心会在后台自动尝试同步收藏到其他已登录的音乐平台（未登录平台静默跳过）", isOn: $settings.syncLikeToAllSignedInPlatforms)
             }
             InterfaceSwitchesSection()
-            Section {
-                libraryVisibilityEntry
-                if !settings.hiddenLibraryPlaylistIDs.isEmpty || !settings.hiddenLibraryPodcastIDs.isEmpty {
-                    let count = settings.hiddenLibraryPlaylistIDs.count + settings.hiddenLibraryPodcastIDs.count
-                    Button {
-                        settings.restoreAllHiddenLibraryItems()
-                        ToastCenter.shared.show("已恢复全部 \(count) 项被隐藏的音乐库歌单与播客")
-                    } label: {
-                        HStack {
-                            Label("恢复被隐藏的音乐库歌单与播客", systemImage: "arrow.uturn.backward")
-                            Spacer()
-                            Text("\(count) 项")
-                                .font(.caption.monospacedDigit())
-                                .foregroundStyle(.secondary)
-                        }
-                    }
-                }
-            }
             if settings.enhancedFeaturesEnabled {
                 coverTransitionSection
                 enhancedFeatureLinks
@@ -1202,6 +1153,7 @@ private struct DetailedToggleRow: View {
 /// kept on the general page next to the appearance settings they affect.
 private struct InterfaceSwitchesSection: View {
     @EnvironmentObject private var settings: SettingsManager
+    @State private var showLibraryVisibility = false
 
     var body: some View {
         Section {
@@ -1238,8 +1190,50 @@ private struct InterfaceSwitchesSection: View {
             HostSwitch(.exploreFocus, "再点探索自动聚焦搜索框", "适用于 iPhone 自定义底栏。")
             HostSwitch(.shortcuts, "允许 Siri 和快捷指令控制播放")
             #endif
+            Button {
+                showLibraryVisibility = true
+            } label: {
+                HStack {
+                    Text("管理歌单与分区显示")
+                        .foregroundStyle(.primary)
+                    Spacer()
+                    let count = settings.hiddenLibraryPlaylistIDs.count + settings.hiddenLibraryPodcastIDs.count
+                    if count > 0 {
+                        Text("已隐藏 \(count) 项")
+                            .font(.caption.monospacedDigit())
+                            .foregroundStyle(.secondary)
+                    }
+                    Image(systemName: "chevron.right")
+                        .font(.caption.weight(.semibold))
+                        .foregroundStyle(.tertiary)
+                }
+                .contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
+            if !settings.hiddenLibraryPlaylistIDs.isEmpty || !settings.hiddenLibraryPodcastIDs.isEmpty {
+                let count = settings.hiddenLibraryPlaylistIDs.count + settings.hiddenLibraryPodcastIDs.count
+                Button {
+                    settings.restoreAllHiddenLibraryItems()
+                    ToastCenter.shared.show("已恢复全部 \(count) 项被隐藏的音乐库歌单与播客")
+                } label: {
+                    HStack {
+                        Text("恢复被隐藏的音乐库歌单与播客")
+                            .foregroundStyle(.primary)
+                        Spacer()
+                        Text("\(count) 项")
+                            .font(.caption.monospacedDigit())
+                            .foregroundStyle(.secondary)
+                    }
+                    .contentShape(Rectangle())
+                }
+                .buttonStyle(.plain)
+            }
         } header: {
             Text("界面与歌词")
+        }
+        .sheet(isPresented: $showLibraryVisibility) {
+            LibraryVisibilitySheet()
+                .environmentObject(AccountStore.shared)
         }
     }
 }
