@@ -8,7 +8,6 @@ struct StorageSpaceSections: View {
     @ObservedObject var model: StorageSpaceModel
     @Binding var pendingDeletion: StorageItem?
     @Binding var showsClearAllConfirmation: Bool
-    var automaticLimitMB: Int?
     let onManageDownloads: () -> Void
     @EnvironmentObject private var settings: SettingsManager
     @State private var isExportingAudioCache = false
@@ -181,61 +180,11 @@ struct StorageSpaceSections: View {
                 .frame(maxWidth: .infinity, alignment: .leading)
             }
 
-            Section {
-                Picker(selection: cacheLimitSelection) {
-                    if let automaticLimitMB {
-                        Text("自动（\(format(Int64(automaticLimitMB) * 1_000_000))）").tag(0)
-                    } else {
-                        Text("自动").tag(0)
-                    }
-                    ForEach(manualCacheLimitsMB, id: \.self) { megabytes in
-                        Text(format(Int64(megabytes) * 1_000_000)).tag(megabytes)
-                    }
-                } label: {
-                    Label("总占用上限", systemImage: "arrow.up.to.line")
-                }
-                .accessibilityIdentifier("storageTotalLimitPicker")
-
-                storageLimitSummaryRow
-            } header: {
-                Text("总占用上限")
-            }
-
-            Section {
-                ForEach(StorageLimitCategory.visibleCases) { category in
-                    limitCategoryRow(category)
-                }
-            } header: {
-                Text("计入上限判定")
-            } footer: {
-                Text("当已计入项目的总占用超过上限时，将按「临时文件 → 网络缓存与诊断记录 → 歌单与曲库快照 → 图片缓存 → 歌曲缓存」顺序仅清理已勾选的可自动清理项；正在播放或预缓存的歌曲、近期临时文件及不可自动删除项会始终保留。")
-                    .font(Theme.Typography.caption)
-                    .foregroundStyle(.secondary)
-                    .frame(maxWidth: .infinity, alignment: .leading)
-            }
-
             StorageBudgetSection(model: model)
         }
     }
 
     private var busy: Bool { model.isLoading || model.isClearing }
-    /// Tag 0 is the automatic limit; the rest are megabytes.
-    private var cacheLimitSelection: Binding<Int> {
-        Binding(get: { settings.audioCacheAutomatic ? 0 : settings.audioCacheSizeMB },
-                set: { value in
-                    if value == 0 { settings.audioCacheAutomatic = true }
-                    else { settings.audioCacheAutomatic = false; settings.audioCacheSizeMB = value }
-                })
-    }
-    private var manualCacheLimitsMB: [Int] {
-        var sizes = [500, 1_000, 2_000, 5_000, 10_000]
-        // A size chosen on the old slider stays selectable until it is changed.
-        if !settings.audioCacheAutomatic, !sizes.contains(settings.audioCacheSizeMB) {
-            sizes.append(settings.audioCacheSizeMB)
-            sizes.sort()
-        }
-        return sizes
-    }
     private var deviceName: String {
         #if os(macOS)
         return "Mac"
@@ -270,98 +219,6 @@ struct StorageSpaceSections: View {
         case .cache(let category): model.clearingCategory == category
         case .appData(let kind): model.clearingAppData == kind
         }
-    }
-    private var effectiveLimitMB: Int? {
-        settings.audioCacheAutomatic ? automaticLimitMB : settings.audioCacheSizeMB
-    }
-    private var effectiveLimitBytes: Int64? {
-        effectiveLimitMB.map { Int64($0) * 1_000_000 }
-    }
-    private var includedBytes: Int64? {
-        model.snapshot?.includedBytes(for: settings.storageLimitIncludedCategories)
-    }
-    private var nonEvictableIncludedBytes: Int64 {
-        guard let snapshot = model.snapshot else { return 0 }
-        return settings.storageLimitIncludedCategories
-            .filter { !$0.isAutoEvictable }
-            .reduce(Int64(0)) { $0 + max(0, snapshot.bytes(for: $1) ?? 0) }
-    }
-    private var storageLimitSummaryRow: some View {
-        let includedText = includedBytes.map(format) ?? "—"
-        let limitText = effectiveLimitBytes.map(format) ?? String(localized: "自动")
-        let isOverLimit: Bool = {
-            guard let includedBytes, let effectiveLimitBytes else { return false }
-            return includedBytes > effectiveLimitBytes
-        }()
-        let nonEvictableOverLimit: Bool = {
-            guard let effectiveLimitBytes else { return false }
-            return nonEvictableIncludedBytes > effectiveLimitBytes
-        }()
-
-        return VStack(alignment: .leading, spacing: Theme.Spacing.tight) {
-            HStack(alignment: .firstTextBaseline, spacing: Theme.Spacing.small) {
-                Text("已计入 \(includedText) / 上限 \(limitText)")
-                    .font(Theme.Typography.secondary.weight(.medium))
-                    .foregroundStyle(isOverLimit ? Theme.accent : .secondary)
-                    .monospacedDigit()
-                Spacer(minLength: Theme.Spacing.small)
-                if model.isEnforcingLimit {
-                    ProgressView().controlSize(.small)
-                }
-            }
-            if !settings.hasAutoEvictableStorageLimitCategory {
-                HStack(alignment: .firstTextBaseline, spacing: Theme.Spacing.tight) {
-                    Image(systemName: "info.circle")
-                    Text("当前未勾选可自动清理项，超出上限时不会自动释放空间。")
-                }
-                .font(Theme.Typography.caption)
-                .foregroundStyle(.secondary)
-            } else if nonEvictableOverLimit {
-                HStack(alignment: .firstTextBaseline, spacing: Theme.Spacing.tight) {
-                    Image(systemName: "info.circle")
-                    Text("不可自动删除项之和已超出上限，仅会清理其余已勾选的缓存项。")
-                }
-                .font(Theme.Typography.caption)
-                .foregroundStyle(.secondary)
-            }
-        }
-        .padding(.vertical, Theme.Spacing.micro)
-        .accessibilityElement(children: .combine)
-        .accessibilityIdentifier("storageLimitSummary")
-    }
-    private func limitCategoryRow(_ category: StorageLimitCategory) -> some View {
-        let isChecked = settings.storageLimitIncludedCategories.contains(category)
-        let sizeBytes = model.snapshot?.bytes(for: category)
-        return Button {
-            settings.setStorageLimitCategory(category, included: !isChecked)
-        } label: {
-            HStack(alignment: .center, spacing: Theme.Spacing.control) {
-                Image(systemName: isChecked ? "checkmark.square.fill" : "square")
-                    .font(.system(size: 19, weight: .medium))
-                    .foregroundStyle(isChecked ? Theme.accent : Color.secondary.opacity(0.65))
-                    .frame(width: 22, height: 22)
-                VStack(alignment: .leading, spacing: Theme.Spacing.micro) {
-                    Text(category.title)
-                        .foregroundStyle(.primary)
-                    if let notice = category.nonEvictableNotice {
-                        Text(notice)
-                            .font(Theme.Typography.caption)
-                            .foregroundStyle(.secondary)
-                            .fixedSize(horizontal: false, vertical: true)
-                    }
-                }
-                Spacer(minLength: Theme.Spacing.small)
-                Text(sizeBytes.map(format) ?? "—")
-                    .monospacedDigit()
-                    .foregroundStyle(.secondary)
-            }
-            .padding(.vertical, Theme.Spacing.micro)
-            .contentShape(Rectangle())
-        }
-        .buttonStyle(.plain)
-        .accessibilityElement(children: .combine)
-        .accessibilityAddTraits(isChecked ? .isSelected : [])
-        .accessibilityIdentifier("storageLimitCategory.\(category.rawValue)")
     }
     private func itemRow(_ item: StorageItem) -> some View {
         let size = bytes(item)
@@ -414,29 +271,14 @@ struct StorageSpaceSections: View {
     }
 }
 
-private struct StorageLimitTriggerID: Hashable {
-    let isAutomatic: Bool
-    let manualMB: Int
-    let included: Set<StorageLimitCategory>
-}
-
 /// Hosts the storage deletion dialog and refresh work on the enclosing Form.
 @MainActor
 private struct StorageSpaceHost: ViewModifier {
     @ObservedObject var model: StorageSpaceModel
     @Binding var pendingDeletion: StorageItem?
     @Binding var showsClearAllConfirmation: Bool
-    @Binding var automaticLimitMB: Int?
     @EnvironmentObject private var settings: SettingsManager
     @Environment(\.scenePhase) private var scenePhase
-
-    private var limitTriggerID: StorageLimitTriggerID {
-        StorageLimitTriggerID(
-            isAutomatic: settings.audioCacheAutomatic,
-            manualMB: settings.audioCacheSizeMB,
-            included: settings.storageLimitIncludedCategories
-        )
-    }
 
     func body(content: Content) -> some View {
         content
@@ -463,24 +305,14 @@ private struct StorageSpaceHost: ViewModifier {
             .task(id: settings.enableAudioCache) {
                 await DownloadManager.shared.refreshCachedTracks()
             }
-            .task(id: limitTriggerID) {
-                let limit = await settings.effectiveAudioCacheSizeMB(refresh: true)
-                automaticLimitMB = settings.audioCacheAutomatic ? limit : nil
-                await model.enforceStorageLimit(
-                    limitMB: limit,
-                    included: settings.storageLimitIncludedCategories
-                )
-            }
     }
 }
 
 extension View {
     func storageSpaceHost(model: StorageSpaceModel, pendingDeletion: Binding<StorageItem?>,
-                          showsClearAllConfirmation: Binding<Bool>,
-                          automaticLimitMB: Binding<Int?>) -> some View {
+                          showsClearAllConfirmation: Binding<Bool>) -> some View {
         modifier(StorageSpaceHost(model: model, pendingDeletion: pendingDeletion,
-                                  showsClearAllConfirmation: showsClearAllConfirmation,
-                                  automaticLimitMB: automaticLimitMB))
+                                  showsClearAllConfirmation: showsClearAllConfirmation))
     }
 }
 

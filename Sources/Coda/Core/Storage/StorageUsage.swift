@@ -79,38 +79,6 @@ struct StorageUsageSnapshot: Sendable {
     subscript(_ category: StorageCategory) -> Int64 { bytes[category] ?? 0 }
     var appBytes: Int64 { bytes.values.reduce(0, +) }
 
-    func bytes(for category: StorageLimitCategory) -> Int64? {
-        switch category {
-        case .musicCache:
-            return unavailableCategories.contains(.musicCache) ? nil : self[.musicCache]
-        case .imageCache:
-            return unavailableCategories.contains(.imageCache) ? nil : self[.imageCache]
-        case .downloads:
-            return unavailableCategories.contains(.downloads) ? nil : self[.downloads]
-        case .temporary:
-            return unavailableCategories.contains(.appData) ? nil : (appData[.temporary] ?? 0)
-        case .library:
-            return unavailableCategories.contains(.appData) ? nil : (appData[.library] ?? 0)
-        case .networkCache:
-            return unavailableCategories.contains(.appData) ? nil : (appData[.networkCache] ?? 0)
-        case .diagnostics:
-            return unavailableCategories.contains(.appData) ? nil : (appData[.diagnostics] ?? 0)
-        case .offlineIndex:
-            return unavailableCategories.contains(.appData) ? nil : (appData[.offlineIndex] ?? 0)
-        case .account:
-            return unavailableCategories.contains(.appData) ? nil : (appData[.account] ?? 0)
-        case .application:
-            return unavailableCategories.contains(.appData) ? nil : (appData[.application] ?? 0)
-        case .other:
-            return unavailableCategories.contains(.appData) ? nil : (appData[.other] ?? 0)
-        }
-    }
-
-    func includedBytes(for categories: Set<StorageLimitCategory>) -> Int64 {
-        categories.reduce(Int64(0)) { total, category in
-            total + max(0, bytes(for: category) ?? 0)
-        }
-    }
 }
 
 /// Scans only the app's own roots and bundle, never the global Caches folder.

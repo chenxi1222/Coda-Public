@@ -230,7 +230,7 @@ enum AudioCacheError: LocalizedError {
 actor AudioCache {
     static let shared = AudioCache(
         autoEnforceOnCommitAndRelease: false,
-        onStorageMutation: { StorageBudgetCoordinator.shared.scheduleAfterAudioCacheMutation() }
+        onStorageMutation: { Task { @MainActor in StorageBudgetController.shared.requestCheck() } }
     )
     static let defaultMaximumSizeMB = 500
 

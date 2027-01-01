@@ -1,61 +1,16 @@
 import Foundation
 
-/// The song cache limit when the listener leaves sizing to the app: a tenth
-/// of what the volume could hold for it, between two and thirty gigabytes,
-/// and never into the last gigabyte of the disk.
-enum AutomaticCacheLimit {
-    static let minimumMB = 2_000
-    static let maximumMB = 30_000
-    /// Space the cache never eats into, so the device keeps working.
-    static let reserveBytes: Int64 = 1_000_000_000
-    /// How long a computed limit is trusted before free space is read again.
-    static let refreshInterval: TimeInterval = 600
-
-    static func megabytes(freeBytes: Int64, cacheBytes: Int64) -> Int {
-        // Cache usage is added back so filling the cache never shrinks its own allowance.
-        let recoverable = max(0, freeBytes) + max(0, cacheBytes)
-        let allowance = max(0, recoverable - reserveBytes) / 1_000_000
-        let wanted = min(Int64(maximumMB), max(Int64(minimumMB), recoverable / 10 / 1_000_000))
-        return Int(min(wanted, allowance))
-    }
-
-    static func freeBytes() -> Int64 {
-        let volume = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0]
-        let values = try? volume.resourceValues(forKeys: [.volumeAvailableCapacityForImportantUsageKey, .volumeAvailableCapacityKey])
-        return values?.volumeAvailableCapacityForImportantUsage ?? Int64(values?.volumeAvailableCapacity ?? 0)
-    }
-}
-
 extension SettingsManager {
-    /// The automatic limit last computed, so starting a song does not scan
-    /// the cache every time.
-    @MainActor private static var automaticLimit: (megabytes: Int, at: Date)?
-
-    /// The limit the included storage budget is held to right now.
-    func effectiveAudioCacheSizeMB(refresh: Bool = false) async -> Int {
-        guard audioCacheAutomatic else { return audioCacheSizeMB }
-        if !refresh, let known = Self.automaticLimit,
-           Date().timeIntervalSince(known.at) < AutomaticCacheLimit.refreshInterval {
-            return known.megabytes
-        }
-        let included = storageLimitIncludedCategories
-        let used = await StorageBudgetCoordinator.shared.recoverableBytesForAutomaticLimit(included: included)
-        // A volume capacity query can block on the file system; keep it off the main actor.
-        let free = await Task.detached(priority: .utility) { AutomaticCacheLimit.freeBytes() }.value
-        let megabytes = AutomaticCacheLimit.megabytes(freeBytes: free, cacheBytes: used)
-        Self.automaticLimit = (megabytes, Date())
-        return megabytes
-    }
-
-    /// Maximum byte size allowed for a single cached audio file. When `.musicCache`
-    /// is unchecked from total-limit accounting, a small limit for other caches does
-    /// not reject individual songs (unless free disk allowance has hit 0 MB).
+    /// Maximum byte size allowed for a single cached audio file, following
+    /// the total storage budget: when the budget is enabled and the song
+    /// cache counts toward it, one file may not exceed the budget limit;
+    /// otherwise no per-file cap applies beyond the largest budget the
+    /// user could set.
     func effectiveSingleAudioFileLimitMB() async -> Int {
-        let limit = await effectiveAudioCacheSizeMB()
-        guard limit > 0 else { return 0 }
-        if storageLimitIncludedCategories.contains(.musicCache) {
-            return limit
+        let policy = StorageBudgetController.shared.policy
+        if policy.enabled, policy.included.contains(.musicCache) {
+            return policy.limitMB
         }
-        return Self.audioCacheSizeRangeMB.upperBound
+        return StorageBudget.allowedMB.upperBound
     }
 }

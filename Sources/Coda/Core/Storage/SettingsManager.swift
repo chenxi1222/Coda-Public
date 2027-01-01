@@ -493,9 +493,6 @@ final class SettingsManager: ObservableObject {
         static let disabledLyricsSources = "settings.disabledLyricsSources"
         static let alphabetIndexBarEnabled = "settings.alphabetIndexBarEnabled"
         static let artistBioAndLatestReleaseEnabled = "settings.artistBioAndLatestReleaseEnabled"
-        static let audioCacheSizeMB = "settings.audioCacheSizeMB"
-        static let audioCacheAutomatic = "settings.audioCacheAutomatic"
-        static let storageLimitIncludedCategories = "settings.storageLimitIncludedCategories"
         static let syncLikeToAllSignedInPlatforms = "settings.syncLikeToAllSignedInPlatforms"
         static let chorusPreviewModeEnabled = "settings.chorusPreviewModeEnabled"
         static let chorusPreviewDurationSeconds = "settings.chorusPreviewDurationSeconds"
@@ -733,9 +730,6 @@ final class SettingsManager: ObservableObject {
         return alwaysHighestAudioQuality ? .hires : audioQuality
     }
 
-    static let audioCacheSizeRangeMB = 100...10_000
-    static let audioCacheSizeStepMB = 100
-
     /// Use locally stored audio files before resolving a remote source and
     /// retain completed remote playback for future requests.
     @Published var enableAudioCache: Bool {
@@ -897,70 +891,6 @@ final class SettingsManager: ObservableObject {
         disabledLyricsSources = []
     }
 
-    /// Size the song cache from the device's free space instead of
-    /// `audioCacheSizeMB`; see `AutomaticCacheLimit`.
-    @Published var audioCacheAutomatic: Bool {
-        didSet { RunLog.setting("自动缓存上限", oldValue, audioCacheAutomatic); UserDefaults.standard.set(audioCacheAutomatic, forKey: Keys.audioCacheAutomatic) }
-    }
-
-    static func normalizedAudioCacheSizeMB(_ value: Int) -> Int {
-        let boundedValue = min(
-            max(value, audioCacheSizeRangeMB.lowerBound),
-            audioCacheSizeRangeMB.upperBound
-        )
-        let distanceFromLowerBound = boundedValue - audioCacheSizeRangeMB.lowerBound
-        return audioCacheSizeRangeMB.lowerBound
-            + Int((Double(distanceFromLowerBound) / Double(audioCacheSizeStepMB)).rounded())
-                * audioCacheSizeStepMB
-    }
-
-    @Published var audioCacheSizeMB: Int {
-        didSet {
-            let normalizedValue = Self.normalizedAudioCacheSizeMB(audioCacheSizeMB)
-            guard normalizedValue == audioCacheSizeMB else {
-                audioCacheSizeMB = normalizedValue
-                return
-            }
-            RunLog.setting("总占用上限 (MB)", oldValue, audioCacheSizeMB)
-            UserDefaults.standard.set(audioCacheSizeMB, forKey: Keys.audioCacheSizeMB)
-        }
-    }
-
-    /// Categories counted toward the total storage limit check. Only checked categories
-    /// with `isAutoEvictable == true` can ever be evicted automatically.
-    @Published var storageLimitIncludedCategories: Set<StorageLimitCategory> {
-        didSet {
-            guard storageLimitIncludedCategories != oldValue else { return }
-            let rawValues = storageLimitIncludedCategories.map(\.rawValue).sorted()
-            UserDefaults.standard.set(rawValues, forKey: Keys.storageLimitIncludedCategories)
-            RunLog.info(.settings, "总占用上限计入项：\(rawValues.isEmpty ? "无" : rawValues.joined(separator: ", "))")
-        }
-    }
-
-    var hasAutoEvictableStorageLimitCategory: Bool {
-        storageLimitIncludedCategories.contains(where: \.isAutoEvictable)
-    }
-
-    func setStorageLimitCategory(_ category: StorageLimitCategory, included: Bool) {
-        var updated = storageLimitIncludedCategories
-        if included {
-            updated.insert(category)
-        } else {
-            updated.remove(category)
-        }
-        storageLimitIncludedCategories = updated
-    }
-
-    /// Loads persisted included categories; returns `StorageLimitCategory.defaultIncluded`
-    /// when the key is absent (fresh install or upgrading from older builds).
-    nonisolated static func loadStorageLimitIncludedCategories(
-        from defaults: UserDefaults = .standard
-    ) -> Set<StorageLimitCategory> {
-        guard let rawValues = defaults.stringArray(forKey: Keys.storageLimitIncludedCategories) else {
-            return StorageLimitCategory.defaultIncluded
-        }
-        return Set(rawValues.compactMap(StorageLimitCategory.init(rawValue:)))
-    }
 
     /// Light, dark, or following the system. Per device: never taken from sync.
     @Published var appearance: AppAppearance {
@@ -2050,15 +1980,6 @@ final class SettingsManager: ObservableObject {
         disabledLyricsSources = Set(defaults.stringArray(forKey: Keys.disabledLyricsSources) ?? [])
         alphabetIndexBarEnabled = defaults.object(forKey: Keys.alphabetIndexBarEnabled) as? Bool ?? true
         artistBioAndLatestReleaseEnabled = defaults.object(forKey: Keys.artistBioAndLatestReleaseEnabled) as? Bool ?? true
-        // A size somebody chose stays chosen; the untouched default becomes automatic.
-        audioCacheAutomatic = defaults.object(forKey: Keys.audioCacheAutomatic) as? Bool
-            ?? (defaults.object(forKey: Keys.audioCacheSizeMB) as? Int).map { $0 == AudioCache.defaultMaximumSizeMB } ?? true
-        let storedAudioCacheSizeMB = defaults.object(forKey: Keys.audioCacheSizeMB) as? Int
-            ?? AudioCache.defaultMaximumSizeMB
-        let normalizedAudioCacheSizeMB = Self.normalizedAudioCacheSizeMB(storedAudioCacheSizeMB)
-        audioCacheSizeMB = normalizedAudioCacheSizeMB
-        defaults.set(normalizedAudioCacheSizeMB, forKey: Keys.audioCacheSizeMB)
-        storageLimitIncludedCategories = Self.loadStorageLimitIncludedCategories(from: defaults)
         appearance = defaults.string(forKey: Keys.appearance).flatMap(AppAppearance.init) ?? .auto
         defaults.removeObject(forKey: "settings.nowPlayingMode")
         showLyricsTranslation = defaults.object(forKey: Keys.showTranslation) as? Bool ?? true

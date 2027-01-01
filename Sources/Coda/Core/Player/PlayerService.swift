@@ -789,10 +789,8 @@ final class PlayerService: ObservableObject {
         }
         observePrefetchInputs()
         setUpAutoMix()
-        // Enforce total storage budget asynchronously on launch without blocking startup.
-        Task.detached(priority: .utility) {
-            _ = await StorageBudgetCoordinator.shared.enforceCurrentSettings(reason: "launch")
-        }
+        // Check the total storage budget on launch without blocking startup.
+        StorageBudgetController.shared.requestCheck()
         restoreState()
         ChorusLocatorService.shared.startObservingIfNeeded(player: self)
         // Restoring a paused session does not call startPlaying. Its lyrics
