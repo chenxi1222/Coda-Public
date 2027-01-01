@@ -70,7 +70,7 @@ enum QRLoginForeground {
             throw CancellationError()
         }
         #else
-        return try await MainActor.run { try await operation() }
+        return try await operation()
         #endif
     }
 
