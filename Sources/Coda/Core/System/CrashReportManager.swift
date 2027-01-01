@@ -298,6 +298,21 @@ public final class CrashReportManager: ObservableObject {
 
 // MARK: - Async-Signal-Safe C Callback
 
+// Swift's Darwin module does not expose execinfo's backtrace symbols;
+// declare them directly so the signal handler can capture frames.
+@_silgen_name("backtrace")
+private func codaBacktrace(
+    _ buffer: UnsafeMutablePointer<UnsafeMutableRawPointer?>,
+    _ size: Int32
+) -> Int32
+
+@_silgen_name("backtrace_symbols_fd")
+private func codaBacktraceSymbolsFD(
+    _ buffer: UnsafeMutablePointer<UnsafeMutableRawPointer?>,
+    _ size: Int32,
+    _ fd: Int32
+)
+
 private let codaCrashMaxBacktraceFrames: Int32 = 64
 private nonisolated(unsafe) var codaCrashFilePathBuffer: UnsafeMutablePointer<CChar>?
 private nonisolated(unsafe) var codaCrashHeaderBuffer: UnsafeMutablePointer<CChar>?
@@ -344,9 +359,9 @@ private func codaPOSIXSignalHandler(_ sig: Int32) {
             let sep = "---\n"
             _ = write(fd, sep, strlen(sep))
             if let frames = codaCrashBacktraceBuffer {
-                let count = backtrace(frames, codaCrashMaxBacktraceFrames)
+                let count = codaBacktrace(frames, codaCrashMaxBacktraceFrames)
                 if count > 0 {
-                    backtrace_symbols_fd(frames, count, fd)
+                    codaBacktraceSymbolsFD(frames, count, fd)
                 }
             }
             close(fd)

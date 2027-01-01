@@ -246,12 +246,10 @@ final class AudioFileStreamProcessor {
                 channels: inputFormat.mChannelsPerFrame,
                 formatID: inputFormat.mFormatID
             )
-            var fallbackLayout = AudioChannelLayout(
-                mChannelLayoutTag: tag,
-                mChannelBitmap: [],
-                mNumberChannelDescriptions: 0,
-                mChannelDescriptions: AudioChannelDescription()
-            )
+            var fallbackLayout = AudioChannelLayout()
+            fallbackLayout.mChannelLayoutTag = tag
+            fallbackLayout.mChannelBitmap = []
+            fallbackLayout.mNumberChannelDescriptions = 0
             let status = AudioConverterSetProperty(
                 converter,
                 kAudioConverterInputChannelLayout,
@@ -261,12 +259,10 @@ final class AudioFileStreamProcessor {
             inputLayoutApplied = (status == noErr)
         }
 
-        var stereoOutLayout = AudioChannelLayout(
-            mChannelLayoutTag: kAudioChannelLayoutTag_Stereo,
-            mChannelBitmap: [],
-            mNumberChannelDescriptions: 0,
-            mChannelDescriptions: AudioChannelDescription()
-        )
+        var stereoOutLayout = AudioChannelLayout()
+        stereoOutLayout.mChannelLayoutTag = kAudioChannelLayoutTag_Stereo
+        stereoOutLayout.mChannelBitmap = []
+        stereoOutLayout.mNumberChannelDescriptions = 0
         let outStatus = AudioConverterSetProperty(
             converter,
             kAudioConverterOutputChannelLayout,

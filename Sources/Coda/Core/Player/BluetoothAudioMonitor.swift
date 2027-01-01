@@ -290,8 +290,8 @@ final class BluetoothAudioMonitor: ObservableObject {
         )
         var name = ""
         if AudioObjectGetPropertyData(deviceID, &nAddr, 0, nil, &nSize, &cfName) == noErr,
-           let value = cfName?.takeUnretainedValue() as String? {
-            name = value
+           let cfName {
+            name = cfName.takeUnretainedValue() as String
         }
         return (isBT, name)
     }
