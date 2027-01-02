@@ -54,10 +54,13 @@ struct KaraokeStudioView: View {
 
     // Lyrics override (ensures lyrics ALWAYS work even when singing an online accompaniment track)
     @State private var resolvedLyrics: ParsedLyrics?
+    @State private var lyricsOrigin: KaraokeLyricTimelineMath.TimelineOrigin = .originalVocal
+    @State private var activeLyricSourceTrack: Track?
     @State private var reviewLyrics: ParsedLyrics?
     @State private var reviewLyricsOwnerID: String?
     @State private var isLoadingReviewLyrics = false
     @State private var lyricTimingOffset: TimeInterval = 0
+    @State private var reviewLyricManualOffset: TimeInterval = 0
 
     // Scrubbing & modals
     @State private var isScrubbingTimeline = false
@@ -377,7 +380,15 @@ struct KaraokeStudioView: View {
     private var lyricsStage: some View {
         let lines = effectiveLyricLines
         let displayTime = isScrubbingTimeline ? scrubTime : karaoke.currentTime
-        let syncedTime = max(0, displayTime + lyricTimingOffset)
+        let activeOrigin: KaraokeLyricTimelineMath.TimelineOrigin = (preparedSources?.kind == .onlineDualTrack)
+            ? lyricsOrigin
+            : .accompaniment
+        let syncedTime = KaraokeLyricTimelineMath.lyricTime(
+            forAccompanimentTime: displayTime,
+            origin: activeOrigin,
+            guideSyncOffsetSeconds: karaoke.guideSyncOffsetSeconds,
+            manualLyricOffset: lyricTimingOffset
+        )
         let activeIdx = activeLyricIndex(in: lines, at: syncedTime)
 
         return ZStack(alignment: .bottomTrailing) {
@@ -431,7 +442,12 @@ struct KaraokeStudioView: View {
                                 .onTapGesture {
                                     // Tap any lyric line while idle to cue start position (e.g. jump straight to chorus!)
                                     if case .idle = karaoke.phase {
-                                        let target = max(0, line.time - lyricTimingOffset)
+                                        let target = KaraokeLyricTimelineMath.accompanimentCueTime(
+                                            forLyricTime: line.time,
+                                            origin: activeOrigin,
+                                            guideSyncOffsetSeconds: karaoke.guideSyncOffsetSeconds,
+                                            manualLyricOffset: lyricTimingOffset
+                                        )
                                         karaoke.cueTo(time: target, sources: preparedSources)
                                         ToastCenter.shared.show("已定位至 \(formatTime(target)) 起唱")
                                     }
@@ -706,8 +722,19 @@ struct KaraokeStudioView: View {
                         guideSyncOffsetSeconds: 0,
                         sourceDetail: "清唱模式"
                     )
+                    let activeOrigin: KaraokeLyricTimelineMath.TimelineOrigin = (sources.kind == .onlineDualTrack)
+                        ? lyricsOrigin
+                        : .accompaniment
                     Task {
-                        await karaoke.beginSinging(track: track, sources: sources, startAt: karaoke.currentTime)
+                        await karaoke.beginSinging(
+                            track: track,
+                            sources: sources,
+                            startAt: karaoke.currentTime,
+                            lyrics: activeSingingParsedLyrics,
+                            lyricTimingOffset: lyricTimingOffset,
+                            lyricsOrigin: activeOrigin,
+                            sourceTrack: activeLyricSourceTrack ?? track
+                        )
                     }
                 } label: {
                     HStack(spacing: 8) {
@@ -1206,7 +1233,11 @@ struct KaraokeStudioView: View {
         let totalDur = max(karaoke.duration, 0.1)
         let displayedTime = min(max(0, isScrubbingTimeline ? scrubTime : karaoke.currentTime), totalDur)
         let lyricLines = effectiveLyricLines
-        let lyricTime = max(0, recording.accompanimentStartOffset + displayedTime + lyricTimingOffset)
+        let lyricTime = KaraokeLyricTimelineMath.reviewLyricTime(
+            recording: recording,
+            playbackTime: displayedTime,
+            manualAdjustment: reviewLyricManualOffset
+        )
 
         return ScrollView(showsIndicators: false) {
             VStack(alignment: .leading, spacing: 14) {
@@ -1467,11 +1498,35 @@ struct KaraokeStudioView: View {
         isPreparingAudio = true
         prepareStatusText = "正在加载音轨与歌词…"
 
-        // 1. Ensure lyrics are available (inherit bound original lyrics if singing an accompaniment).
-        if let binding = accompaniment.lyricsBinding(for: track.id),
-           let boundLyrics = binding.parsedLyrics, !boundLyrics.lines.isEmpty {
-            resolvedLyrics = boundLyrics
+        // 1. Ensure pure sung lyrics are available (inherit bound original lyrics if singing an accompaniment,
+        //    and safely upgrade provisional bindings while still idle).
+        resolvedLyrics = nil
+        if let binding = accompaniment.lyricsBinding(for: track.id) {
+            activeLyricSourceTrack = binding.originalTrack
+            lyricsOrigin = .originalVocal
+            if let boundLyrics = binding.parsedLyrics, !boundLyrics.lines.isEmpty {
+                resolvedLyrics = boundLyrics
+            }
+            if !binding.lyricsResolvedComplete || resolvedLyrics == nil {
+                if let selection = try? await AlternativeLyricsAPI.resolve(track: binding.originalTrack, source: .automatic) {
+                    let parsed = LyricsParser.parse(selection.response, track: binding.originalTrack)
+                    if !parsed.lines.isEmpty {
+                        if case .idle = karaoke.phase {
+                            resolvedLyrics = parsed
+                        }
+                        accompaniment.upgradeLyricsBinding(
+                            forAccompanimentTrackID: track.id,
+                            originalTrackID: binding.originalTrack.id,
+                            parsedLyrics: parsed,
+                            resolvedSource: selection.source
+                        )
+                    }
+                }
+            }
         } else {
+            let lookupTrack = OnlineAccompanimentService.vocalLyricsLookupTrack(for: track) ?? track
+            activeLyricSourceTrack = lookupTrack
+            lyricsOrigin = .originalVocal
             if player.currentTrack?.id == track.id {
                 await player.loadCurrentLyricsIfNeeded()
                 if let existing = player.lyrics, !existing.lines.isEmpty {
@@ -1479,7 +1534,6 @@ struct KaraokeStudioView: View {
                 }
             }
             if resolvedLyrics == nil {
-                let lookupTrack = OnlineAccompanimentService.vocalLyricsLookupTrack(for: track) ?? track
                 if let selection = try? await AlternativeLyricsAPI.resolve(track: lookupTrack, source: .automatic) {
                     let parsed = LyricsParser.parse(selection.response, track: lookupTrack)
                     if !parsed.lines.isEmpty {
@@ -1751,18 +1805,18 @@ struct KaraokeStudioView: View {
     private func loadLyricsForReviewRecording(_ recording: KaraokeRecording) async {
         reviewLyrics = nil
         reviewLyricsOwnerID = recording.id
+        reviewLyricManualOffset = 0
         isLoadingReviewLyrics = false
 
-        // 1. Offline local lyrics stored with this recording
+        // 1. Offline local lyrics stored with this recording (never overwrite!)
         if let local = recordings.loadLyrics(for: recording.id), !local.lines.isEmpty {
             reviewLyrics = local
             return
         }
 
-        // 2. Same-song singing session lyrics (e.g., just finished or re-opened same song)
-        let recCleanTitle = OnlineAccompanimentService.cleanTitle(recording.title).lowercased()
-        if let track,
-           OnlineAccompanimentService.cleanTitle(track.name).lowercased() == recCleanTitle,
+        // 2. Same-recording singing session lyrics (strictly matched by track ID / exact version + artist)
+        if let candidateTrack = activeLyricSourceTrack ?? track,
+           KaraokeRecordingStore.matchesRecordingForLyricsFallback(recording: recording, candidateTrack: candidateTrack),
            let sessionLyrics = activeSingingParsedLyrics, !sessionLyrics.lines.isEmpty {
             reviewLyrics = sessionLyrics
             recordings.saveLyrics(sessionLyrics, for: recording.id)

@@ -4,7 +4,7 @@ import SwiftUI
 
 struct LyricsPanel: View {
     @EnvironmentObject private var player: PlayerService
-    @ObservedObject private var lyricsCursor = PlayerService.shared.lyricsCursor
+    @ObservedObject private var lyricsCursor = PlayerService.shared.displayLyricsCursor
     @EnvironmentObject private var settings: SettingsManager
 
     @State private var activeIndex: Int?
@@ -56,14 +56,14 @@ struct LyricsPanel: View {
 
     @ViewBuilder
     private var content: some View {
-        if let lyrics = player.lyrics, !lyrics.isEmpty {
+        if let lyrics = player.displayLyrics ?? player.lyrics, !lyrics.isEmpty {
             ScrollViewReader { proxy in
                 ScrollView(showsIndicators: false) {
                     LazyVStack(alignment: .leading, spacing: Theme.Spacing.component) {
                         Color.clear.frame(height: 120)
-                        ForEach(lyrics.lines) { line in
-                            lyricLine(line, isActive: lyricsCursor.activeIndices.contains(line.id))
-                                .id(line.id)
+                        ForEach(Array(lyrics.lines.enumerated()), id: \.element.stableRowID) { index, line in
+                            lyricLine(line, isActive: lyricsCursor.activeIndices.contains(index))
+                                .id(index)
                         }
                         Color.clear.frame(height: 160)
                     }
@@ -123,7 +123,7 @@ struct LyricsPanel: View {
 
     private func lyricLine(_ line: LyricLine, isActive: Bool) -> some View {
         Button {
-            player.seek(to: line.time - player.lyricsTimeOffset)
+            player.seek(to: max(0, line.time - player.lyricsTimeOffset))
         } label: {
             VStack(alignment: .leading, spacing: Theme.Spacing.tight) {
                 if settings.lyricsAnnotation == .romaji, let romaji = line.romaji {

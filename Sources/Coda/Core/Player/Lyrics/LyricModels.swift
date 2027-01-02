@@ -4,7 +4,7 @@
 // Adapted for integration with Coda. See ThirdPartyNotices/MeloX.md.
 import Foundation
 
-struct LyricSyllable: Identifiable, Hashable, Sendable {
+struct LyricSyllable: Identifiable, Hashable, Codable, Sendable {
     let text: String
     let startTime: TimeInterval
     let endTime: TimeInterval

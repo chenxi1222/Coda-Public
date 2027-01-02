@@ -19,6 +19,14 @@ enum PlaybackEnhancements {
         defaults.object(forKey: customFallbackOfficial) as? Bool ?? true
     }
 
+    static func usesQuickQualityPopover(_ defaults: UserDefaults = .standard) -> Bool {
+        defaults.bool(forKey: quickQuality)
+    }
+
+    static func showsQualityFileSizes(_ defaults: UserDefaults = .standard) -> Bool {
+        defaults.bool(forKey: sizeLabels)
+    }
+
     static func downloadsLyricsWithSong(_ defaults: UserDefaults = .standard) -> Bool {
         defaults.bool(forKey: downloadLyrics)
     }

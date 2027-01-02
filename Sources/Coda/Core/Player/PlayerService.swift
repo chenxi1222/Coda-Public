@@ -146,7 +146,7 @@ final class PlayerService: ObservableObject {
     @Published private(set) var lyricsTimingSteps = 0 {
         didSet {
             updateLyricsCursor(at: livePlaybackTime)
-            lyricsCursor.seekRevision &+= 1
+            bumpLyricsSeekRevision()
         }
     }
     var lyricsTimeOffset: TimeInterval { Double(lyricsTimingSteps) / 10 }
@@ -227,6 +227,9 @@ final class PlayerService: ObservableObject {
     @Published private(set) var isTrial = false
     let clock = PlaybackClock()
     let lyricsCursor = LyricsCursor()
+    /// 显示轨 cursor：流式歌词视图用，含融入的制作人员行；`lyricsCursor`
+    /// 保持纯演唱歌词，供锁屏/蓝牙/CarPlay/小组件/高潮定位/K歌使用。
+    let displayLyricsCursor = LyricsCursor()
     let sleepTimer = SleepTimer()
     /// Passthrough to the clock so existing `progress` reads/writes keep working.
     var progress: TimeInterval {
@@ -354,13 +357,18 @@ final class PlayerService: ObservableObject {
         didSet {
             lyricsRevision &+= 1
             lyricsHaveWordTiming = lyrics?.lines.contains(where: { $0.words?.isEmpty == false }) == true
+            rebuildDisplayLyrics(showCredits: SettingsManager.shared.showLyricsCredits, bumpRevision: false)
             updateLyricsCursor(at: livePlaybackTime)
         }
     }
     /// Lets the lyric clock, sampled many times a second, skip comparing the whole lyrics.
+    /// 流式歌词视图渲染的歌词：开启制作人员时为纯歌词融合署名行。
+    @Published private(set) var displayLyrics: ParsedLyrics?
     private var lyricsRevision: UInt = 0
+    private var displayLyricsRevision: UInt = 0
     private var lyricsHaveWordTiming = false
     private var lyricsSettingsObservation: AnyCancellable?
+    private var lyricsCreditsObservation: AnyCancellable?
     @Published private(set) var lyricsLoadFailed = false
     @Published private(set) var lyricsSource: LyricsSource = .automatic
     @Published private(set) var resolvedLyricsSource: LyricsSource?
@@ -777,7 +785,13 @@ final class PlayerService: ObservableObject {
                 // the authored source timeline. @Published delivers before
                 // the setting is stored, so use its incoming value explicitly.
                 self.updateLyricsCursor(at: self.livePlaybackTime, wordByWord: enabled)
-                self.lyricsCursor.seekRevision &+= 1
+                self.bumpLyricsSeekRevision()
+            }
+
+        lyricsCreditsObservation = SettingsManager.shared.$showLyricsCredits
+            .removeDuplicates().dropFirst().sink { [weak self] enabled in
+                guard let self else { return }
+                self.rebuildDisplayLyrics(showCredits: enabled, bumpRevision: true)
             }
 
         NowPlayingManager.shared.attach(to: self)
@@ -2131,11 +2145,31 @@ final class PlayerService: ObservableObject {
 
     /// Recomputes the current lyric line, publishing only on a change.
     /// Uses the same media-time basis as karaoke word highlighting.
+    private func rebuildDisplayLyrics(showCredits: Bool, bumpRevision: Bool) {
+        let effectiveDuration = duration > 0 ? duration : currentTrack?.duration
+        displayLyrics = lyrics?.withFlowingCredits(enabled: showCredits, duration: effectiveDuration)
+        displayLyricsRevision &+= 1
+        if bumpRevision {
+            updateLyricsCursor(at: livePlaybackTime)
+            // 只 bump 显示轨，纯歌词观察者（蓝牙/锁屏/小组件）不受扰动。
+            displayLyricsCursor.seekRevision &+= 1
+        }
+    }
+
+    private func bumpLyricsSeekRevision() {
+        lyricsCursor.seekRevision &+= 1
+        displayLyricsCursor.seekRevision &+= 1
+    }
+
     private func updateLyricsCursor(at seconds: TimeInterval, wordByWord: Bool? = nil) {
+        // 提前量只按纯演唱歌词判定，制作人员逐字不能改变正文 0.2s 提前量。
         let wordTimed = (wordByWord ?? SettingsManager.shared.verbatimLyrics) && lyricsHaveWordTiming
         // Line lyrics lead by 0.2s. Authored word timing uses its original timestamps.
+        let lead: TimeInterval = wordTimed ? 0 : 0.2
         lyricsCursor.synchronize(lyrics: lyrics, revision: lyricsRevision, at: seconds, playing: isPlaying && !isBuffering && pendingSeek == nil,
-            rate: Double(engine.rate), duration: duration, advanceTime: wordTimed ? 0 : 0.2, timeOffset: lyricsTimeOffset)
+            rate: Double(engine.rate), duration: duration, advanceTime: lead, timeOffset: lyricsTimeOffset)
+        displayLyricsCursor.synchronize(lyrics: displayLyrics, revision: displayLyricsRevision, at: seconds, playing: isPlaying && !isBuffering && pendingSeek == nil,
+            rate: Double(engine.rate), duration: duration, advanceTime: lead, timeOffset: lyricsTimeOffset)
     }
 
     /// After a user adjustment (progress, lyrics timing/source, audio quality),
@@ -2168,7 +2202,7 @@ final class PlayerService: ObservableObject {
         updateLyricsCursor(at: seconds)
         if force || drift > 0.12 {
             zzTrace("lyricsResync t=\(seconds) drift=\(drift) force=\(force)")
-            lyricsCursor.seekRevision &+= 1
+            bumpLyricsSeekRevision()
             NowPlayingManager.shared.updateElapsed(seconds, rate: Double(engine.rate))
         }
     }
@@ -2198,7 +2232,7 @@ final class PlayerService: ObservableObject {
         progress = target
         guard let itemID = engine.itemID else {
             updateLyricsCursor(at: target)
-            lyricsCursor.seekRevision &+= 1
+            bumpLyricsSeekRevision()
             persistState()
             completion?()
             return
@@ -2210,7 +2244,7 @@ final class PlayerService: ObservableObject {
         stallDetector.noteSeekBegan()
         engine.seek(to: target)
         updateLyricsCursor(at: target)
-        lyricsCursor.seekRevision &+= 1
+        bumpLyricsSeekRevision()
         NowPlayingManager.shared.updateElapsed(target, rate: 0)
         persistState()
     }
@@ -2639,7 +2673,7 @@ final class PlayerService: ObservableObject {
         progress = livePlaybackTime
         zzTrace("finishSeek progress=\(progress)")
         updateLyricsCursor(at: progress)
-        lyricsCursor.seekRevision &+= 1
+        bumpLyricsSeekRevision()
         NowPlayingManager.shared.updateElapsed(progress, rate: Double(engine.rate))
         let completion = seekCompletion
         seekCompletion = nil
@@ -2669,7 +2703,7 @@ final class PlayerService: ObservableObject {
     func refreshPlaybackPresentation() {
         samplePlaybackClock()
         updateLyricsCursor(at: livePlaybackTime)
-        lyricsCursor.seekRevision &+= 1
+        bumpLyricsSeekRevision()
     }
 
     /// Playback is wanted but nothing sounds: a song resolving, opening or
@@ -3280,6 +3314,7 @@ final class PlayerService: ObservableObject {
         for reporter in platformReporters { reporter.restart() }
         isPlaying = true
         lyricsCursor.activeIndex = nil
+        displayLyricsCursor.activeIndex = nil
         // Before the URL is even resolved: holds the bars still rather than
         // letting them fall back to the decorative animation for the moment it
         // takes to find out whether this source can be tapped.
@@ -3767,7 +3802,7 @@ final class PlayerService: ObservableObject {
             }
             progress = livePlaybackTime
             updateLyricsCursor(at: progress)
-            lyricsCursor.seekRevision &+= 1
+            bumpLyricsSeekRevision()
             if isPlaying { scrobbleStartIfNeeded() }
             ChorusLocatorService.shared.onAudioReady(track: track, duration: duration, resumeAt: initialPosition, in: self)
             zzTrace("install loaded t=\(String(describing: engine.currentPlaybackTime)) progress=\(progress)")
@@ -4650,8 +4685,8 @@ final class PlayerService: ObservableObject {
         releaseOfflineLease()
     }
 
-    private func displayLyrics(_ response: LyricResponse) {
-        lyrics = LyricsParser.parse(response, track: currentTrack)
+    private func displayLyrics(_ response: LyricResponse, for track: Track? = nil) {
+        lyrics = LyricsParser.parse(response, track: track ?? currentTrack)
     }
 
     func selectLyricsSource(_ source: LyricsSource) async {
@@ -4713,7 +4748,9 @@ final class PlayerService: ObservableObject {
             lyricsSource = source
             resolvedLyricsSource = binding.resolvedSource ?? source
             updateLyricsCursor(at: livePlaybackTime)
-            return
+            if binding.lyricsResolvedComplete {
+                return
+            }
         }
         if let pending = lyricsLoad, pending.trackID == track.id, pending.generation == generation {
             await pending.task.value
@@ -4762,9 +4799,10 @@ final class PlayerService: ObservableObject {
         if offline || !userInitiated, let stored = await OfflineMetadataStore.shared.lyrics(trackID: track.id, scope: scope),
            offline || stored.requested == source.rawValue {
             guard !Task.isCancelled, isCurrent() else { return }
-            showStoredLyrics(stored, source: source)
+            showStoredLyrics(stored, source: source, track: track)
             showedStored = stored.response != nil
-            if offline || stored.isFresh(activeProviders: activeProviders, accountSignature: accountSignature) {
+            let needsBackfill = !offline && !userInitiated && stored.needsCreditBackfill(for: track)
+            if !needsBackfill, (offline || stored.isFresh(activeProviders: activeProviders, accountSignature: accountSignature)) {
                 RunLog.info(.playback, "歌词命中本地缓存 req=\(reqTag) track=\(track.id) requested=\(source.rawValue) hasLyrics=\(showedStored)")
                 return
             }
@@ -4777,7 +4815,7 @@ final class PlayerService: ObservableObject {
                 await MainActor.run {
                     guard let self, self.lyricsRequestID == requestID,
                           self.resolveGeneration == generation, self.currentTrack?.id == expectedTrackID else { return }
-                    self.displayLyrics(interim.response)
+                    self.displayLyrics(interim.response, for: track)
                     self.lyricsSource = source
                     self.resolvedLyricsSource = interim.source
                     self.updateLyricsCursor(at: self.livePlaybackTime)
@@ -4795,10 +4833,18 @@ final class PlayerService: ObservableObject {
                 }
             })
             guard !Task.isCancelled, isCurrent() else { return }
-            displayLyrics(selection.response)
+            displayLyrics(selection.response, for: track)
             lyricsSource = source
             resolvedLyricsSource = selection.source
             updateLyricsCursor(at: livePlaybackTime)
+            if expectedTrackID != track.id, let parsed = lyrics, !parsed.isEmpty {
+                AccompanimentCoordinator.shared.upgradeLyricsBinding(
+                    forAccompanimentTrackID: expectedTrackID,
+                    originalTrackID: track.id,
+                    parsedLyrics: parsed,
+                    resolvedSource: selection.source
+                )
+            }
             let kind = selection.response.pureMusic == true
                 ? "instrumental"
                 : ((selection.response.yrc?.lyric?.isEmpty == false) ? "verbatim" : "lrc")
@@ -4838,7 +4884,7 @@ final class PlayerService: ObservableObject {
     }
 
     /// Shows lyrics kept on disk, as a finished load would.
-    private func showStoredLyrics(_ stored: OfflineLyrics, source: LyricsSource) {
+    private func showStoredLyrics(_ stored: OfflineLyrics, source: LyricsSource, track: Track? = nil) {
         for (raw, hasLyrics) in stored.checks {
             guard let checked = LyricsSource(rawValue: raw) else { continue }
             if hasLyrics { lyricsSourcesWithoutLyrics.remove(checked) } else { lyricsSourcesWithoutLyrics.insert(checked) }
@@ -4847,7 +4893,7 @@ final class PlayerService: ObservableObject {
             lyricsLoadFailed = lyrics == nil
             return
         }
-        displayLyrics(response)
+        displayLyrics(response, for: track)
         lyricsSource = LyricsSource(rawValue: stored.requested) ?? source
         resolvedLyricsSource = stored.source.flatMap(LyricsSource.init(rawValue:))
         lyricsLoadFailed = false
@@ -5147,6 +5193,7 @@ final class PlayerService: ObservableObject {
         lyricsLoadFailed = false
         for reporter in platformReporters { reporter.restart() }
         lyricsCursor.activeIndex = nil
+        displayLyricsCursor.activeIndex = nil
         consecutiveFailures = 0
         currentAudioURL = incoming.source.url
         bindEngineCallbacks(track: track, generation: generation, installationID: engineInstallationID,
@@ -5157,7 +5204,7 @@ final class PlayerService: ObservableObject {
         NowPlayingManager.shared.updateMetadata(for: track, duration: duration)
         NowPlayingManager.shared.updateElapsed(progress, rate: Double(engine.rate))
         updateLyricsCursor(at: progress)
-        lyricsCursor.seekRevision &+= 1
+        bumpLyricsSeekRevision()
         if isPlaying { scrobbleStartIfNeeded() }
         ChorusLocatorService.shared.onAudioReady(track: track, duration: duration, resumeAt: 0, in: self)
         persistState()

@@ -62,6 +62,10 @@ final class NowPlayingQualityMenuController: ObservableObject {
         }
         if presentedTrackID == track.id {
             presentedTrackID = nil
+        } else if !PlaybackEnhancements.usesQuickQualityPopover() {
+            // 「音质快捷浮层」关闭时直达完整音源优选，不再无视开关。
+            MeteredDownloadCenter.shared.playbackSourceRequest = DownloadSourceRequest(track: track)
+            return
         } else {
             presentedTrackID = track.id
         }
@@ -69,6 +73,7 @@ final class NowPlayingQualityMenuController: ObservableObject {
     }
 
     func dismiss() {
+        guard presentedTrackID != nil else { return }
         presentedTrackID = nil
     }
 
@@ -771,6 +776,7 @@ private struct NowPlayingQualityQuickPopoverBubble: View {
     @EnvironmentObject private var player: PlayerService
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @Environment(\.accessibilityReduceTransparency) private var reduceTransparency
+    @AppStorage(PlaybackEnhancements.sizeLabels) private var showSizes = false
     @StateObject private var model = NowPlayingQualityQuickModel()
     @State private var listContentHeight: CGFloat = 0
     @State private var pendingSelectionID: String?
@@ -1006,7 +1012,7 @@ private struct NowPlayingQualityQuickPopoverBubble: View {
                         }
                     }
 
-                if let sizeText = row.sizeText {
+                if showSizes, let sizeText = row.sizeText {
                     Text(sizeText)
                         .font(.system(size: 14.5, weight: isSelected ? .medium : .regular))
                         .monospacedDigit()

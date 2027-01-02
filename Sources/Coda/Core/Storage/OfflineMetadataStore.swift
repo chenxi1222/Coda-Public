@@ -25,11 +25,22 @@ struct OfflineLyrics: Codable, Sendable {
     var version: Int? = nil
     var savedAt: Date
 
-    /// Current schema version for newly stored lyrics (v3 invalidates legacy v2 poisoned miss caches).
-    static let currentVersion = 3
+    /// Current schema version for newly stored lyrics (v4 preserves merged same-recording credits).
+    static let currentVersion = 4
     /// Found lyrics are asked again after a month; confirmed "none found" after a day.
     static let lifetime: TimeInterval = 30 * 24 * 3600
     static let missLifetime: TimeInterval = 24 * 3600
+
+    /// True when an older cached entry (v2/v3) has usable sung lyrics offline
+    /// but predates v4 multi-source credit merging and has zero authored credits,
+    /// so online playback can silently backfill credits without asking users to clear cache.
+    func needsCreditBackfill(for track: Track) -> Bool {
+        guard requested == LyricsSource.automatic.rawValue,
+              (version ?? 0) < Self.currentVersion,
+              let response, response.pureMusic != true else { return false }
+        let parsed = LyricsParser.parse(response, track: track, includeAnnotations: false)
+        return !parsed.isInstrumental && !parsed.lines.isEmpty && parsed.creditLines.isEmpty
+    }
 
     init(requested: LyricsSource, selection: LyricsSelection?, checks: [LyricsSource: Bool],
          activeProviders: [LyricsSource]? = nil, accountSignature: String? = nil,

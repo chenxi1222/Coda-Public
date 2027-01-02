@@ -51,7 +51,7 @@ struct AppleMusicLyricsColumn: View {
     /// Only tap-to-seek needs the player. Observing it would re-run this body
     /// (and diff every row) on unrelated updates such as volume or buffering.
     private var player: PlayerService { .shared }
-    @ObservedObject private var cursor = PlayerService.shared.lyricsCursor
+    @ObservedObject private var cursor = PlayerService.shared.displayLyricsCursor
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @Environment(\.nowPlayingLyricsPresented) private var isPresented
     #if os(iOS)
@@ -96,14 +96,14 @@ struct AppleMusicLyricsColumn: View {
     private func scroll(_ proxy: ScrollViewProxy, to index: Int, height: CGFloat, transaction: Transaction) {
         let measured = overscan == 0 || scrollGeometry.mounted.contains(index)
         withTransaction(transaction) {
-            proxy.scrollTo(lyrics.lines[index].id, anchor: scrollAnchor(for: index, height: height))
+            proxy.scrollTo(lyrics.lines[index].stableRowID, anchor: scrollAnchor(for: index, height: height))
         }
         guard !measured else { return }
         // The row only got its height by scrolling there; settle on it.
         DispatchQueue.main.async {
             guard scrollGeometry.followedIndex == index, lyrics.lines.indices.contains(index) else { return }
             withTransaction(transaction) {
-                proxy.scrollTo(lyrics.lines[index].id, anchor: scrollAnchor(for: index, height: height))
+                proxy.scrollTo(lyrics.lines[index].stableRowID, anchor: scrollAnchor(for: index, height: height))
             }
         }
     }
@@ -120,7 +120,7 @@ struct AppleMusicLyricsColumn: View {
                 ScrollView(showsIndicators: false) {
                     LazyVStack(alignment: .leading, spacing: 25 * fontSize / 36) {
                         Color.clear.frame(height: viewport.size.height * anchor.y + overscan)
-                        ForEach(Array(lyrics.lines.enumerated()), id: \.element.id) { index, line in
+                        ForEach(Array(lyrics.lines.enumerated()), id: \.element.stableRowID) { index, line in
                             AppleMusicLyricRow(
                                 line: line,
                                 isActive: cursor.activeIndices.contains(index),
@@ -133,7 +133,7 @@ struct AppleMusicLyricsColumn: View {
                                 seekFeedback = LyricSeekFeedback(
                                     index: index, revision: cursor.seekRevision &+ 1
                                 )
-                                player.seek(to: line.time - player.lyricsTimeOffset)
+                                player.seek(to: max(0, line.time - player.lyricsTimeOffset))
                                 isUserScrolling = false
                                 follow(index, proxy: proxy, height: viewport.size.height, animated: true, isManualSeek: true)
                             }
@@ -159,7 +159,7 @@ struct AppleMusicLyricsColumn: View {
                             // frame, which reports no new geometry.
                             .onAppear { scrollGeometry.mounted.insert(index) }
                             .onDisappear { scrollGeometry.mounted.remove(index) }
-                            .id(line.id)
+                            .id(line.stableRowID)
                             .accessibilityIdentifier("syncedLyricLine-\(index)")
                         }
                         Color.clear.frame(height: viewport.size.height * (1 - anchor.y))

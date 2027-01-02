@@ -785,6 +785,7 @@ struct NowPlayingView: View {
             .onChange(of: settings.lyricsAutoFullscreenSeconds) { _ in registerPortraitControlsActivity() }
             .onChange(of: settings.lockPortraitLyricsControls) { locked in
                 if locked { registerPortraitControlsActivity() }
+                else { restartPortraitControlsIdleTimer() }
             }
             .onChange(of: qualityMenu.isPresented) { isOpen in
                 if isOpen {
@@ -1171,10 +1172,11 @@ struct NowPlayingView: View {
                 portraitControlsInteractionActive = active
             }
         }
-        .onChange(of: portraitControlsInteractionActive) { _ in
-            // Cancel the pending hide on touch-down; start a fresh idle interval
-            // on release (including gesture cancellation), even after a long hold.
-            registerPortraitControlsActivity()
+        .onChange(of: portraitControlsInteractionActive) { active in
+            // Touch-down cancels the pending hide; release only restarts the
+            // idle timer and must not force already-collapsed controls back.
+            if active { registerPortraitControlsActivity() }
+            else { restartPortraitControlsIdleTimer() }
         }
     }
 
@@ -1231,6 +1233,8 @@ struct NowPlayingView: View {
             registerPortraitControlsActivity()
         } else {
             guard player.isPlaying, usesPortraitLyricsInterface, !playerVoiceOverEnabled,
+                  !(settings.enhancedFeaturesEnabled && settings.lockPortraitLyricsControls),
+                  !qualityMenu.isPresented,
                   !portraitControlsCollapsed, !portraitControlsInteractionActive else { return }
             qualityMenu.dismiss()
             portraitControlsActivityGeneration &+= 1
@@ -2005,7 +2009,7 @@ struct NowPlayingView: View {
 
     @ViewBuilder
     private var lyricsColumn: some View {
-        if let lyrics = player.lyrics, !lyrics.isEmpty {
+        if let lyrics = player.displayLyrics ?? player.lyrics, !lyrics.isEmpty {
             AppleMusicLyricsColumn(lyrics: lyrics)
                 .id(player.currentTrack?.id)
         } else if player.lyrics?.isInstrumental == true {

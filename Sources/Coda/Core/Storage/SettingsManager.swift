@@ -454,6 +454,7 @@ final class SettingsManager: ObservableObject {
         static let cellularPrefetchCount = "settings.cellularPrefetchCount"
         static let appearance = "settings.appearance"
         static let showTranslation = "settings.showLyricsTranslation"
+        static let showLyricsCredits = "settings.showLyricsCredits"
         static let showRomaji = "settings.showLyricsRomaji"  // migrated to `annotation`
         static let annotation = "settings.lyricsAnnotation"
         static let verbatimLyrics = "settings.verbatimLyrics"
@@ -898,6 +899,12 @@ final class SettingsManager: ObservableObject {
 
     @Published var showLyricsTranslation: Bool {
         didSet { RunLog.setting("歌词翻译", oldValue, showLyricsTranslation); UserDefaults.standard.set(showLyricsTranslation, forKey: Keys.showTranslation) }
+    }
+
+    /// 融入流式歌词的制作人员（作词/作曲/编曲等）；纯歌词轨（锁屏/蓝牙/
+    /// CarPlay/小组件/K歌等）不受影响。
+    @Published var showLyricsCredits: Bool {
+        didSet { RunLog.setting("歌词制作人员信息", oldValue, showLyricsCredits); UserDefaults.standard.set(showLyricsCredits, forKey: Keys.showLyricsCredits) }
     }
 
     /// Check for updates on launch. When off, no update sheet appears
@@ -1890,6 +1897,7 @@ final class SettingsManager: ObservableObject {
         if let v = defaults.object(forKey: Keys.unifiedMP3Download) as? Bool { unifiedMP3Download = v }
         if let v = defaults.string(forKey: Keys.appearance).flatMap(AppAppearance.init) { appearance = v }
         if let v = defaults.object(forKey: Keys.showTranslation) as? Bool { showLyricsTranslation = v }
+        if let v = defaults.object(forKey: Keys.showLyricsCredits) as? Bool { showLyricsCredits = v }
         if let v = defaults.string(forKey: Keys.annotation).flatMap(LyricsAnnotation.init) { lyricsAnnotation = v }
         if let v = defaults.object(forKey: Keys.enhancedFeaturesEnabled) as? Bool { enhancedFeaturesEnabled = v }
         if let v = defaults.object(forKey: Keys.autoPlayOnLaunchEnabled) as? Bool { autoPlayOnLaunchEnabled = v }
@@ -1972,6 +1980,7 @@ final class SettingsManager: ObservableObject {
         appearance = defaults.string(forKey: Keys.appearance).flatMap(AppAppearance.init) ?? .auto
         defaults.removeObject(forKey: "settings.nowPlayingMode")
         showLyricsTranslation = defaults.object(forKey: Keys.showTranslation) as? Bool ?? true
+        showLyricsCredits = defaults.object(forKey: Keys.showLyricsCredits) as? Bool ?? true
         // Carry over the old on/off romaji toggle for anyone who had it on.
         let storedAnnotation = defaults.string(forKey: Keys.annotation).flatMap(LyricsAnnotation.init)
             ?? (defaults.bool(forKey: Keys.showRomaji) ? .romaji : .off)

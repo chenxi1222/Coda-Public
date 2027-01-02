@@ -18,6 +18,15 @@ struct LyricsCandidate {
 struct LyricsSelection {
     let source: LyricsSource
     let response: LyricResponse
+
+    /// Deterministic digest of supplemental/merged credits for update change detection
+    /// (ensures late-arriving same-recording credits still trigger `onUpdate` even when
+    /// the winning lyric source itself stays unchanged).
+    var supplementalCreditSignature: String {
+        (response.supplementalCredits ?? [])
+            .map { "\($0.time.map { String(format: "%.3f", $0) } ?? "nil")|\($0.text)" }
+            .joined(separator: "\n")
+    }
 }
 
 /// Picks the lyrics for a track: which provider's hit is the same recording
@@ -140,10 +149,66 @@ enum LyricsMatching {
             let left = preferredOrder.firstIndex(of: lhs.candidate.source) ?? preferredOrder.count
             let right = preferredOrder.firstIndex(of: rhs.candidate.source) ?? preferredOrder.count
             if left != right { return left < right }
+            if lhs.candidate.source.rawValue != rhs.candidate.source.rawValue {
+                return lhs.candidate.source.rawValue < rhs.candidate.source.rawValue
+            }
             return lhs.candidate.id < rhs.candidate.id
         }
-        let chosen = ranked.first { !$0.instrumental } ?? ranked.first
-        return chosen.map { LyricsSelection(source: $0.candidate.source, response: $0.candidate.response) }
+        guard let chosen = ranked.first(where: { !$0.instrumental }) ?? ranked.first else { return nil }
+        if chosen.instrumental {
+            return LyricsSelection(source: chosen.candidate.source, response: chosen.candidate.response)
+        }
+        let merged = mergingVerifiedCredits(
+            into: chosen.candidate.response,
+            from: ranked.filter { !$0.instrumental && !($0.candidate.source == chosen.candidate.source && $0.candidate.id == chosen.candidate.id) }.map(\.candidate),
+            track: track
+        )
+        return LyricsSelection(source: chosen.candidate.source, response: merged)
+    }
+
+    /// Collects authored credits from all verified same-recording candidates (in canonical
+    /// score/provider order, independent of network arrival order) and attaches missing
+    /// credits to the winning sung response without altering the winner's sung body or
+    /// verbatim word timings.
+    private static func mergingVerifiedCredits(
+        into winner: LyricResponse,
+        from donors: [LyricsCandidate],
+        track: Track
+    ) -> LyricResponse {
+        guard !donors.isEmpty else { return winner }
+        let winnerParsed = LyricsParser.parse(winner, track: track, includeAnnotations: false)
+        var accepted: [(roleKey: String, value: String)] = winnerParsed.credits.map {
+            (LyricsParser.canonicalCreditRoleKey($0.role), $0.value)
+        }
+        var supplements = winner.supplementalCredits ?? []
+        var addedAny = false
+
+        for donor in donors {
+            let donorParsed = LyricsParser.parse(donor.response, track: track, includeAnnotations: false)
+            guard !donorParsed.isInstrumental, !donorParsed.lines.isEmpty,
+                  donorParsed.credits.count == donorParsed.creditLines.count else { continue }
+            for (credit, creditLine) in zip(donorParsed.credits, donorParsed.creditLines) {
+                let roleKey = LyricsParser.canonicalCreditRoleKey(credit.role)
+                if accepted.contains(where: {
+                    $0.roleKey == roleKey && LyricsParser.areCreditValuesEquivalent($0.value, credit.value)
+                }) {
+                    continue
+                }
+                accepted.append((roleKey, credit.value))
+                let validTime: TimeInterval? = creditLine.time >= 0 && creditLine.time.isFinite ? creditLine.time : nil
+                supplements.append(LyricCreditSupplement(
+                    time: validTime,
+                    duration: creditLine.duration,
+                    text: creditLine.text,
+                    syllables: creditLine.syllables.isEmpty ? nil : creditLine.syllables
+                ))
+                addedAny = true
+            }
+        }
+        guard addedAny else { return winner }
+        var copy = winner
+        copy.supplementalCredits = supplements
+        return copy
     }
 }
 

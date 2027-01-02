@@ -219,10 +219,22 @@ enum PluginModels {
                 let plain = encrypted ? try ContentDecryption.lyrics(.krc, text) : text
                 var response = try AlternativeLyricsAPI.parseKRC(plain)
                 if let translation, response.tlyric == nil { response.tlyric = .init(lyric: translation) }
+                if let companionLRC = lrc, !companionLRC.isEmpty {
+                    let credits = LyricsParser.extractSupplementCredits(fromLRC: companionLRC)
+                    if !credits.isEmpty {
+                        response.supplementalCredits = (response.supplementalCredits ?? []) + credits
+                    }
+                }
                 return response
             case "lrcx":
                 var response = LRCXTiming.lyricResponse(text)
                 if let translation, response.tlyric == nil { response.tlyric = .init(lyric: translation) }
+                if let companionLRC = lrc, !companionLRC.isEmpty {
+                    let credits = LyricsParser.extractSupplementCredits(fromLRC: companionLRC)
+                    if !credits.isEmpty {
+                        response.supplementalCredits = (response.supplementalCredits ?? []) + credits
+                    }
+                }
                 return response
             case "yrc":
                 yrc = text

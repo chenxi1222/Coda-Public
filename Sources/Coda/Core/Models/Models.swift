@@ -409,6 +409,13 @@ struct ToplistTrackPreview: Codable, Hashable {
 
 // MARK: - Lyrics
 
+struct LyricCreditSupplement: Codable, Hashable, Sendable {
+    let time: TimeInterval?
+    let duration: TimeInterval?
+    let text: String
+    let syllables: [LyricSyllable]?
+}
+
 struct LyricResponse: Codable {
     struct LyricBody: Codable {
         let lyric: String?
@@ -430,6 +437,10 @@ struct LyricResponse: Codable {
     /// AMLL TTML source. When present it is the timeline's source of truth;
     /// the LRC/YRC fields are derived from it for raw-text consumers.
     var ttml: LyricBody? = nil
+    /// Verified same-recording credit lines preserved across multi-source automatic
+    /// selection or dual-format plugins (e.g. verbatim KRC + companion LRC credits).
+    /// Stored separately so pure sung lyric bodies & translations stay untouched.
+    var supplementalCredits: [LyricCreditSupplement]? = nil
 }
 
 struct LyricContributor: Codable {

@@ -26,6 +26,7 @@ final class AccompanimentCoordinator: ObservableObject {
         let resolvedSource: LyricsSource?
         let originalLocalAudioURL: URL?
         let originalRemoteAudioURL: URL?
+        var lyricsResolvedComplete: Bool = true
     }
 
     @Published private(set) var onlineCandidates: [AccompanimentCandidate] = []
@@ -231,7 +232,8 @@ final class AccompanimentCoordinator: ObservableObject {
             parsedLyrics: existingLyrics,
             resolvedSource: player.resolvedLyricsSource,
             originalLocalAudioURL: existingLocalAudio,
-            originalRemoteAudioURL: existingRemoteAudio
+            originalRemoteAudioURL: existingRemoteAudio,
+            lyricsResolvedComplete: existingLyrics != nil && !player.lyricsSourceLoading
         )
         lyricsBindingsByAccompanimentID[candidate.track.id] = binding
         activeAccompanimentBinding = binding
@@ -240,6 +242,32 @@ final class AccompanimentCoordinator: ObservableObject {
 
     func lyricsBinding(for trackID: Int) -> AccompanimentLyricsBinding? {
         lyricsBindingsByAccompanimentID[trackID]
+    }
+
+    /// Safely upgrades a provisional accompaniment binding once full lyrics resolution
+    /// for the paired original vocal track completes.
+    func upgradeLyricsBinding(
+        forAccompanimentTrackID accompanimentTrackID: Int,
+        originalTrackID: Int,
+        parsedLyrics: ParsedLyrics,
+        resolvedSource: LyricsSource?
+    ) {
+        guard !parsedLyrics.lines.isEmpty,
+              let existing = lyricsBindingsByAccompanimentID[accompanimentTrackID],
+              existing.originalTrack.id == originalTrackID else { return }
+        let updated = AccompanimentLyricsBinding(
+            accompanimentTrackID: existing.accompanimentTrackID,
+            originalTrack: existing.originalTrack,
+            parsedLyrics: parsedLyrics,
+            resolvedSource: resolvedSource ?? existing.resolvedSource,
+            originalLocalAudioURL: existing.originalLocalAudioURL,
+            originalRemoteAudioURL: existing.originalRemoteAudioURL,
+            lyricsResolvedComplete: true
+        )
+        lyricsBindingsByAccompanimentID[accompanimentTrackID] = updated
+        if activeAccompanimentBinding?.accompanimentTrackID == accompanimentTrackID {
+            activeAccompanimentBinding = updated
+        }
     }
 
     /// Best-effort download/cache for ANY track (even if not currently playing — e.g. the bound

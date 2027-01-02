@@ -60,6 +60,65 @@ struct KaraokeMixSettings: Codable, Equatable, Sendable {
     var vocalLatencyOffsetMS: Double = 0
 }
 
+/// Pure coordinate-conversion math between accompaniment playback time and
+/// vocal lyric timeline so dual-track guide alignment (`guideSyncOffsetSeconds`)
+/// is applied exactly once when lyrics originate from the original vocal track
+/// and never double-shifted when lyrics already belong to the accompaniment.
+enum KaraokeLyricTimelineMath {
+    enum TimelineOrigin: String, Codable, Equatable, Sendable {
+        case originalVocal
+        case accompaniment
+    }
+
+    static func effectiveSyncOffset(
+        origin: TimelineOrigin,
+        guideSyncOffsetSeconds: TimeInterval,
+        manualLyricOffset: TimeInterval
+    ) -> TimeInterval {
+        let guide = (origin == .originalVocal && guideSyncOffsetSeconds.isFinite) ? guideSyncOffsetSeconds : 0
+        let manual = manualLyricOffset.isFinite ? manualLyricOffset : 0
+        return guide + manual
+    }
+
+    static func lyricTime(
+        forAccompanimentTime accompTime: TimeInterval,
+        origin: TimelineOrigin,
+        guideSyncOffsetSeconds: TimeInterval,
+        manualLyricOffset: TimeInterval
+    ) -> TimeInterval {
+        let safeAccomp = accompTime.isFinite ? accompTime : 0
+        return max(0, safeAccomp + effectiveSyncOffset(
+            origin: origin,
+            guideSyncOffsetSeconds: guideSyncOffsetSeconds,
+            manualLyricOffset: manualLyricOffset
+        ))
+    }
+
+    static func accompanimentCueTime(
+        forLyricTime lyricTime: TimeInterval,
+        origin: TimelineOrigin,
+        guideSyncOffsetSeconds: TimeInterval,
+        manualLyricOffset: TimeInterval
+    ) -> TimeInterval {
+        let safeLyric = lyricTime.isFinite ? lyricTime : 0
+        return max(0, safeLyric - effectiveSyncOffset(
+            origin: origin,
+            guideSyncOffsetSeconds: guideSyncOffsetSeconds,
+            manualLyricOffset: manualLyricOffset
+        ))
+    }
+
+    static func reviewLyricTime(
+        recording: KaraokeRecording,
+        playbackTime: TimeInterval,
+        manualAdjustment: TimeInterval = 0
+    ) -> TimeInterval {
+        let safePlay = playbackTime.isFinite ? playbackTime : 0
+        let safeManual = manualAdjustment.isFinite ? manualAdjustment : 0
+        return max(0, recording.accompanimentStartOffset + safePlay + recording.effectiveLyricSyncOffset + safeManual)
+    }
+}
+
 struct KaraokeRecording: Codable, Identifiable, Equatable, Sendable {
     let id: String
     var title: String
@@ -72,6 +131,18 @@ struct KaraokeRecording: Codable, Identifiable, Equatable, Sendable {
     var mix: KaraokeMixSettings
     /// Where in the accompaniment track recording started (supports chorus / partial-song takes).
     var accompanimentStartOffset: TimeInterval = 0
+    /// Dual-track guide alignment applied when lyrics come from the original vocal track.
+    var guideSyncOffsetSeconds: TimeInterval = 0
+    /// User's manual lyric timing calibration saved with the take.
+    var lyricTimingOffsetSeconds: TimeInterval = 0
+    /// Original vocal track identity for strict recording-to-lyrics association.
+    var sourceTrackID: Int? = nil
+    var sourceTrackProvider: String? = nil
+
+    var effectiveLyricSyncOffset: TimeInterval {
+        (guideSyncOffsetSeconds.isFinite ? guideSyncOffsetSeconds : 0)
+            + (lyricTimingOffsetSeconds.isFinite ? lyricTimingOffsetSeconds : 0)
+    }
 
     init(
         id: String,
@@ -83,7 +154,11 @@ struct KaraokeRecording: Codable, Identifiable, Equatable, Sendable {
         vocalFileName: String,
         accompanimentFileName: String?,
         mix: KaraokeMixSettings,
-        accompanimentStartOffset: TimeInterval = 0
+        accompanimentStartOffset: TimeInterval = 0,
+        guideSyncOffsetSeconds: TimeInterval = 0,
+        lyricTimingOffsetSeconds: TimeInterval = 0,
+        sourceTrackID: Int? = nil,
+        sourceTrackProvider: String? = nil
     ) {
         self.id = id
         self.title = title
@@ -95,6 +170,10 @@ struct KaraokeRecording: Codable, Identifiable, Equatable, Sendable {
         self.accompanimentFileName = accompanimentFileName
         self.mix = mix
         self.accompanimentStartOffset = accompanimentStartOffset
+        self.guideSyncOffsetSeconds = guideSyncOffsetSeconds
+        self.lyricTimingOffsetSeconds = lyricTimingOffsetSeconds
+        self.sourceTrackID = sourceTrackID
+        self.sourceTrackProvider = sourceTrackProvider
     }
 
     init(from decoder: Decoder) throws {
@@ -109,6 +188,10 @@ struct KaraokeRecording: Codable, Identifiable, Equatable, Sendable {
         accompanimentFileName = try c.decodeIfPresent(String.self, forKey: .accompanimentFileName)
         mix = try c.decode(KaraokeMixSettings.self, forKey: .mix)
         accompanimentStartOffset = try c.decodeIfPresent(TimeInterval.self, forKey: .accompanimentStartOffset) ?? 0
+        guideSyncOffsetSeconds = try c.decodeIfPresent(TimeInterval.self, forKey: .guideSyncOffsetSeconds) ?? 0
+        lyricTimingOffsetSeconds = try c.decodeIfPresent(TimeInterval.self, forKey: .lyricTimingOffsetSeconds) ?? 0
+        sourceTrackID = try c.decodeIfPresent(Int.self, forKey: .sourceTrackID)
+        sourceTrackProvider = try c.decodeIfPresent(String.self, forKey: .sourceTrackProvider)
     }
 }
 
@@ -146,6 +229,31 @@ final class KaraokeRecordingStore: ObservableObject {
 
     func lyricsURL(for recordingID: String) -> URL {
         folder(for: recordingID).appendingPathComponent("lyrics.json")
+    }
+
+    /// Strict recording-to-track validation so legacy recordings without `lyrics.json`
+    /// never accidentally inherit lyrics from a different version (e.g. Live vs Studio)
+    /// just because the stripped title happened to match.
+    nonisolated static func matchesRecordingForLyricsFallback(
+        recording: KaraokeRecording,
+        candidateTrack: Track
+    ) -> Bool {
+        if let savedID = recording.sourceTrackID {
+            guard candidateTrack.id == savedID else { return false }
+            if let savedProvider = recording.sourceTrackProvider, !savedProvider.isEmpty {
+                return candidateTrack.provider.rawValue == savedProvider
+            }
+            return true
+        }
+        let recTitle = RecordingMatcher.normalized(recording.title)
+        let candTitle = RecordingMatcher.normalized(candidateTrack.name)
+        guard !recTitle.isEmpty, recTitle == candTitle else { return false }
+        let recArtist = RecordingMatcher.normalized(recording.artist)
+        let candArtist = RecordingMatcher.normalized(candidateTrack.artistNames)
+        if !recArtist.isEmpty && !candArtist.isEmpty {
+            return recArtist == candArtist || recArtist.contains(candArtist) || candArtist.contains(recArtist)
+        }
+        return true
     }
 
     /// Persists synced lyrics alongside the recording so offline audition/review

@@ -200,6 +200,11 @@ final class KaraokeAudioEngine: ObservableObject {
 
     // Recording metadata for current take
     private var activeRecordingID: String?
+    private var activeTakeLyrics: ParsedLyrics?
+    private var activeTakeLyricTimingOffset: TimeInterval = 0
+    private var activeTakeLyricsOrigin: KaraokeLyricTimelineMath.TimelineOrigin = .originalVocal
+    private var activeTakeSourceTrackID: Int?
+    private var activeTakeSourceProvider: String?
     private var activeTrack: Track?
     private var activePreparedSources: KaraokePreparedSources?
     private var activeAccompanimentCopyURL: URL?
@@ -401,7 +406,15 @@ final class KaraokeAudioEngine: ObservableObject {
 
     // MARK: - Recording Lifecycle (Countdown -> Recording -> Pause/Resume -> Restart -> Finish)
 
-    func beginSinging(track: Track, sources: KaraokePreparedSources, startAt: TimeInterval? = nil) async {
+    func beginSinging(
+        track: Track,
+        sources: KaraokePreparedSources,
+        startAt: TimeInterval? = nil,
+        lyrics: ParsedLyrics? = nil,
+        lyricTimingOffset: TimeInterval = 0,
+        lyricsOrigin: KaraokeLyricTimelineMath.TimelineOrigin = .originalVocal,
+        sourceTrack: Track? = nil
+    ) async {
         stopPreviewPlayback()
         countdownTask?.cancel()
         countdownTask = nil
@@ -412,6 +425,18 @@ final class KaraokeAudioEngine: ObservableObject {
             errorMessage = "未获得麦克风权限，请在系统设置中允许 Coda 使用麦克风后再试"
             return
         }
+
+        // Freeze pure sung lyrics and sync calibration for the entire take so
+        // both manual finish and auto-finish save the exact same pure lyrics.
+        if let lyrics, !lyrics.lines.isEmpty {
+            activeTakeLyrics = lyrics
+        } else if activeTakeSourceTrackID != (sourceTrack ?? track).id {
+            activeTakeLyrics = nil
+        }
+        activeTakeLyricTimingOffset = lyricTimingOffset.isFinite ? lyricTimingOffset : 0
+        activeTakeLyricsOrigin = lyricsOrigin
+        activeTakeSourceTrackID = (sourceTrack ?? track).id
+        activeTakeSourceProvider = (sourceTrack ?? track).provider.rawValue
 
         let cueOffset = max(0, min(startAt ?? currentTime, max(0, sources.duration - 1.0)))
         currentTime = cueOffset
@@ -880,14 +905,27 @@ final class KaraokeAudioEngine: ObservableObject {
         phase = .idle
         let targetOffset = fromStart ? 0 : takeStartOffset
         currentTime = targetOffset
-        await beginSinging(track: track, sources: sources, startAt: targetOffset)
+        await beginSinging(
+            track: track,
+            sources: sources,
+            startAt: targetOffset,
+            lyrics: activeTakeLyrics,
+            lyricTimingOffset: activeTakeLyricTimingOffset,
+            lyricsOrigin: activeTakeLyricsOrigin
+        )
     }
 
-    func finishRecording(lyrics: ParsedLyrics? = nil) {
+    func finishRecording(lyrics: ParsedLyrics? = nil, store: KaraokeRecordingStore? = nil) {
         guard case .recording = phase, let id = activeRecordingID, let track = activeTrack else { return }
         let finalDur = max(1.0, recordedDuration > 0.5 ? recordedDuration : max(1.0, currentTime - takeStartOffset))
         let startOffset = takeStartOffset
         let accompName = activeAccompanimentCopyURL?.lastPathComponent
+        let frozenLyrics = (lyrics?.lines.isEmpty == false ? lyrics : nil) ?? activeTakeLyrics
+        let savedGuideOffset = activeTakeLyricsOrigin == .originalVocal ? guideSyncOffsetSeconds : 0
+        let savedManualOffset = activeTakeLyricTimingOffset
+        let savedSourceID = activeTakeSourceTrackID ?? track.id
+        let savedSourceProvider = activeTakeSourceProvider ?? track.provider.rawValue
+        let targetStore = store ?? KaraokeRecordingStore.shared
         stopRecordEngineOnly()
 
         let recording = KaraokeRecording(
@@ -900,11 +938,15 @@ final class KaraokeAudioEngine: ObservableObject {
             vocalFileName: "vocal_raw.caf",
             accompanimentFileName: accompName,
             mix: mix,
-            accompanimentStartOffset: startOffset
+            accompanimentStartOffset: startOffset,
+            guideSyncOffsetSeconds: savedGuideOffset,
+            lyricTimingOffsetSeconds: savedManualOffset,
+            sourceTrackID: savedSourceID,
+            sourceTrackProvider: savedSourceProvider
         )
-        KaraokeRecordingStore.shared.saveRecording(recording)
-        if let lyrics, !lyrics.lines.isEmpty {
-            KaraokeRecordingStore.shared.saveLyrics(lyrics, for: id)
+        targetStore.saveRecording(recording)
+        if let frozenLyrics, !frozenLyrics.lines.isEmpty {
+            targetStore.saveLyrics(frozenLyrics, for: id)
         }
         duration = finalDur
         currentTime = 0

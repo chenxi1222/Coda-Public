@@ -13,6 +13,7 @@ struct PlaybackSourcePicker: View {
     let track: Track
     @EnvironmentObject private var player: PlayerService
     @ObservedObject private var settings = SettingsManager.shared
+    @AppStorage(PlaybackEnhancements.sizeLabels) private var showSizes = false
     @StateObject private var search: DownloadSourceSearch
     @State private var official: [AudioQualityOption] = []
     @State private var officialState = OfficialState.loading
@@ -578,7 +579,7 @@ struct PlaybackSourcePicker: View {
         let bitrateKbps = currentBitrate.map { Double($0) / 1000.0 }
             ?? player.currentBitrateKbps
             ?? matchedCurrentOption?.resolvedBitrateKbps
-        if let sizeText = AudioQualityOption.formattedFileSize(
+        if showSizes, let sizeText = AudioQualityOption.formattedFileSize(
             sizeBytes: exactBytes,
             bitrateKbps: bitrateKbps,
             durationSeconds: effectiveDuration

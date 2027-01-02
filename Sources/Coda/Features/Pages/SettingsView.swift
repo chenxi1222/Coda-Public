@@ -1093,6 +1093,9 @@ private struct ExperimentalFeaturesSettingsSection: View {
             DetailedToggleRow("长按灵动岛下拉播控",
                    detail: "长按顶部灵动岛区域展开悬浮播控卡片（封面、实时歌词、进度与切歌），上滑或点空白收起",
                    isOn: $settings.dynamicIslandPullDownEnabled)
+            DetailedToggleRow("歌词制作人员信息",
+                   detail: "作词/作曲/编曲等署名融入流式歌词开场与结尾；锁屏、蓝牙、CarPlay 与 K 歌保持纯演唱歌词",
+                   isOn: $settings.showLyricsCredits)
             DetailedToggleRow("对唱 / 副歌自动右对齐",
                    detail: "解析到男女对唱或多声部标注时，自动将第二演唱者歌词靠右排列（Apple Music 风格）",
                    isOn: $settings.duetLyricsRightAligned)

@@ -277,7 +277,7 @@ enum AlternativeLyricsAPI {
                 }
             }
             var scored: [LyricsMatching.ScoredCandidate] = []
-            var previousSource: LyricsSource?
+            var previousKey: String?
             var hadTransientFailure = false
             var hadUnauthorized = false
             var settledCount = 0
@@ -294,9 +294,12 @@ enum AlternativeLyricsAPI {
                     await onChecked?(result.source, LyricsMatching.bestScored(batch, preferredOrder: providers, honorPreferredOrder: honorPreferredOrder) != nil)
                     guard !batch.isEmpty else { continue }
                     scored.append(contentsOf: batch)
-                    if let best = LyricsMatching.bestScored(scored, preferredOrder: providers, honorPreferredOrder: honorPreferredOrder), best.source != previousSource {
-                        previousSource = best.source
-                        await onUpdate?(best)
+                    if let best = LyricsMatching.bestScored(scored, preferredOrder: providers, honorPreferredOrder: honorPreferredOrder) {
+                        let key = "\(best.source.rawValue)#\(best.supplementalCreditSignature)"
+                        if key != previousKey {
+                            previousKey = key
+                            await onUpdate?(best)
+                        }
                     }
                 }
             }
@@ -617,7 +620,13 @@ enum AlternativeLyricsAPI {
             let line = raw.trimmingCharacters(in: .whitespacesAndNewlines).replacingOccurrences(of: "\u{feff}", with: "")
             guard let head = line.firstMatch(of: #/^\[(\d+),(\d+)\]/#), let start = Int(head.output.1) else { continue }
             let words = line.matches(of: #/<(\d+),(\d+),\d+>(.*?)(?=<\d+,\d+,\d+>|$)/#)
-            guard !words.isEmpty else { continue }
+            if words.isEmpty {
+                let plain = String(line[head.range.upperBound...]).trimmingCharacters(in: .whitespaces)
+                if !plain.isEmpty, LyricsParser.isCredit(plain) {
+                    yrc.append("[\(start),\(head.output.2)]\(plain)")
+                }
+                continue
+            }
             let plain = words.map { String($0.output.3) }.joined()
             let timestamp = String(format: "[%02d:%02d.%03d]", start / 60000, start / 1000 % 60, start % 1000)
             // KRC translations align by lyric-line index, including empty or
